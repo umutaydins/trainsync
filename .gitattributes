@@ -1,0 +1,6 @@
+# Force LF line endings for every text file, on every OS.
+* text=auto eol=lf
+
+# Shell scripts run inside Linux containers; a CR at a line end breaks them. Stated explicitly, so a change to the
+# rule above cannot turn them into CRLF on a Windows checkout.
+*.sh text eol=lf

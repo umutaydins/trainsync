@@ -1,0 +1,175 @@
+# Agent workflow
+
+How people and AI agents work together in this repository. `CLAUDE.md` holds the rules for code; this file holds the rules for who does what, in which order, and how work is handed over.
+
+The workflow was copied on 2026-12-08, on the owner's instruction, from the owner's be-shop repository and fitted to this one: tasks come from `docs/tasks/`, a task ends with a commit on the working branch instead of a pull request of its own, and the checks are this repository's `make` targets. Tasks finished before that date have no brief and no log; `README.md` ("Status") and the git history record them.
+
+## Roles
+
+| Role | Does | Never does |
+| --- | --- | --- |
+| Owner | Approves plans, reviews contracts, reads the diff, opens and merges pull requests. | Merges work whose task has no passing QA report. |
+| Dev agent | One task, one branch, one task commit. Writes the task log. | Merges, pushes, reviews its own work, changes files outside the task brief. |
+| QA agent | Reviews one task's commits in a fresh session and writes the QA report. | Edits the code under review. |
+| Lead agent | Talks to the owner, writes task briefs, hands tasks to dev, QA and research agents, carries each task through the gates. | Writes code, fixes a finding itself, pushes, merges, or answers a "Stop and ask" item outside a delegation written under "Owner delegation". |
+| Research agent | Investigates one topic and writes one file in `docs/research/`. | Decides anything, changes files outside `docs/research/`. |
+| Technical writer | Writes the code tour and the checkpoint guide at every checkpoint, from the code as it stands. | Decides anything, edits code, tests or migrations, describes what is not in the code. |
+
+## Agent definitions
+
+The agent roles are defined as Claude Code agents in `.claude/agents/`: `lead`, `researcher`, `backend` and `frontend` (both dev agents), `qa`, and `technical-writer`.
+`backend-deep` and `frontend-deep` are the same dev agents at a higher effort setting; the lead uses them for tasks whose brief says risk level high.
+`researcher-quick` and `researcher-deep` are the research agent at a lower and a higher depth; the lead picks the depth by the question.
+`.claude/settings.json` makes `lead` the agent of a session started in this repository. The lead starts the others, each with its own context.
+A dev or QA session may still be started directly, for example `claude --agent qa`; the rules below apply either way.
+
+## Research
+
+- Research results live in `docs/research/`, one file per topic, listed in `docs/research/INDEX.md`.
+- Each file ends with an "Implications" section split by area. That section is what briefs cite.
+- Research is input, not a decision. An implication that changes the architecture, the data model or the API becomes a decision record first.
+- A task follows research only where its brief cites it under "Design references".
+
+## Gates
+
+1. **Gate 1, before code.** The task brief is filled in and the dev agent's plan is in it. The owner approves.
+2. **Contract check, before implementation.** If the task adds or changes a migration, the API (`docs/openapi.json`) or a setting, the owner reviews those first.
+3. **Gate 2, before the task is closed.** `make verify` and the other commands under "Verify" of the task spec are green, and the QA report says PASS or PASS WITH NOTES. The owner reads the diff and accepts the task.
+
+A branch is merged into `main` by the owner, through a pull request, when every task on it is closed (`docs/conventions/git-workflow.md`).
+
+Nothing skips a gate. A small task still has a brief; it is just a short one.
+
+## Checkpoints
+
+The owner follows the project by trying it and by reading its code at fixed points. A checkpoint closes every phase, and any part of a phase that the owner names. The last task of every phase is its gate task (`docs/tasks/README.md`); that task is also the checkpoint task.
+
+At a checkpoint three things exist. A phase is not done without them.
+
+1. **Something to use.** What the phase built for a person can be reached in the web app or in the Telegram bot, running against the real API after `make compose-up`. Nothing a person is meant to use can be reached only through an API call or a test. So a phase plan holds the screens and bot commands of its own features, in the same phase as their backend.
+2. **A guide to the code as it stands.** The technical writer writes it from the code, not from the briefs: `docs/guide/code-tour.md`, the standing tour of the code base, brought up to date (the first checkpoint creates it; it does not exist yet), and one checkpoint guide, `docs/guide/checkpoint-<name>.md`, from `docs/templates/checkpoint-guide.md`. Every statement about the code names the file it comes from. It is written so that a developer who joins later finds their way without the chat history.
+3. **The owner's review.** The lead reports that the checkpoint is ready and stops. The owner tries the path, reads the guide and looks at the code. No task of the next phase starts before the owner's go, also under a delegation. The go and its date are written into the checkpoint guide. What the owner asks for becomes a task or a decision record; nothing is changed on the side.
+
+How a checkpoint runs:
+
+- The lead writes the brief of the gate task like any other.
+- The lead sends the technical writer after the last feature task of the phase is closed. The writer reads the code, runs `make compose-up` and `make verify`, walks the path, and writes its files. It changes nothing else.
+- What the writer finds wrong goes into the guide under "Findings": a document that no longer matches the code, a name that misleads, code it could not explain, a screen that is missing. It fixes none of it. The lead turns each finding into a task or takes it to the owner.
+- The writer's commit is docs-only. The lead reads it against the code before the owner sees it.
+- Between checkpoints the rule of `CLAUDE.md` still holds: a change updates the document and the diagram it touches, in the same commit. The guide does not replace that; it checks it.
+- An owner check in `docs/operations.md` is recorded by the owner only. No agent fills in the output of a command it did not run on the production machine.
+
+## Owner delegation
+
+The owner may hand the gates to the lead agent for a stated scope. A delegation is written in this section with its date and scope. It ends when the scope is done or when the owner says so, whichever comes first. Without a delegation in force, only the owner approves and accepts.
+
+**In force: the Hevy tasks of Phase 9, from 2026-12-08, by the owner.** Scope: P9.11 to P9.19 in `docs/phases/phase-9-body-and-adaptive-programs.md`, and P9.1 and P9.4, which P9.16 and P9.17 depend on. The owner's instruction was to go by the lead's recommendations, to commit the way the owner commits, and to continue in full auto mode until the phase is finished. That this means the tasks named here is the lead's reading; the lead stated it to the owner on the same day.
+
+Under this delegation the lead stands in for the owner as follows.
+
+- Gate 1 and the contract check: the lead approves the plan and reviews the contracts. It records the line "Approved by: lead, under the Hevy delegation, <date>" in the brief. The "Never unattended" list below does not stop a task whose gates the lead holds.
+- Gate 2: the lead accepts a task only when `make verify` and the other "Verify" commands of the task spec are green on the reviewed commit and the QA report says PASS or PASS WITH NOTES. It never accepts on FAIL and never without a QA report.
+- Commits stay on the branch `hevy`, in the form of `docs/conventions/git-workflow.md`. Neither the lead nor any agent pushes, opens a pull request, merges or deploys. The owner does that, or asks for it.
+- The lead does not wait for the owner between steps or between tasks. It does wait at the checkpoint after P9.19.
+- A "Stop and ask" item still ends the run of the agent that meets it. The lead answers it with its own recommendation, as the owner instructed, and writes the answer, its reason and its source (a decision record, the architecture, the task spec, the phase file) into the brief and under "Decided for the owner" in the closing entry. A design change that no accepted decision record covers gets its decision record before the code, marked as accepted by the lead under this delegation; the owner reviews it at the checkpoint.
+- These still go to the owner, with the options and a recommendation:
+  - anything that needs the owner's real account, key or secret (Strava, Hevy, Telegram, Anthropic), or that costs money
+  - pushing, opening a pull request, merging, deploying
+  - deleting or overwriting local data or a git-ignored file outside a throwaway Compose project
+  - an owner check in `docs/operations.md`
+  - a check that can only be made green by weakening it
+  - a limit in `.claude/agents/lead.md` that is reached, including a third FAIL on one task
+  - the checkpoint: the lead stops there until the owner has said go ("Checkpoints")
+- While a question to the owner is open, the lead goes on with tasks that do not depend on the answer. If there is none, it stops.
+- The lead reports to the owner per task: what it approved, what it accepted, each "Stop and ask" item it answered and from which source, and what QA listed under "For the owner".
+
+The delegation gives nothing to dev, QA or research agents. They never approve and never accept.
+
+## Ownership
+
+Each agent is responsible for its own work, and only for that.
+
+- A dev agent tests its own work before it hands over: the tests of the brief's Acceptance table, `make verify` and the task spec's "Verify" commands, run by itself.
+- The QA agent tests the task independently and never fixes it.
+- A finding or a red check on a task goes back to the dev role that wrote the task, in fix mode. Nobody else fixes it: not the QA agent, not the lead, not the dev agent of another task.
+- Agents work isolated: one task, one branch, one working copy, the file set of the brief. An agent does not repair another task's work; it reports it.
+- An agent that cannot solve a problem does not keep trying. When the same check or finding is still failing after two attempts, it stops and reports to the lead: what fails, what it tried, and what it thinks is needed. The lead decides the next step or takes it to the owner.
+
+## Closing a task
+
+A dev agent's log entry and the QA report are files, so they last. What does not last is what stays in the lead's conversation: an agent's remark that it could not do a step, a finding that was put off, the lead's own summary to the owner. A session ends or its context is cut, and that is gone.
+
+- Whatever an agent reports to the lead and did not write down, the lead writes into the task log in the same turn.
+- A task is closed only when its log ends with the lead's closing entry (`docs/log/README.md`): status, commits, QA verdict and report, what was left behind, what the lead decided in the owner's place, lessons.
+- Everything left behind is carried in exactly one place, and the closing entry names it: the brief of a later task, a task spec in `docs/tasks/`, or the phase file.
+- The lead writes the closing entry right after Gate 2 and commits it with the QA report and any lesson, as the closing commit. The next task does not start before that commit exists.
+- The lead's report to the owner says nothing that the closing entry does not hold.
+
+## Lessons
+
+Agents work isolated, so what one task learns reaches the next only through a file. That file is `docs/conventions/lessons.md`.
+
+- Every dev, QA and technical-writer session reads it at its start, after `CLAUDE.md`.
+- An agent that learns something a later task should know writes it on the `Lesson:` line of its log entry, or in the "Lessons" section of the QA report. It never edits the lessons file.
+- The lead reads those lines when a task closes and adds what is worth keeping. One lesson is one or two lines: the rule first, then where it comes from.
+- A lesson leaves the file when a check in `make verify` or a rule in `CLAUDE.md` enforces it. At most forty stay.
+
+## Sessions
+
+- One task per session. Start a new session for a new task and for QA.
+- One session per working copy. A second session, even a short side request, works in its own worktree.
+- A session starts by reading `CLAUDE.md`, `docs/conventions/lessons.md`, the task brief, the task spec, the task log if one exists, and the architecture sections the task touches.
+- A session ends by adding an entry to the task log (`docs/log/README.md` explains the format).
+- Work is handed over through files only: task spec, task brief, task log, QA report, commit message. Nothing that matters lives only in a chat.
+
+## QA
+
+- The QA agent receives the task brief, the task spec, the commits, the architecture sections and the conventions. It does not receive the dev session's transcript or reasoning.
+- It runs `make verify` and the task spec's "Verify" commands itself and does not trust a pasted result.
+- For each acceptance criterion it finds the test or command that proves it, and confirms the test would fail without the change.
+- It checks the rules of `CLAUDE.md`, the design and module rules in `docs/conventions/design-rules.md`, changes outside the brief, weakened checks, and whether the documents changed with the behaviour.
+- Verdicts: PASS, PASS WITH NOTES, FAIL. On FAIL the dev agent fixes in a new session and QA runs again.
+- After PASS nothing more is added to the task: no extra hardening, no refactoring, no "while I was here".
+
+## Parallel work
+
+- At most one agent per task. Each agent works in its own working copy.
+- Two tasks may run at the same time only if their briefs name file sets that do not overlap.
+- Serialised areas: only one task at a time may change any of these.
+  - `migrations/`
+  - `src/trainsync/core/`
+  - `pyproject.toml` and `uv.lock`
+  - the compose files, `Dockerfile` and `deploy/`
+  - `docs/openapi.json` and `web/src/lib/api-types.ts`, which are generated from the API
+  - `CLAUDE.md`, `AGENTS.md`, `.claude/` and `docs/conventions/`
+- An agent that needs a file outside its brief stops and asks.
+
+## Unattended runs
+
+Allowed without the owner watching:
+
+- integration clients tested against fakes (respx, `fake_strava`)
+- tests for existing behaviour
+- documentation and diagram updates
+- mechanical refactors with green tests
+
+Never unattended:
+
+- a migration or a change to a table
+- authentication, sessions, encrypted tokens and keys, isolation between users (ADR 0035), account deletion and export
+- anything in the serialised areas
+- adding or upgrading a dependency
+
+An unattended run ends with a task commit and a task log entry. It never pushes and never merges. A delegation under "Owner delegation" is the one thing that lifts this list, for its scope.
+
+## Questions and blocks
+
+- Ask once, with the options and your recommendation. Do not guess silently, and do not pass a "Stop and ask" item in `CLAUDE.md`.
+- If a check fails twice for the same reason, stop and report. Do not keep changing things until it passes.
+- Never weaken a check to get green: do not delete, skip or loosen a test, a lint rule or a type check. If a check is wrong, say so and stop.
+- If the plan turns out to be wrong, say so and propose a new plan. Record the deviation in the task log.
+
+## Recipes
+
+A recipe is a written procedure for a job that repeats, kept in `.claude/commands/`.
+Write a recipe only after the job has been done by hand twice. Likely first recipes: add a module, add a worker job, add a migration, add an integration client with its fake.

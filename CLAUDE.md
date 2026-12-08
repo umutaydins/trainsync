@@ -1,12 +1,43 @@
 # trainsync — Claude Code instructions
 
 Personal backend service that syncs my training data from the Strava API into my own
-database and serves it through a clean HTTP API. Backend only — no frontend.
+database and serves it through a clean HTTP API, with a Next.js web app (`web/`) and a Telegram
+bot on top of that API.
+
+These rules bind every contributor, human or AI. `AGENTS.md` points here.
 
 Read `docs/architecture.md` before any change. Work phase by phase from `docs/phases/`, one task
 at a time from `docs/tasks/` (id order, respect `depends_on`). Do not start a phase until the
 previous phase's acceptance criteria pass. Diagrams live in `docs/diagrams.md`; update them when
 the design changes.
+
+## What to read when
+
+| You are about to | Read |
+| --- | --- |
+| start any task | `docs/conventions/lessons.md`, the task spec in `docs/tasks/`, the task brief, then `docs/log/<task-id>.md` if it exists |
+| write or change code | `docs/architecture.md`, `docs/conventions/design-rules.md` |
+| plan a phase or a task | the current file in `docs/phases/`, `docs/tasks/README.md` |
+| plan work or hand it over | `docs/conventions/agent-workflow.md` |
+| branch, commit or open a pull request | `docs/conventions/git-workflow.md` |
+| review a task | `docs/conventions/agent-workflow.md`, `docs/templates/qa-report.md` |
+| close a phase | "Checkpoints" in `docs/conventions/agent-workflow.md`, `docs/templates/checkpoint-guide.md` |
+| change a table, a migration or the API | "Data model" in `docs/architecture.md` and the "Stop and ask" list below |
+| run or deploy the stack | `docs/operations.md` |
+
+## Task loop
+
+1. The task brief is filled in from `docs/templates/task-brief.md`, with your plan in it. Wait for
+   approval.
+2. Contracts first: migration, API change, setting. These are reviewed before any other code.
+3. Write tests from the acceptance criteria of the task spec.
+4. Write the code.
+5. Run `make verify` and the "Verify" commands of the task spec until they are green.
+6. Add your entry to `docs/log/<task-id>.md`.
+7. Make the task commit, with the entry in it (`docs/conventions/git-workflow.md`). Never push,
+   never merge.
+
+Who does which step, the gates and the QA review: `docs/conventions/agent-workflow.md`.
 
 ## Stack
 
@@ -73,6 +104,10 @@ scripts/           # owner CLIs and checks (deploy, invite, owner, strava-subscr
                    # prod/demo/public checks)
 loadtest/          # locust files
 migrations/        # alembic
+.claude/           # agents/ (lead, backend, frontend, qa, researcher, technical-writer), commands/
+docs/              # architecture, diagrams, decisions/ (ADRs), phases/, tasks/ (specs),
+                   # conventions/ (agent workflow, git workflow, design rules, lessons), templates/,
+                   # log/ (task briefs, task logs, QA reports), research/, guide/, operations
 ```
 
 ## Commands
@@ -104,3 +139,43 @@ docker compose up -d --build   # full local stack (migrations run in the one-sho
 - Time-dependent code takes an injected clock/sleep; tests never rely on real sleeps.
 - Never make CI green by skipping tests or loosening ruff/mypy config.
 - After each phase, update the "Status" section in `README.md`.
+
+How to apply these when writing code, how modules stay apart and what a log line holds:
+`docs/conventions/design-rules.md`. It binds like the rules above.
+
+## Stop and ask
+
+Stop and ask the owner before you do any of these:
+
+- change a table, a migration or the API in a way the task does not name
+- touch authentication, sessions, token or key encryption, isolation between users, account
+  deletion or export outside the task
+- add or upgrade a dependency
+- need an import that the contracts in `pyproject.toml` do not allow
+- find that a task spec and the architecture or a decision record disagree
+- want to add a module, a service, a queue or a resilience pattern (retry, circuit breaker, budget)
+  that the task does not ask for
+- need the real Strava, Hevy, Telegram or Anthropic account, a real key or secret, or anything that
+  costs money
+- delete or overwrite local data or a git-ignored file (`.env`, volumes, databases, backups)
+  outside a throwaway Compose project
+
+## Never
+
+- push to `main`, or merge into it: the owner merges
+- push a branch or open a pull request unless the owner asked for it
+- edit a database by hand
+- commit a secret, a key or a real person's data
+- mark a task done while `make verify` is red
+- weaken a check to get green: no deleted, skipped or loosened test, lint rule, type check or
+  import contract
+- edit a generated file by hand (`docs/openapi.json`, `web/src/lib/api-types.ts`)
+- add work the task does not ask for, including extra hardening after QA has passed
+- fill in an owner check in `docs/operations.md` with output the command did not produce on the
+  production machine
+- leave a path in a rule file that does not exist
+
+## Language
+
+Code, comments, commit messages and documents are in English. Text a user reads is in the message
+packs and the i18n files, in English and Turkish.
