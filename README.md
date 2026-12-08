@@ -598,6 +598,7 @@ workflow (manual dispatch) runs the same on a GitHub-hosted runner and uploads t
 | [0037](docs/decisions/0037-strava-per-user-fair-sync-deletion-export.md) | Strava per user, fair sync, account deletion and data export |
 | [0038](docs/decisions/0038-progress-stats-aggregation.md) | Progress statistics: local-day SQL aggregation, period rules, trigger-versioned cache |
 | [0039](docs/decisions/0039-web-ui-stack.md) | Web UI stack: Tailwind v4 tokens, shadcn-style primitives, next-intl from the user's settings, mobile-first shell, shell-only service worker |
+| [0040](docs/decisions/0040-hevy-per-user-keys-event-sync-and-routine-push.md) | Hevy per user: personal API keys, sync from the events feed, raw plus projection, routines pushed from the active program (planned, Phase 9) |
 
 ## Status
 - [x] Phase 1 — Foundation, OAuth, Strava client
@@ -608,4 +609,4 @@ workflow (manual dispatch) runs the same on a GitHub-hosted runner and uploads t
 - [x] Phase 6 — Strength training, programs and nutrition
 - [ ] Phase 7 — Deploy (Mac backend + Vercel web) — built and tested; waiting for the owner checks in [docs/operations.md](docs/operations.md#owner-checks) ([evidence](docs/phases/phase-7-deploy.md#evidence))
 - [x] Phase 8 — Multi-user (invite-only accounts, per-user data, Strava and Telegram) and progress statistics (P8.10 API, P8.11 bot `/stats` and weekly / monthly digests), and the new web UI (P8.12–P8.17: design tokens and primitives, tr/en, sign-up, onboarding, settings, admin, Today, Progress, Workout, Food, e2e + axe + Lighthouse gate, [ADR 0039](docs/decisions/0039-web-ui-stack.md)) — deployed together with Phase 7 once its owner checks pass
-- [ ] Phase 9 — Body composition, Apple Health and adaptive programs
+- [ ] Phase 9 — Body composition, Apple Health and adaptive programs, and Hevy sync (workouts in, routines out; P9.11–P9.19, [ADR 0040](docs/decisions/0040-hevy-per-user-keys-event-sync-and-routine-push.md)) — not started

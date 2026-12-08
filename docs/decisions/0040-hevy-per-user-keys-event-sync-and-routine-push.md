@@ -1,0 +1,117 @@
+# 0040 — Hevy as a per-user strength source: personal keys, event sync, raw plus projection, routine push
+
+- Status: accepted
+- Date: 2026-12-08
+
+## Context
+The owner logs gym sessions in the Hevy app, not in trainsync's own logger, so the strength
+statistics, the progression suggestions and the adaptive engine (P9.5) see nothing of them. Hevy
+has a public API (`https://api.hevyapp.com/v1`; OpenAPI document at
+`https://developers.hevy.com/openapi.json`, pages `/authentication` and `/rate-limits`, read on
+2026-12-08):
+
+- **Auth**: a personal API key in the `api-key` header (needs Hevy Pro), or an OAuth app (bearer
+  tokens; works for 10 accounts until Hevy has reviewed it).
+- **Data**: workouts (10 per page); a feed of workout events since a timestamp (`updated` with the
+  whole workout, `deleted` with the id, newest first); routines and routine folders (read, create,
+  update, no delete); exercise templates (100 per page); body measurements (one entry per date).
+- **Webhook** (per key, set up by the user on Hevy's site): `POST {"workoutId": …}` when a new
+  workout is saved, with an `Authorization` header value the user chooses and no user id. It must
+  be answered with `200` within 5 s, is retried after 1, 5 and 15 minutes, and Hevy removes the
+  webhook after the last failure. Edits and deletes do not fire it.
+- **Limits**: 1,000 requests per 5 minutes per IP address (one address for the whole deployment),
+  `429` with an empty body and no `Retry-After`; per Hevy account 40 routine creates and 20
+  routine updates per 5 minutes.
+
+Decided by the owner on 2026-12-08: every user may connect with their own key, programs are also
+sent to Hevy as routines, and the work is part of Phase 9.
+
+## Decision
+- **Connection**: one personal API key per user. `PUT /v1/me/hevy` checks it with
+  `GET /v1/user/info`, then stores it encrypted (`TokenCipher`) in `hevy_api_keys`, a secret table
+  that is never exported or logged; `hevy_connections` holds the rest (Hevy user id, status, sync
+  state). A Hevy account connected by another user is refused (409). `HEVY_ENABLED=false`
+  (the default) turns the whole integration off.
+- **Layout**: `integrations/hevy/` is the only code that calls Hevy. `modules/hevy/` sits beside
+  `sync` in the layer above `training`. Lower modules never import it: a program change or an
+  upserted activity enqueues its jobs by name, as `sync` does for notifications.
+- **Sync by events**: the first import and the incremental sync both read
+  `GET /v1/workouts/events`. The first import pages from the epoch with a stored page cursor and
+  stops after `HEVY_BACKFILL_PAGES_PER_JOB` pages to re-enqueue itself (fair scheduling, ADR
+  0037); the incremental sync runs every `HEVY_SYNC_INTERVAL_MINUTES` from the last sync minus an
+  overlap, at a minute offset per user. The webhook only makes a new workout arrive sooner.
+- **Raw plus projection**: `hevy_workouts.raw` keeps what Hevy sent. A pure function projects it
+  into `workouts` (`source='hevy'`) and `workout_sets` through the user's exercise links, with
+  deterministic ids (`uuid5` of workout id, exercise index, set index), so every apply is an
+  upsert. Sets that are not weight × reps (duration, distance), are out of range or belong to an
+  untracked exercise are not projected and are counted by reason. A changed link or rule is a
+  re-projection from `raw`, without a call to Hevy.
+- **Set times**: Hevy has no time per set. Sets get `completed_at` spaced evenly between the
+  workout's start and end in workout order, because records and "last performance" need an order.
+- **Read-only**: a Hevy workout cannot be changed through `/v1/training` (409). Hevy stays the
+  logger for those sessions.
+- **Exercise links**: `hevy_exercise_links` maps a Hevy template to a trainsync exercise per
+  user: a committed map for the built-in library, an auto-created custom exercise otherwise, and
+  the user can re-link.
+- **Webhook**: `POST /webhooks/hevy` finds the user by the SHA-256 of the presented
+  `Authorization` value (a per-user secret trainsync issues), stores the event in
+  `webhook_events` (new column `source`) and enqueues; the existing retry and dead-letter cron
+  (ADR 0008) covers it.
+- **One session once**: a Hevy workout is linked to a Strava strength activity that starts within
+  a few minutes of it (`workouts.strava_activity_id`), and the consistency statistics leave out
+  activities a workout links to.
+- **Budget**: one Redis fixed window (`HEVY_REQUESTS_PER_5MIN`, default 600 of Hevy's 1,000) for
+  all users, two priorities as in ADR 0004; a `429` closes the window for everyone until it ends.
+- **Routine push** (opt-in per user): the active program becomes one Hevy folder with one routine
+  per program day, each set with its rep range and the weight the progression suggests. trainsync
+  wins over edits made in Hevy; a payload hash skips unchanged routines. A workout started from
+  such a routine gets its `program_day_id` back through Hevy's `routine_id`.
+- **Body measurements**: read only, `source='hevy'`, used in the trend only on days without a
+  row from another source.
+- **Leaving**: `DELETE /v1/me/hevy` deletes the key at once and a job deletes every Hevy-sourced
+  row of the user (as Strava in ADR 0037). Routines already sent stay in Hevy: its API has no
+  delete.
+
+## Alternatives considered
+- An OAuth app — the right tool once many people connect, and no user would need Hevy Pro, but it
+  needs Hevy's review beyond 10 accounts, a client secret and rotating refresh tokens, and the
+  review is the place where a tracker that imports workouts would be refused. Revisit if more than
+  a handful of users connect.
+- Reusing `sync_runs` — it is bound to `athletes` and to the Strava status API; Hevy's state is
+  one cursor per user and fits on the connection row.
+- Paging `GET /v1/workouts` for the first import — its order is not documented and it cannot
+  report deletions; the events feed does both.
+- The webhook as the main path — it only fires for new workouts, Hevy removes it after four
+  failed deliveries, and the Mac deployment's public URL was unreachable from 2026-11-26 to at
+  least 2026-12-08.
+- Writing straight into `workouts` without `raw` — every mapping change would need a new fetch,
+  and sets we cannot store today would be lost.
+- Widening `workout_sets` now (set types, duration, distance) — it touches every statistic;
+  `raw` keeps the data until a feature needs it.
+- Editing Hevy workouts from trainsync (`PUT /v1/workouts/{id}`) — conflict handling for little
+  gain.
+
+## Consequences
+- Statistics, records, suggestions, digests and the adaptive engine work from Hevy-logged
+  sessions with no change to their code, apart from the consistency block's de-duplication.
+- **Terms risk, accepted by the owner on 2026-12-08**: Hevy's developer terms rule out importing
+  workout data into another workout tracker, continuous sync as the core of a replacement
+  strength logger, and sharing API credentials. Syncing your own data into your own tools with a
+  personal key is what Hevy's documentation describes; other users pasting their keys into this
+  deployment goes further than that. What limits it: opt-in per user, a key only ever reads and
+  writes its owner's data, Hevy workouts are read-only here, nothing is shared or published,
+  everything is deleted on disconnect, and the privacy page says what is read and that questions
+  to the assistant (ADR 0014) send training numbers to the AI provider. If Hevy objects:
+  `HEVY_ENABLED=false`, then the OAuth route above.
+- Every user who connects needs Hevy Pro.
+- One IP limit for everybody: a large first import slows other users' low-priority work, never
+  their fresh workouts.
+- The projection is lossy by design (set types other than warm-up, duration and distance sets,
+  assistance weight); the numbers are in `raw` and the skipped counts are shown to the user.
+- Set times of Hevy workouts are synthetic; nothing may read them as measured rest.
+- A program that is replaced leaves its old routines behind in Hevy.
+- To check against the real API before relying on it (not in the documentation): the order of
+  `GET /v1/body_measurements`; whether built-in template ids are the same on every account;
+  whether `since` on the events feed is inclusive and which timestamp it compares; the id type
+  `POST /v1/exercise_templates` returns (the document says integer, template ids elsewhere are
+  strings). P9.19 records the answers here.

@@ -18,7 +18,7 @@ is green.
 | 6 — Strength training, programs and nutrition | P6.1 – P6.10 |
 | 7 — Deploy (Mac backend + Vercel web) | P7.1 – P7.10 |
 | 8 — Multi-user | P8.1 – P8.9 |
-| 9 — Body composition, Apple Health and adaptive programs | P9.1 – P9.10 |
+| 9 — Body composition, Apple Health and adaptive programs; Hevy sync | P9.1 – P9.10; Hevy P9.11 – P9.19 |
 
 Dependency graph:
 
@@ -62,4 +62,8 @@ flowchart LR
     P9.5 & P9.6 --> P9.7 & P9.9
     P9.3 & P9.6 --> P9.8
     P9.7 & P9.8 & P9.9 --> P9.10
+    P8.9 --> P9.11 --> P9.12 --> P9.13 --> P9.14 --> P9.15
+    P9.1 & P9.12 --> P9.16
+    P9.4 & P9.14 --> P9.17
+    P9.15 & P9.16 & P9.17 --> P9.18 --> P9.19
 ```
