@@ -86,6 +86,14 @@ class Settings(BaseSettings):
     strava_breaker_failure_threshold: int = Field(default=5, ge=1)
     strava_breaker_cooldown_s: float = Field(default=30.0, gt=0)
 
+    # Hevy (Phase 9, ADR 0040): off by default. Hevy allows 1,000 requests per 5 minutes per IP
+    # address, shared by every user of this deployment; the budget stays well below it.
+    hevy_enabled: bool = False
+    hevy_api_base_url: str = "https://api.hevyapp.com"
+    hevy_requests_per_5min: int = Field(default=600, ge=1, le=1000)
+    hevy_breaker_failure_threshold: int = Field(default=5, ge=1)
+    hevy_breaker_cooldown_s: float = Field(default=30.0, gt=0)
+
     # The worker serves /metrics on this port (0 = off); the API serves it on its own port.
     worker_metrics_port: int = Field(default=9100, ge=0, le=65535)
 

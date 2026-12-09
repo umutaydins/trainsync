@@ -1,0 +1,246 @@
+"""fake_hevy imitates the parts of the Hevy API trainsync uses (P9.11, spec item 8)."""
+
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import httpx
+import pytest
+
+from fake_hevy.config import FakeHevyConfig
+from fake_hevy.seed import BUILTIN_TEMPLATES
+from fake_hevy.state import FakeHevyState
+from fake_strava.clock import FakeClock
+
+KEY_1 = {"api-key": "fake-hevy-key-1"}
+KEY_2 = {"api-key": "fake-hevy-key-2"}
+
+
+async def all_events(client: httpx.AsyncClient, since: str | None = None) -> list[dict[str, Any]]:
+    events: list[dict[str, Any]] = []
+    page, page_count = 1, 1
+    while page <= page_count:
+        params: dict[str, str | int] = {"page": page, "pageSize": 10}
+        if since is not None:
+            params["since"] = since
+        response = await client.get("/v1/workouts/events", params=params, headers=KEY_1)
+        assert response.status_code == 200
+        body = response.json()
+        events += body["events"]
+        page_count = body["page_count"]
+        page += 1
+    return events
+
+
+def event_time(event: dict[str, Any]) -> datetime:
+    stamp = event["workout"]["updated_at"] if event["type"] == "updated" else event["deleted_at"]
+    return datetime.fromisoformat(stamp)
+
+
+async def test_unknown_key_is_401(fake_hevy_client: httpx.AsyncClient) -> None:
+    assert (await fake_hevy_client.get("/v1/user/info")).status_code == 401
+    wrong = await fake_hevy_client.get("/v1/user/info", headers={"api-key": "not-a-key"})
+    assert wrong.status_code == 401
+    assert wrong.json() == {"error": "Unauthorized"}
+    right = await fake_hevy_client.get("/v1/user/info", headers=KEY_1)
+    assert right.status_code == 200
+    assert right.json()["data"]["is_pro"] is True
+
+
+@pytest.mark.parametrize(
+    ("path", "maximum"),
+    [
+        ("/v1/workouts/events", 10),
+        ("/v1/routines", 10),
+        ("/v1/routine_folders", 10),
+        ("/v1/body_measurements", 10),
+        ("/v1/exercise_templates", 100),
+    ],
+)
+async def test_page_size_above_the_maximum_is_400(
+    path: str, maximum: int, fake_hevy_client: httpx.AsyncClient
+) -> None:
+    at_max = await fake_hevy_client.get(path, params={"pageSize": maximum}, headers=KEY_1)
+    assert at_max.status_code == 200
+    above = await fake_hevy_client.get(path, params={"pageSize": maximum + 1}, headers=KEY_1)
+    assert above.status_code == 400
+    assert "error" in above.json()
+
+
+async def test_events_are_newest_first_with_updated_and_deleted(
+    fake_hevy_client: httpx.AsyncClient, fake_hevy: FakeHevyState
+) -> None:
+    events = await all_events(fake_hevy_client)
+    account = fake_hevy.accounts["fake-hevy-key-1"]
+    assert len(events) == len(account.workouts) + len(account.deleted)
+    assert {e["type"] for e in events} == {"updated", "deleted"}
+    times = [event_time(e) for e in events]
+    assert times == sorted(times, reverse=True)
+
+    since = times[4].isoformat().replace("+00:00", "Z")
+    recent = await all_events(fake_hevy_client, since)
+    assert recent == events[:5]  # `since` is inclusive in the fake
+
+
+async def test_control_add_edit_delete_show_in_the_feed(
+    fake_hevy_client: httpx.AsyncClient, fake_clock: FakeClock
+) -> None:
+    since = fake_clock.advance(timedelta(hours=1)).isoformat()
+    added = await fake_hevy_client.post("/_control/workouts", json={"action": "add"})
+    workout_id = added.json()["id"]
+    (event,) = await all_events(fake_hevy_client, since)
+    assert (event["type"], event["workout"]["id"]) == ("updated", workout_id)
+
+    fake_clock.advance(timedelta(minutes=10))
+    await fake_hevy_client.post(
+        "/_control/workouts", json={"action": "edit", "id": workout_id, "title": "Renamed"}
+    )
+    (event,) = await all_events(fake_hevy_client, since)
+    assert event["workout"]["title"] == "Renamed"
+    assert event_time(event) == fake_clock.now()
+
+    fake_clock.advance(timedelta(minutes=10))
+    await fake_hevy_client.post("/_control/workouts", json={"action": "delete", "id": workout_id})
+    (event,) = await all_events(fake_hevy_client, since)
+    assert event == {
+        "type": "deleted",
+        "id": workout_id,
+        "deleted_at": fake_clock.now().strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    gone = await fake_hevy_client.get(f"/v1/workouts/{workout_id}", headers=KEY_1)
+    assert gone.status_code == 404
+
+    unknown = await fake_hevy_client.post(
+        "/_control/workouts", json={"action": "edit", "id": "nope"}
+    )
+    assert unknown.status_code == 404
+
+
+def test_seed_is_deterministic_and_has_every_set_kind(fake_clock: FakeClock) -> None:
+    def seeded(seed: int) -> FakeHevyState:
+        return FakeHevyState(FakeHevyConfig(rng_seed=seed), fake_clock)
+
+    def as_json(state: FakeHevyState) -> list[dict[str, Any]]:
+        return [w.to_json() for a in state.accounts.values() for w in a.workouts.values()]
+
+    state = seeded(7)
+    assert as_json(state) == as_json(seeded(7))
+    assert as_json(state) != as_json(seeded(8))
+
+    account = state.accounts["fake-hevy-key-1"]
+    exercises = [e for w in account.workouts.values() for e in w.exercises]
+    sets = [s for e in exercises for s in e.sets]
+    assert {s.type for s in sets} == {"normal", "warmup", "dropset", "failure"}
+    assert {e.template.type for e in exercises} == {t.type for t in BUILTIN_TEMPLATES}
+    assert any(e.superset_id is not None for e in exercises)
+    assert any(e.template.is_custom for e in exercises)
+    assert any(s.weight_kg is None and s.reps for s in sets)  # bodyweight
+    assert any(s.duration_seconds and s.reps is None for s in sets)  # duration
+    assert any(s.distance_meters for s in sets)  # distance
+    assert account.deleted
+    assert len(account.measurements) > 20
+    assert all(w.end_time <= fake_clock.now() for w in account.workouts.values())
+
+
+@pytest.mark.parametrize("fake_hevy_config", [FakeHevyConfig(rate_limit_per_5min=3)])
+async def test_429_window_starts_with_the_first_request(
+    fake_hevy_client: httpx.AsyncClient, fake_clock: FakeClock
+) -> None:
+    fake_clock.set(datetime(2026, 10, 17, 12, 3, tzinfo=UTC))
+    statuses = [
+        (await fake_hevy_client.get("/v1/user/info", headers=KEY_1)).status_code for _ in range(3)
+    ]
+    assert statuses == [200, 200, 200]
+    refused = await fake_hevy_client.get("/v1/user/info", headers=KEY_1)
+    assert refused.status_code == 429
+    assert refused.content == b""
+    assert "retry-after" not in refused.headers
+
+    fake_clock.set(datetime(2026, 10, 17, 12, 5, tzinfo=UTC))  # a clock window would reset here
+    assert (await fake_hevy_client.get("/v1/user/info", headers=KEY_1)).status_code == 429
+    fake_clock.set(datetime(2026, 10, 17, 12, 8, tzinfo=UTC))  # 5 minutes after the first
+    assert (await fake_hevy_client.get("/v1/user/info", headers=KEY_1)).status_code == 200
+
+
+@pytest.mark.parametrize("fake_hevy_config", [FakeHevyConfig(error_rate=1.0)])
+async def test_error_rate_injects_5xx(
+    fake_hevy_client: httpx.AsyncClient, fake_hevy: FakeHevyState
+) -> None:
+    for _ in range(5):
+        response = await fake_hevy_client.get("/v1/user/info", headers=KEY_1)
+        assert response.status_code in (500, 502, 503)
+    stats = (await fake_hevy_client.get("/_control/stats")).json()
+    assert sum(stats["requests"]["GET /v1/user/info"].values()) == 5
+
+    await fake_hevy_client.post("/_control/config", json={"error_rate": 0.0})
+    assert (await fake_hevy_client.get("/v1/user/info", headers=KEY_1)).status_code == 200
+
+
+async def test_create_template_routine_and_folder(fake_hevy_client: httpx.AsyncClient) -> None:
+    exercise = {
+        "title": "Cable Fly",
+        "exercise_type": "weight_reps",
+        "equipment_category": "machine",
+        "muscle_group": "chest",
+        "other_muscles": [],
+    }
+    created = await fake_hevy_client.post(
+        "/v1/exercise_templates", json={"exercise": exercise}, headers=KEY_1
+    )
+    # As Hevy is reported to answer (F13): 200, the new id as bare text, a UUID.
+    assert created.status_code == 200
+    assert created.headers["content-type"].startswith("text/html")
+    template_id = created.text
+    assert str(uuid.UUID(template_id)) == template_id
+    templates = (await fake_hevy_client.get("/v1/exercise_templates", headers=KEY_1)).json()
+    mine = [t for t in templates["exercise_templates"] if t["id"] == template_id]
+    assert mine[0]["is_custom"] is True
+
+    folder = await fake_hevy_client.post(
+        "/v1/routine_folders", json={"routine_folder": {"title": "trainsync"}}, headers=KEY_1
+    )
+    assert folder.status_code == 201
+    folder_id = folder.json()["id"]
+
+    routine = {
+        "title": "Day A",
+        "folder_id": folder_id,
+        "exercises": [
+            {
+                "exercise_template_id": template_id,
+                "rest_seconds": 90,
+                "sets": [{"type": "normal", "weight_kg": 20, "rep_range": {"start": 8, "end": 12}}],
+            }
+        ],
+    }
+    created_routine = await fake_hevy_client.post(
+        "/v1/routines", json={"routine": routine}, headers=KEY_1
+    )
+    assert created_routine.status_code == 201
+    saved = created_routine.json()["routine"]
+    assert (saved["folder_id"], saved["exercises"][0]["title"]) == (folder_id, "Cable Fly")
+    assert saved["exercises"][0]["sets"][0]["rep_range"] == {"start": 8, "end": 12}
+
+    routine["title"] = "Day A (new)"
+    updated = await fake_hevy_client.put(
+        f"/v1/routines/{saved['id']}", json={"routine": routine}, headers=KEY_1
+    )
+    assert updated.status_code == 200
+    assert updated.json()["routine"]["title"] == "Day A (new)"
+
+    routine["exercises"][0]["exercise_template_id"] = "NOT-A-TEMPLATE"  # type: ignore[index]
+    refused = await fake_hevy_client.post("/v1/routines", json={"routine": routine}, headers=KEY_1)
+    assert refused.status_code == 400
+    invalid = await fake_hevy_client.post("/v1/routines", json={"title": "x"}, headers=KEY_1)
+    assert invalid.status_code == 400
+
+
+async def test_routine_of_another_account_is_404(
+    fake_hevy_client: httpx.AsyncClient, fake_hevy: FakeHevyState
+) -> None:
+    other_routine = next(iter(fake_hevy.accounts["fake-hevy-key-2"].routines))
+    body = {"routine": {"title": "Taken", "exercises": []}}
+    response = await fake_hevy_client.put(f"/v1/routines/{other_routine}", json=body, headers=KEY_1)
+    assert response.status_code == 404
+    own = await fake_hevy_client.put(f"/v1/routines/{other_routine}", json=body, headers=KEY_2)
+    assert own.status_code == 200

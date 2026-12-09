@@ -11,7 +11,7 @@ from structlog.typing import EventDict, FilteringBoundLogger, Processor, Wrapped
 from trainsync.core.settings import Settings
 
 REDACTED = "***"
-_SENSITIVE_KEY = re.compile(r"token|secret|authorization|password|api_key", re.IGNORECASE)
+_SENSITIVE_KEY = re.compile(r"token|secret|authorization|password|api[-_]key", re.IGNORECASE)
 
 
 def _redact_value(value: object) -> object:

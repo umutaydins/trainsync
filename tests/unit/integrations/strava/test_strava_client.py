@@ -178,6 +178,8 @@ NON_STRAVA_HTTP_CLIENTS = {
     "modules/notifications/coach.py",
     "modules/notifications/digest.py",
     "integrations/openfoodfacts/client.py",
+    "integrations/hevy/client.py",
+    "integrations/resilience/retry.py",
 }
 
 

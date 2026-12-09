@@ -63,13 +63,14 @@ ignore = []
 "tests/**" = ["S101", "S105", "S106", "S311"]
 "scripts/**" = ["S603", "S607"]
 "fake_strava/**" = ["S311"]
+"fake_hevy/**" = ["S311"]
 "loadtest/**" = ["S311"]
 
 # ---------------------------------------------------------------- mypy
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["src", "fake_strava"]
+files = ["src", "fake_strava", "fake_hevy"]
 warn_unreachable = true
 pretty = true
 

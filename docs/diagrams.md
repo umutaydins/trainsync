@@ -46,6 +46,7 @@ All diagrams are Mermaid, so GitHub renders them inline. They describe the desig
 ```mermaid
 flowchart LR
     strava[("Strava API")]
+    hevyapi[("Hevy API")]
     client_user(["API client<br/>(curl, notebooks)"])
     browser(["Browser"])
     tg_user(["Telegram chat"])
@@ -103,6 +104,12 @@ flowchart LR
             breaker["CircuitBreaker"]
         end
 
+        subgraph hc["hevy package (P9.11; no caller before P9.12)"]
+            hclient["HevyClient<br/>API key per call"]
+            hbudget["HevyBudget<br/>5-minute window"]
+            hbreaker["CircuitBreaker (hevy)"]
+        end
+
         pg[("PostgreSQL")]
         redis[("Redis<br/>queue · locks · budget · breaker state · stats cache")]
     end
@@ -126,6 +133,11 @@ flowchart LR
     breaker -- "state" --> redis
     read -- "status: budget, breakers" --> redis
     sclient -- "HTTPS (httpx)" --> strava
+    hclient --> hbudget
+    hclient --> hbreaker
+    hbudget -- "usage, closed window" --> redis
+    hbreaker -- "state (hevy:breaker:)" --> redis
+    hclient -- "HTTPS (httpx), api-key" --> hevyapi
     worker -- "upsert" --> pg
     read -- "SELECT" --> pg
     read -- "stats cache (data version key)" --> redis
@@ -193,6 +205,7 @@ flowchart TB
             bot["bot<br/>python -m trainsync.entrypoints.bot<br/>metrics :9101"]
             migrate["migrate<br/>alembic upgrade head<br/>(one-shot)"]
             fake["fake-strava<br/>uvicorn :8001"]
+            fakehevy["fake-hevy<br/>uvicorn :8002"]
             pg[("postgres:16<br/>volume pgdata")]
             rd[("redis:7<br/>volume redisdata")]
         end
@@ -203,6 +216,7 @@ flowchart TB
     browser -- ":9100 (metrics)" --> worker
     browser -- ":9101 (metrics)" --> bot
     browser -- ":8001 (OAuth authorize)" --> fake
+    browser -. ":8002 (fake Hevy API, /_control)" .-> fakehevy
     web -- "http://api:8000 + Bearer session token" --> api
     bot -- "http://api:8000 + service key + X-Acting-User" --> api
     migrate --> pg
@@ -1686,7 +1700,9 @@ flowchart TB
   end
   subgraph I["integrations"]
     direction LR
-    istrava["strava"] ~~~ itelegram["telegram"] ~~~ ianthropic["anthropic"] ~~~ ioff["openfoodfacts"]
+    istrava["strava"] ~~~ ihevy["hevy"] ~~~ itelegram["telegram"] ~~~ ianthropic["anthropic"] ~~~ ioff["openfoodfacts"]
+    iresilience["resilience (retry, breaker)"]
+    istrava & ihevy --> iresilience
   end
   C["core"]
   E --> M --> I --> C

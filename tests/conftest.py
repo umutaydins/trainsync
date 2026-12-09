@@ -7,6 +7,9 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi import FastAPI
 
+from fake_hevy.app import create_app as create_fake_hevy
+from fake_hevy.config import FakeHevyConfig
+from fake_hevy.state import FakeHevyState
 from fake_strava.app import create_app as create_fake_strava
 from fake_strava.clock import FakeClock
 from fake_strava.config import FakeStravaConfig
@@ -123,3 +126,33 @@ async def fake_strava_login(
 @pytest.fixture
 async def fake_strava_token(fake_strava_client: httpx.AsyncClient) -> dict[str, Any]:
     return await fake_strava_login(fake_strava_client)
+
+
+# ---------------------------------------------------------------- fake_hevy (in-process)
+
+FAKE_HEVY_BASE_URL = "http://fake-hevy"
+
+
+@pytest.fixture
+def fake_hevy_config() -> FakeHevyConfig:
+    return FakeHevyConfig()
+
+
+@pytest.fixture
+def fake_hevy_app(fake_hevy_config: FakeHevyConfig, fake_clock: FakeClock) -> FastAPI:
+    """The fake runs on the same `fake_clock` as fake_strava."""
+    return create_fake_hevy(fake_hevy_config, fake_clock)
+
+
+@pytest.fixture
+def fake_hevy(fake_hevy_app: FastAPI) -> FakeHevyState:
+    """Direct handle on the fake's in-memory state."""
+    state: FakeHevyState = fake_hevy_app.state.fake
+    return state
+
+
+@pytest.fixture
+async def fake_hevy_client(fake_hevy_app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    transport = httpx.ASGITransport(app=fake_hevy_app)
+    async with httpx.AsyncClient(transport=transport, base_url=FAKE_HEVY_BASE_URL) as client:
+        yield client

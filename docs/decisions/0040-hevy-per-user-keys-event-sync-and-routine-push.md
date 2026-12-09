@@ -35,6 +35,16 @@ sent to Hevy as routines, and the work is part of Phase 9.
 - **Layout**: `integrations/hevy/` is the only code that calls Hevy. `modules/hevy/` sits beside
   `sync` in the layer above `training`. Lower modules never import it: a program change or an
   upserted activity enqueues its jobs by name, as `sync` does for notifications.
+- **Shared retry and breaker** (decided on 2026-12-09, while planning P9.11): the retry policy
+  and the circuit breaker class move from `integrations/strava/` to `integrations/resilience/`,
+  and both clients use them. The Strava files keep their names and re-export, so no import
+  outside `integrations/strava/` changes, and the Strava breaker keeps its errors, its gauge,
+  its log events and its Redis keys (`breaker:{process}`). The Hevy client has its own
+  instance, published under `hevy:breaker:{process}`, so the Strava status and the stack alert
+  never read it. A read (`GET`) and an update (`PUT`) are retried on network errors, timeouts
+  and 5xx. A create (`POST`) is retried only when the request was never sent (connect error,
+  connect timeout, pool timeout): Hevy has no delete, so a create that is sent twice leaves a
+  duplicate that cannot be removed through the API.
 - **Sync by events**: the first import and the incremental sync both read
   `GET /v1/workouts/events`. The first import pages from the epoch with a stored page cursor and
   stops after `HEVY_BACKFILL_PAGES_PER_JOB` pages to re-enqueue itself (fair scheduling, ADR
@@ -90,6 +100,13 @@ sent to Hevy as routines, and the work is part of Phase 9.
   `raw` keeps the data until a feature needs it.
 - Editing Hevy workouts from trainsync (`PUT /v1/workouts/{id}`) — conflict handling for little
   gain.
+
+- **The Hevy client imports the breaker from `integrations/strava/`**: one unit test keeps
+  every httpx client outside that package from importing it, so that only the Strava client
+  can call Strava. Importing through a module without httpx would pass the test and defeat its
+  purpose; narrowing the test would loosen a check.
+- **Retrying a create like a read**: a read timeout after Hevy stored the routine would create
+  it a second time.
 
 ## Consequences
 - Statistics, records, suggestions, digests and the adaptive engine work from Hevy-logged

@@ -133,9 +133,10 @@ Playwright + axe.
 Bot: Telegram Bot API over plain httpx · Anthropic SDK (optional questions).
 
 ## Run locally
-The compose stack runs postgres, redis, fake_strava (a Strava imitation), a one-shot `migrate`
-service, the API, the worker, the Telegram bot and the web dashboard. It needs no Strava account
-and no Telegram token (without one the bot only serves its metrics on :9101).
+The compose stack runs postgres, redis, fake_strava (a Strava imitation), fake_hevy (a Hevy
+imitation), a one-shot `migrate` service, the API, the worker, the Telegram bot and the web
+dashboard. It needs no Strava account and no Telegram token (without one the bot only serves its
+metrics on :9101).
 ```
 docker compose up -d --build --wait
 docker compose exec api python -m trainsync.entrypoints.cli owner set-password
@@ -453,6 +454,21 @@ P8.10, P8.11 ([ADR 0038](docs/decisions/0038-progress-stats-aggregation.md)). De
 | `STATS_DIGEST_ENABLED` | worker | on with a bot token | Monday and 1st-of-month progress digests; `false` = off for everyone; otherwise each user's `stats_digest_enabled` setting (null = on) decides |
 | `STATS_DIGEST_TIME` | worker | `09:00` | Local time of the digests |
 
+## Configuration added for Hevy (Phase 9)
+P9.11 ([ADR 0040](docs/decisions/0040-hevy-per-user-keys-event-sync-and-routine-push.md)).
+Defaults in [.env.example](.env.example). The client and `fake_hevy` exist; nothing calls Hevy
+before P9.12. The local compose stack points `HEVY_API_BASE_URL` at the `fake-hevy` service on
+port 8002 (seeded keys `fake-hevy-key-1`, `fake-hevy-key-2`); `compose.prod.yml` and
+`compose.demo.yml` leave Hevy off.
+
+| Variable | Used by | Default | Purpose |
+|---|---|---|---|
+| `HEVY_ENABLED` | API, worker | `false` | The whole Hevy integration on or off |
+| `HEVY_API_BASE_URL` | API, worker | `https://api.hevyapp.com` | Where the Hevy client sends its requests |
+| `HEVY_REQUESTS_PER_5MIN` | API, worker | `600` | Requests per 5-minute window for every user together (1–1000; Hevy allows 1,000 per IP address); above 80 % only webhook fetches and incremental syncs go on |
+| `HEVY_BREAKER_FAILURE_THRESHOLD` | API, worker | `5` | Consecutive failed Hevy calls before the circuit opens |
+| `HEVY_BREAKER_COOLDOWN_S` | API, worker | `30` | Seconds the circuit stays open before one probe |
+
 ## API
 Interactive docs at http://localhost:8000/docs; the OpenAPI document is committed as
 [docs/openapi.json](docs/openapi.json). `/v1` needs one of:
@@ -499,7 +515,7 @@ curl -s http://localhost:8000/metrics | grep strava_
 ## Quality gates
 | Command | What it checks |
 |---|---|
-| `make verify` | ruff (lint + format), mypy `--strict` on `src/` and `fake_strava/`, unit and integration tests (testcontainers Postgres + Redis + fake_strava), branch coverage ≥ 85% (currently 97%) |
+| `make verify` | ruff (lint + format), mypy `--strict` on `src/`, `fake_strava/` and `fake_hevy/`, unit and integration tests (testcontainers Postgres + Redis + fake_strava), branch coverage ≥ 85% (currently 97%) |
 | `make test-fault` | one fault-injection test per row of the [failure-modes table](docs/architecture.md#failure-modes-this-design-handles) |
 | `make audit` | `pip-audit` over every locked dependency (hash-pinned) |
 | `make compose-smoke` | builds the images, starts the whole stack (including `web` and `bot`) with healthchecks, runs the OAuth flow, checks the web login gate, the BFF and that no response carries the API key, tears down |

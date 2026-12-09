@@ -62,6 +62,8 @@ src/trainsync/
   integrations/    # outbound clients only, never import modules
     notifier.py    #   Notifier interface (Telegram today, another channel later)
     strava/        #   Strava HTTP client, rate limiter, retries, circuit breaker, budget
+    hevy/          #   Hevy HTTP client (key per call), models, 5-minute budget (ADR 0040)
+    resilience/    #   retry policy and circuit breaker shared by strava/ and hevy/
     telegram/      #   Bot API client, Telegram notifier
     anthropic/     #   Claude Messages API call, the assistant's tool definitions
     openfoodfacts/ #   product lookup
@@ -97,6 +99,7 @@ web/src/           # Next.js: app/ (routes only), features/<domain>/, lib/ (BFF,
                    # i18n/ (next-intl; tr/en messages per feature), styles/ (design tokens);
                    # ESLint boundaries
 fake_strava/       # standalone FastAPI app that imitates the Strava API (dev + tests + load tests)
+fake_hevy/         # the same for the Hevy API (port 8002, seeded keys fake-hevy-key-N)
 tests/{unit,integration}/<mirror of src/trainsync>/   tests/fault/ (end-to-end scenarios)
 config/            # messages.local.example.yaml (the real file is git-ignored)
 deploy/            # gateway (Caddy), backup image, launchd, compose overlays
@@ -119,7 +122,7 @@ uv run alembic upgrade head
 uv run uvicorn trainsync.entrypoints.api.app:create_app --factory --reload
 uv run arq trainsync.entrypoints.worker.settings.WorkerSettings
 uv run pytest
-uv run ruff check . && uv run ruff format --check . && uv run mypy   # src/ + fake_strava/
+uv run ruff check . && uv run ruff format --check . && uv run mypy   # src/ + fake_strava/ + fake_hevy/
 make verify          # lint + mypy + unit + integration — must be green before merge
 make compose-smoke   # build + start the compose stack, OAuth smoke test, tear down
 docker compose up -d --build   # full local stack (migrations run in the one-shot `migrate` service)

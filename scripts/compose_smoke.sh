@@ -17,7 +17,7 @@ cleanup() {
   status=$?
   if [ "$status" -ne 0 ]; then
     echo "smoke: FAILED, recent logs:" >&2
-    compose logs --tail=50 api worker migrate fake-strava web >&2 || true
+    compose logs --tail=50 api worker migrate fake-strava fake-hevy web >&2 || true
   fi
   compose down -v --remove-orphans >/dev/null 2>&1 || true
   exit "$status"
@@ -37,6 +37,25 @@ compose up -d --build --wait --wait-timeout 180
 echo "smoke: readiness"
 ready=$(curl -fsS "$API/health/ready") || fail "/health/ready not 200"
 echo "  $ready"
+
+echo "smoke: fake hevy"
+# From the worker, at its HEVY_API_BASE_URL: the address the Hevy client will call (P9.11).
+hevy_status() {
+  compose exec -T worker python -c '
+import os, sys, urllib.error, urllib.request
+url = os.environ["HEVY_API_BASE_URL"] + "/v1/user/info"
+request = urllib.request.Request(url, headers={"api-key": sys.argv[1]})
+try:
+    print(urllib.request.urlopen(request, timeout=5).status)
+except urllib.error.HTTPError as exc:
+    print(exc.code)
+' "$1"
+}
+code=$(hevy_status fake-hevy-key-1) || fail "fake hevy not reachable from the worker"
+[ "$code" = "200" ] || fail "fake hevy with a seeded key: $code"
+code=$(hevy_status not-a-hevy-key) || fail "fake hevy not reachable from the worker"
+[ "$code" = "401" ] || fail "fake hevy with an unknown key: $code"
+echo "  seeded key 200, unknown key 401"
 
 echo "smoke: owner account"
 printf '%s\n' "$OWNER_PASSWORD" \

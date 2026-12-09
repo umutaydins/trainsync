@@ -27,6 +27,22 @@ STRAVA_RATELIMIT_USAGE = Gauge(
     "Share of Strava's rate limit used, from the latest response",
     ["window"],
 )
+HEVY_REQUESTS = Counter(
+    "hevy_requests_total",
+    "HTTP requests sent to Hevy, one per attempt",
+    ["endpoint", "status"],
+)
+HEVY_REQUEST_DURATION = Histogram(
+    "hevy_request_seconds",
+    "Duration of one HTTP attempt to Hevy",
+    ["endpoint"],
+    buckets=(0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0),
+)
+HEVY_RETRIES = Counter("hevy_retries_total", "Retried Hevy attempts (5xx, timeouts)")
+HEVY_BUDGET_USED = Gauge(
+    "hevy_budget_used",
+    "Share of the Hevy 5-minute budget used, as this process last counted it (ADR 0040)",
+)
 SYNC_JOBS = Counter("sync_jobs_total", "Finished sync job runs", ["kind", "status"])
 WEBHOOK_EVENTS = Counter(
     "webhook_events_total",

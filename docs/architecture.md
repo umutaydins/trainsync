@@ -52,8 +52,14 @@ periods with the ones before, in their own time zone (ADR 0038).
   Today, Workout, Food, Progress and Me tabs, activities, sync, onboarding, legal pages and the
   owner's admin; installable as a PWA with a shell-only service worker. Details in
   [Web app](#web-app).
+- **Hevy client** (`integrations/hevy/`, P9.11, ADR 0040): the only place that will talk to
+  Hevy. Each call takes the user's API key; the client keeps none. Shared 5-minute request budget
+  in Redis, retries and its own circuit breaker, both shared with the Strava client through
+  `integrations/resilience/`. Nothing calls it before P9.12.
 - **fake_strava**: a small FastAPI app that mimics the endpoints we use, with configurable
   latency, error rate and rate-limit headers. Used for local dev, integration tests and load tests.
+- **fake_hevy**: the same for the Hevy endpoints the client uses: accounts by API key, an events
+  feed, routines and folders, Hevy's 429 window, control endpoints for tests (P9.11).
 
 ## Code layout
 
@@ -82,9 +88,12 @@ flowchart TB
   end
   subgraph integrations["integrations/ — outbound clients only"]
     stravaClient["strava"]
+    hevyClient["hevy"]
     telegram
     anthropic
     off["openfoodfacts"]
+    resilience["resilience: retry, breaker"]
+    stravaClient & hevyClient --> resilience
   end
   core["core/ — settings, db, ORM base, logging, metrics, crypto, clock, errors, deps, jobs"]
   entrypoints --> modules --> integrations --> core
@@ -94,7 +103,9 @@ flowchart TB
 | Folder | Holds | May import |
 |---|---|---|
 | `core/` | settings, DB engine/session (`db.py`), ORM base (`orm.py`), logging, metrics, crypto, signed state, clock, OpenAPI error docs, FastAPI deps, job queue, shared httpx client | nothing above it |
-| `integrations/strava/` | HTTP client, rate limiter, retries, circuit breaker, rate budget | `core` |
+| `integrations/strava/` | HTTP client, rate limiter, rate budget, the Strava profile of the shared retry and circuit breaker | `core`, `integrations.resilience` |
+| `integrations/hevy/` | HTTP client (key per call, never kept), models, errors, 5-minute budget, telemetry, `build_hevy_client` (P9.11, ADR 0040) | `core`, `integrations.resilience` |
+| `integrations/resilience/` | retry policy, circuit breaker class, breaker state in Redis per key prefix (ADR 0005, ADR 0040) | `core` |
 | `integrations/telegram/` | Bot API client, Telegram notifier | `core`, `integrations` |
 | `integrations/anthropic/` | the Messages API call, the assistant's tool definitions | — |
 | `integrations/openfoodfacts/` | product lookup | `core` |
