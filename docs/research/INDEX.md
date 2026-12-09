@@ -4,8 +4,9 @@ One row per research file in this folder. A research file is input for briefs
 and decision records; it is never a decision itself. Dev agents look at this
 table at the start of a task.
 
-No research file exists yet. What was read about the Hevy API on 2026-12-08 is in the context section of
+What was read about the Hevy API on 2026-12-08 is in the context section of
 `docs/decisions/0040-hevy-per-user-keys-event-sync-and-routine-push.md`.
 
 | File | Topic | Areas affected | Date |
 | --- | --- | --- | --- |
+| [hevy-builtin-template-ids.md](hevy-builtin-template-ids.md) | Whether Hevy built-in template ids are global, public template lists and their licenses, and ADR 0040's other open points (body measurement order, events `since`, the `POST /v1/exercise_templates` answer) | Product, Backend, Frontend (P9.11, P9.13, P9.14, P9.16, P9.17, P9.18) | 2026-12-09 |
