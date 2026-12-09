@@ -235,6 +235,37 @@ async def test_create_template_routine_and_folder(fake_hevy_client: httpx.AsyncC
     assert invalid.status_code == 400
 
 
+async def test_rotating_a_key_revokes_the_old_one(
+    fake_hevy_client: httpx.AsyncClient, fake_hevy: FakeHevyState
+) -> None:
+    """What a user does on Hevy's site (P9.12): a new key for the same account."""
+    account = (await fake_hevy_client.get("/v1/user/info", headers=KEY_1)).json()["data"]
+    rotated = await fake_hevy_client.post("/_control/keys/rotate", json={"account": 1})
+    assert rotated.status_code == 200
+    new_key = rotated.json()["key"]
+    assert rotated.json() == {"account": 1, "key": new_key}
+    assert new_key not in {"fake-hevy-key-1", "fake-hevy-key-2"}
+
+    old = await fake_hevy_client.get("/v1/user/info", headers=KEY_1)
+    assert (old.status_code, old.json()) == (401, {"error": "Unauthorized"})
+    new = await fake_hevy_client.get("/v1/user/info", headers={"api-key": new_key})
+    assert new.status_code == 200
+    assert new.json()["data"] == account
+    other = await fake_hevy_client.get("/v1/user/info", headers=KEY_2)
+    assert other.json()["data"]["id"] != account["id"]
+
+    added = await fake_hevy_client.post("/_control/workouts", json={"action": "add", "account": 1})
+    assert added.status_code == 200
+    assert added.json()["id"] in fake_hevy.accounts[new_key].workouts
+    unknown = await fake_hevy_client.post("/_control/keys/rotate", json={"account": 99})
+    assert unknown.status_code == 404
+
+    await fake_hevy_client.post("/_control/reset")
+    assert (await fake_hevy_client.get("/v1/user/info", headers=KEY_1)).status_code == 200
+    gone = await fake_hevy_client.get("/v1/user/info", headers={"api-key": new_key})
+    assert gone.status_code == 401
+
+
 async def test_routine_of_another_account_is_404(
     fake_hevy_client: httpx.AsyncClient, fake_hevy: FakeHevyState
 ) -> None:

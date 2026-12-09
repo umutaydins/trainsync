@@ -141,7 +141,8 @@ class Page(HevyModel):
 class WorkoutEventsPage(Page):
     """`GET /v1/workouts/events`: newest first."""
 
-    # A feed with no events has come back without this key (ADR 0040): an empty page.
+    # An empty feed has been reported to come back without this key
+    # (docs/research/hevy-builtin-template-ids.md, section 3): an empty page.
     events: list[WorkoutEvent] = Field(default_factory=list)
 
 

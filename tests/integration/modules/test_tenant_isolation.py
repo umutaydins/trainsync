@@ -15,14 +15,20 @@ import httpx
 import pytest
 from asgi_lifespan import LifespanManager
 from fastapi import FastAPI
+from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from tests.conftest import TEST_FERNET_KEY
 from tests.support.accounts import Account, create_user, signed_in
 from tests.support.factories import create_athlete, strava_activity
+from tests.support.hevy_connections import connect_hevy, connection_of, key_of
+from trainsync.core.crypto import TokenCipher
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.api.app import create_app
 from trainsync.modules.activities.repository import ActivityRepository
 
+CIPHER = TokenCipher(SecretStr(TEST_FERNET_KEY))
+ALICE_HEVY_KEY = "alice-hevy-key"
 DAY = "2026-10-18"
 STARTED = datetime(2026, 10, 18, 17, 0, tzinfo=UTC)
 PROFILE = {
@@ -67,8 +73,16 @@ class Owned:
 
 
 @pytest.fixture
-async def app(integration_settings: Settings) -> AsyncIterator[FastAPI]:
-    app = create_app(integration_settings)
+def settings(integration_settings: Settings) -> Settings:
+    # Hevy on, so `/v1/me/hevy` answers (P9.12); its address points nowhere, nothing calls it.
+    return integration_settings.model_copy(
+        update={"hevy_enabled": True, "hevy_api_base_url": "http://hevy.invalid"}
+    )
+
+
+@pytest.fixture
+async def app(settings: Settings) -> AsyncIterator[FastAPI]:
+    app = create_app(settings)
     async with LifespanManager(app):
         yield app
 
@@ -143,6 +157,7 @@ async def _create_everything(
     athlete = await create_athlete(sessionmaker, 3001, user_id=alice.id)
     async with sessionmaker.begin() as session:
         await ActivityRepository(session).upsert_many(athlete, [strava_activity(777)])
+    await connect_hevy(sessionmaker, CIPHER, alice.id, hevy_user_id="hevy-of-a", key=ALICE_HEVY_KEY)
     sessions = await _ok(await api.get("/v1/me/sessions"))
     return Owned(
         program_id=program["id"],
@@ -300,6 +315,33 @@ async def _nothing_of_alice_in_the_stats(as_bob: httpx.AsyncClient) -> None:
     assert {(d["sessions"], d["checkin"]) for d in heatmap["days"]} == {(0, None)}
     prs = await _ok(await as_bob.get("/v1/stats/prs"))
     assert prs["records"] == []
+
+
+async def test_user_b_cannot_see_or_remove_user_a_s_hevy_connection(
+    app: FastAPI, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    """P9.12: `/v1/me/hevy` has no path parameter, so the walk above does not reach it."""
+    alice = await create_user(sessionmaker, "alice@example.com")
+    bob = await create_user(sessionmaker, "bob@example.com")
+    async with signed_in(app, alice) as as_alice:
+        await _create_everything(as_alice, sessionmaker, alice)
+    stored = await key_of(sessionmaker, alice.id)
+    async with signed_in(app, bob) as as_bob:
+        for method in ("GET", "DELETE"):
+            response = await as_bob.request(method, "/v1/me/hevy")
+            assert (response.status_code, response.json()) == (
+                404,
+                {"detail": "hevy_not_connected"},
+            ), method
+    connection = await connection_of(sessionmaker, alice.id)
+    assert connection is not None
+    assert connection.status == "active"
+    assert stored is not None
+    assert await key_of(sessionmaker, alice.id) == stored
+    assert CIPHER.decrypt(stored) == ALICE_HEVY_KEY
+    async with signed_in(app, alice) as as_alice:
+        mine = await _ok(await as_alice.get("/v1/me/hevy"))
+    assert (mine["username"], mine["status"]) == (f"lifter_{alice.id}", "active")
 
 
 async def test_the_same_client_ids_and_days_are_independent_per_user(

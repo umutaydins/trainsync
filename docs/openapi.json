@@ -2962,6 +2962,176 @@
         "title": "HeatmapOut",
         "type": "object"
       },
+      "HevyConnectionOut": {
+        "description": "The connection's state. Never the key or a part of it.",
+        "examples": [
+          {
+            "backfill_finished_at": "2026-12-09T08:04:30Z",
+            "backfill_started_at": "2026-12-09T08:00:02Z",
+            "connected_at": "2026-12-09T08:00:00Z",
+            "last_synced_at": "2026-12-09T08:15:00Z",
+            "status": "active",
+            "username": "lifter_1"
+          }
+        ],
+        "properties": {
+          "backfill_finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the first import finished",
+            "title": "Backfill Finished At"
+          },
+          "backfill_started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the first import started",
+            "title": "Backfill Started At"
+          },
+          "connected_at": {
+            "format": "date-time",
+            "title": "Connected At",
+            "type": "string"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A fixed code, such as `invalid_key`",
+            "title": "Last Error"
+          },
+          "last_synced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Synced At"
+          },
+          "last_webhook_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Webhook At"
+          },
+          "status": {
+            "$ref": "#/components/schemas/HevyStatus",
+            "description": "`active`; `invalid` once Hevy refused the stored key (save a new one); `disconnecting` until the worker has removed your Hevy data"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Hevy username, when Hevy sent one",
+            "title": "Username"
+          }
+        },
+        "required": [
+          "username",
+          "status",
+          "connected_at",
+          "last_synced_at",
+          "last_webhook_at",
+          "last_error",
+          "backfill_started_at",
+          "backfill_finished_at"
+        ],
+        "title": "HevyConnectionOut",
+        "type": "object"
+      },
+      "HevyDisconnectOut": {
+        "description": "`DELETE` answers at once; the worker removes the rest.",
+        "examples": [
+          {
+            "deleted_at_hevy": false,
+            "status": "disconnecting"
+          }
+        ],
+        "properties": {
+          "deleted_at_hevy": {
+            "const": false,
+            "description": "Nothing is deleted in your Hevy account: routines sent there stay",
+            "title": "Deleted At Hevy",
+            "type": "boolean"
+          },
+          "status": {
+            "const": "disconnecting",
+            "description": "The key is deleted; your Hevy data here follows shortly",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "deleted_at_hevy"
+        ],
+        "title": "HevyDisconnectOut",
+        "type": "object"
+      },
+      "HevyKeyIn": {
+        "description": "Your Hevy API key.",
+        "examples": [
+          {
+            "api_key": "your-hevy-api-key"
+          }
+        ],
+        "properties": {
+          "api_key": {
+            "description": "Your personal Hevy API key (needs Hevy Pro). Surrounding white space is ignored. Stored encrypted and never shown again.",
+            "format": "password",
+            "title": "Api Key",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "api_key"
+        ],
+        "title": "HevyKeyIn",
+        "type": "object"
+      },
+      "HevyStatus": {
+        "enum": [
+          "active",
+          "invalid",
+          "disconnecting"
+        ],
+        "title": "HevyStatus",
+        "type": "string"
+      },
       "InviteCreated": {
         "examples": [
           {
@@ -10088,6 +10258,230 @@
           }
         ],
         "summary": "Export all my data",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/v1/me/hevy": {
+      "delete": {
+        "description": "Deletes the key at once and marks the connection `disconnecting`; the worker then deletes your Hevy data here and the connection. Nothing is deleted in your Hevy account. Asking again while the connection is `disconnecting` answers the same.",
+        "operationId": "disconnect_v1_me_hevy_delete",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HevyDisconnectOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "hevy_not_connected"
+                }
+              }
+            },
+            "description": "Hevy is off on this server (`Not Found`), or you have no Hevy connection (`hevy_not_connected`)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "invalid_request"
+                }
+              }
+            },
+            "description": "The request could not be read (`invalid_request`); the answer never repeats what was sent"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Disconnect Hevy",
+        "tags": [
+          "me"
+        ]
+      },
+      "get": {
+        "description": "The connection's status, the last sync and the import progress; never the key.",
+        "operationId": "connection_v1_me_hevy_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HevyConnectionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "hevy_not_connected"
+                }
+              }
+            },
+            "description": "Hevy is off on this server (`Not Found`), or you have no Hevy connection (`hevy_not_connected`)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "invalid_request"
+                }
+              }
+            },
+            "description": "The request could not be read (`invalid_request`); the answer never repeats what was sent"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "My Hevy connection",
+        "tags": [
+          "me"
+        ]
+      },
+      "put": {
+        "description": "Checks the key with Hevy (`GET /v1/user/info`), then stores it encrypted and queues the first import of your workouts unless it has finished. Saving a new key for the same Hevy account keeps your data and sync state, and an `invalid` connection is `active` again. `201` for a new connection, `200` for a new key of the existing one.",
+        "operationId": "connect_v1_me_hevy_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HevyKeyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HevyConnectionOut"
+                }
+              }
+            },
+            "description": "The existing connection took the new key"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HevyConnectionOut"
+                }
+              }
+            },
+            "description": "Connected: a new connection"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Not Found"
+                }
+              }
+            },
+            "description": "Hevy is off on this server"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "hevy_account_taken"
+                }
+              }
+            },
+            "description": "The Hevy account is connected to another user (`hevy_account_taken`), you are connected to another Hevy account (`hevy_account_differs`: disconnect first), or your connection is being removed (`hevy_disconnecting`: try again when it is gone)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "invalid_key"
+                }
+              }
+            },
+            "description": "Hevy refused the key, or it is empty, longer than 256 characters or holds other than visible ASCII characters (`invalid_key`); or the body is not `{\"api_key\": \"…\"}` (`invalid_request`). The answer never repeats what was sent"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "hevy_unavailable"
+                }
+              }
+            },
+            "description": "Hevy cannot be reached or refuses more requests just now; nothing was stored. Try again later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait, when known",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Connect Hevy with my API key",
         "tags": [
           "me"
         ]

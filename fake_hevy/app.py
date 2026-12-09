@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Annotated, Any
 
 import httpx
-from fastapi import Depends, FastAPI, Header, Query, Request, Response
+from fastapi import Body, Depends, FastAPI, Header, Query, Request, Response
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -295,6 +295,17 @@ def _add_control_routes(app: FastAPI) -> None:
                 "workout": None if workout is None else workout.to_json(),
             }
         )
+
+    @app.post(f"{CONTROL_PREFIX}/keys/rotate")
+    async def rotate_key(
+        account: Annotated[int, Body(embed=True, ge=1)], state: StateDep
+    ) -> Response:
+        """The user makes a new key for the account on Hevy's site; the old one stops working."""
+        try:
+            key = state.rotate_key(account)
+        except KeyError as exc:
+            return JSONResponse({"detail": f"unknown {exc.args[0]}"}, status_code=404)
+        return JSONResponse({"account": account, "key": key})
 
     @app.post(f"{CONTROL_PREFIX}/webhook")
     async def send_webhook(body: WebhookRequest, request: Request) -> WebhookDelivery:

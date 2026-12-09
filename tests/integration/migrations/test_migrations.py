@@ -44,6 +44,8 @@ TABLES = {
     "invites",
     "password_resets",
     "user_data_versions",
+    "hevy_connections",
+    "hevy_api_keys",
 }
 
 

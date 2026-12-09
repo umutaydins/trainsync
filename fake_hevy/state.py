@@ -18,7 +18,6 @@ from fake_hevy.seed import (
     FakeRoutine,
     FakeTemplate,
     FakeWorkout,
-    account_key,
     make_workout,
     new_uuid,
     seed_accounts,
@@ -53,6 +52,7 @@ class FakeHevyState:
             )
         }
         self.next_folder_id = FIRST_FOLDER_ID + 10_000
+        self.rotations = 0
         self.window_start: datetime | None = None
         self.window_count = 0
         self.stats: Counter[tuple[str, int]] = Counter()
@@ -65,12 +65,26 @@ class FakeHevyState:
     def account(self, key: str | None) -> FakeAccount | None:
         return self.accounts.get(key or "")
 
+    def rotate_key(self, number: int) -> str:
+        """What a user does on Hevy's site: a new key for the `number`-th account. The old key
+        answers 401 from now on; `reset` brings the seeded keys back."""
+        account = self.account_number(number)
+        self.rotations += 1
+        key = f"fake-hevy-rotated-key-{number}-{self.rotations}"
+        # Rebuilt in the same order, so `account_number` still finds every account.
+        self.accounts = {
+            (key if old == account.key else old): each for old, each in self.accounts.items()
+        }
+        account.key = key
+        return key
+
     def account_number(self, number: int) -> FakeAccount:
-        """The account of `fake-hevy-key-{number}`; `KeyError` if there is none."""
-        account = self.accounts.get(account_key(number - 1))
-        if account is None:
+        """The `number`-th account (1 is the one seeded with `fake-hevy-key-1`), whatever its
+        key is now; `KeyError` if there is none."""
+        accounts = list(self.accounts.values())
+        if not 1 <= number <= len(accounts):
             raise KeyError("account")
-        return account
+        return accounts[number - 1]
 
     # ------------------------------------------------------------------ limits
     def consume_rate_limit(self) -> bool:

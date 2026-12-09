@@ -52,10 +52,12 @@ periods with the ones before, in their own time zone (ADR 0038).
   Today, Workout, Food, Progress and Me tabs, activities, sync, onboarding, legal pages and the
   owner's admin; installable as a PWA with a shell-only service worker. Details in
   [Web app](#web-app).
-- **Hevy client** (`integrations/hevy/`, P9.11, ADR 0040): the only place that will talk to
+- **Hevy client** (`integrations/hevy/`, P9.11, ADR 0040): the only place that talks to
   Hevy. Each call takes the user's API key; the client keeps none. Shared 5-minute request budget
   in Redis, retries and its own circuit breaker, both shared with the Strava client through
-  `integrations/resilience/`. Nothing calls it before P9.12.
+  `integrations/resilience/`. The API checks a key with it at connect (P9.12). The worker builds
+  it too; its Hevy jobs, from P9.13 on, are to call it only through `HevyAccess`
+  (`modules/hevy/access.py`, built in P9.12).
 - **fake_strava**: a small FastAPI app that mimics the endpoints we use, with configurable
   latency, error rate and rate-limit headers. Used for local dev, integration tests and load tests.
 - **fake_hevy**: the same for the Hevy endpoints the client uses: accounts by API key, an events
@@ -79,12 +81,13 @@ flowchart TB
     notifications --> chat
     chat --> stats
     stats --> users & admin
-    users & admin --> coach & checkin & nutrition & sync
+    users & admin --> coach & checkin & nutrition & sync & hevy
     coach & checkin & nutrition --> training
     training & sync & nutrition --> activities
     sync --> strava
     activities -.tables.-> strava
     strava --> auth
+    hevy --> auth
   end
   subgraph integrations["integrations/ — outbound clients only"]
     stravaClient["strava"]
@@ -113,6 +116,7 @@ flowchart TB
 | `modules/strava/` | OAuth routes bound to the signed-in user, athletes, encrypted tokens, `TokenManager`, `/v1/me/strava` | `auth`, `core`, `integrations` |
 | `modules/activities/` | activity upserts, reads, `/v1/activities` | `strava` tables |
 | `modules/sync/` | backfill, incremental, webhook intake/processing/retry, deauthorization, `/v1/sync/status` | `activities`, `strava` |
+| `modules/hevy/` | the Hevy connection per user (ADR 0040): connection and encrypted key, `/v1/me/hevy`, the `hevy_disconnect` job, `HevyAccess` (the one way a job calls Hevy for a user) (P9.12) | `auth`, `core`, `integrations`; by its layer `training`, `activities`, `strava`; never `sync` |
 | `modules/training/` | exercises, programs, workouts, sets, generator, progression, plates, `/v1/training` | `activities` |
 | `modules/checkin/` | daily check-ins, streaks, `/v1/checkins` | `training` |
 | `modules/nutrition/` | foods, logs, energy balance, free sugar, `/v1/nutrition` | `training`, `activities` |
@@ -230,6 +234,13 @@ Strava and sync:
 Indexes: `activities (athlete_id, start_date desc)`, `activities (athlete_id, sport_type, start_date)`,
 `activities (user_id, start_date desc)`, `webhook_events (status, received_at)`.
 
+Hevy (Phase 9, ADR 0040, migration 0020; P9.12):
+
+| Table | Key columns | Notes |
+|---|---|---|
+| `hevy_connections` | `user_id` (PK, FK `users` cascade), `hevy_user_id` (text, unique), `username`, `status` (`active` / `invalid` / `disconnecting`), `push_routines` (default false), `connected_at`, `backfill_started_at`, `backfill_cursor` (jsonb), `backfill_finished_at`, `events_since`, `last_synced_at`, `last_webhook_at`, `last_error` | one connection per user and one user per Hevy account; `invalid` after Hevy refused the stored key (`last_error` a fixed code such as `invalid_key`), `disconnecting` while `hevy_disconnect` runs; exported with the user's data. The sync columns and `push_routines` are written by P9.14 and P9.17 |
+| `hevy_api_keys` | `user_id` (PK, FK `hevy_connections` cascade), `api_key_enc` (Fernet, `TokenCipher`), `webhook_secret_hash` (SHA-256, unique, nullable; P9.15) | a secret table: never exported, never logged; deleted at once by `DELETE /v1/me/hevy` and by account deletion |
+
 Training (Phase 6, per user since Phase 8, no `athlete_id`; every table below has `user_id`):
 
 | Table | Key columns | Notes |
@@ -327,6 +338,32 @@ The remote call happens outside any DB session, so a slow lookup never holds a c
    then deauthorizes at Strava and deletes its tokens and activities.
 4. Optional `return_to` on step 1 (exact match against `OAUTH_RETURN_TO_ALLOWLIST`) is signed into
    `state`; the callback then sends the browser back there with a 303 (ADR 0015).
+
+### 1b. Hevy connect and disconnect (P9.12, ADR 0040)
+All three routes of `/v1/me/hevy` are in the API document; while `HEVY_ENABLED` is false each
+answers 404. Every error answers a fixed code; no answer and no log line holds the key, and a
+body FastAPI refuses is answered `422 invalid_request` without the refused value.
+1. `PUT /v1/me/hevy {api_key}`: the key is trimmed and must be 1 to 256 visible ASCII characters
+   (else `422 invalid_key`, no call). A connection that is `disconnecting` → `409`, no call. Then
+   `GET /v1/user/info` with the key, at high priority, no database session open: Hevy 401 →
+   `422 invalid_key`; Hevy down, the budget closed or the breaker open → `503 hevy_unavailable`
+   (`Retry-After` when known). Nothing is stored on any refusal.
+2. One transaction upserts the connection (`active`, `last_error` cleared; `connected_at` and the
+   sync state kept) and the encrypted key. A Hevy account another user holds → `409
+   hevy_account_taken` (the unique index decides two requests at once); another Hevy account of
+   the same user → `409 hevy_account_differs`: disconnect first. `201` new, `200` new key.
+3. After the commit, `hevy_backfill` (P9.14) is queued while the first import has not finished;
+   its job id `hevy-backfill:{user_id}` keeps one in the queue.
+4. `DELETE /v1/me/hevy`: one transaction sets `disconnecting` and deletes the key, so no call can
+   be made any more; then `hevy_disconnect` is queued (`202`, again while `disconnecting`). The
+   job deletes the connection (and, from P9.13 on, the user's Hevy rows); it calls nothing at
+   Hevy, runs also while Hevy is off, and keeps no result, so a later disconnect can be queued at
+   once. Nothing is deleted in the Hevy account. Account deletion (`DELETE /v1/me`) does step 4's
+   transaction without the job; the purge's cascade removes the rows.
+5. Jobs call Hevy for a user only through `HevyAccess.call` (`modules/hevy/access.py`): no call
+   while Hevy is off or the connection is not `active`; Hevy 401 → `status=invalid`,
+   `last_error=invalid_key` (unless a new key was saved meanwhile) and `HevyPausedError`, which
+   pauses only that user. Saving a new key makes the connection `active` again.
 
 ### 2. Token refresh
 - Before each Strava call: if `expires_at - 5 min < now`, refresh.

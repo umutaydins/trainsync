@@ -1,16 +1,17 @@
 """Typed access to the per-worker resources that `trainsync.entrypoints.worker.settings.startup`
 puts into arq's ctx."""
 
-from collections.abc import Iterator
-from contextlib import AsyncExitStack, contextmanager
+from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-import structlog
 from arq.connections import ArqRedis
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from trainsync.core.clock import Clock, Sleep
+
+# Moved to `core.logging` for jobs outside this module (P9.12); still importable from here.
+from trainsync.core.logging import job_log_context as job_log_context
 from trainsync.core.settings import Settings
 from trainsync.integrations.strava.budget import Budget, Priority
 from trainsync.integrations.strava.client import StravaClient
@@ -66,17 +67,6 @@ class WorkerContext:
             self.clock,
             self.settings.backfill_pages_per_job,
         )
-
-
-@contextmanager
-def job_log_context(ctx: dict[str, Any], job_name: str, **ids: int) -> Iterator[None]:
-    """Bind `job_id`, `job_name` and the job's ids (e.g. `athlete_id`) to every log line.
-
-    arq runs each job in its own asyncio task, so the binding stays inside this job."""
-    with structlog.contextvars.bound_contextvars(
-        job_id=ctx.get("job_id"), job_name=job_name, **ids
-    ):
-        yield
 
 
 def worker_context(ctx: dict[str, Any]) -> WorkerContext:

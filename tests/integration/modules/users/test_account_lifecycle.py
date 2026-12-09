@@ -10,13 +10,19 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.support.accounts import API_KEY, PASSWORD, Account, client, create_user, signed_in
 from tests.support.factories import create_athlete, strava_activity
+from tests.support.hevy_connections import connect_hevy, connection_of, hevy_rows
 from tests.support.linked import link_chat
+from trainsync.core.crypto import TokenCipher
 from trainsync.core.jobs import ArqJobQueue
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.api.app import create_app
 from trainsync.modules.activities.repository import ActivityRepository
 from trainsync.modules.users.export import SECRET_COLUMNS, owned_tables
 from trainsync.modules.users.lifecycle import purge
+
+
+def hevy_key(user_id: int) -> str:
+    return f"hevy-key-of-user-{user_id}"
 
 
 class Strava:
@@ -48,7 +54,8 @@ async def _rows_of(sessionmaker: async_sessionmaker[AsyncSession], user_id: int)
 
 async def _seed(
     app: FastAPI, sessionmaker: async_sessionmaker[AsyncSession], account: Account
-) -> None:
+) -> bytes:
+    """One of everything for the account; returns the ciphertext of its Hevy key."""
     user_id, email = account.id, account.email
     async with signed_in(app, account) as api:
         await api.put("/v1/checkins/2026-10-18", json={"status": "rest"})
@@ -58,6 +65,13 @@ async def _seed(
     async with sessionmaker.begin() as session:
         await ActivityRepository(session).upsert_many(athlete, [strava_activity(9000 + user_id)])
     await link_chat(sessionmaker, 8000 + user_id, user_id)
+    return await connect_hevy(
+        sessionmaker,
+        TokenCipher.from_settings(app.state.settings),
+        user_id,
+        hevy_user_id=f"hevy-account-{user_id}",
+        key=hevy_key(user_id),
+    )
 
 
 async def test_export_has_every_row_of_mine_and_no_secret(
@@ -65,7 +79,7 @@ async def test_export_has_every_row_of_mine_and_no_secret(
 ) -> None:
     alice = await create_user(sessionmaker, "alice@example.com")
     bob = await create_user(sessionmaker, "bob@example.com")
-    await _seed(app, sessionmaker, alice)
+    alice_hevy = await _seed(app, sessionmaker, alice)
     await _seed(app, sessionmaker, bob)
     async with signed_in(app, alice) as api:
         response = await api.get("/v1/me/export")
@@ -84,6 +98,13 @@ async def test_export_has_every_row_of_mine_and_no_secret(
             assert row["user_id"] == alice.id
             assert not SECRET_COLUMNS & set(row)
     assert "oauth_tokens" not in document["tables"]
+    # Hevy (P9.12): the connection is the user's data, the key is a secret.
+    assert [row["hevy_user_id"] for row in document["tables"]["hevy_connections"]] == [
+        f"hevy-account-{alice.id}"
+    ]
+    assert "hevy_api_keys" not in document["tables"]
+    assert hevy_key(alice.id) not in response.text
+    assert alice_hevy.decode() not in response.text
 
 
 async def test_delete_ends_access_at_once_and_the_purge_removes_everything(
@@ -111,6 +132,9 @@ async def test_delete_ends_access_at_once_and_the_purge_removes_everything(
     assert strava.deauthorized  # Strava was told while the tokens still existed
     assert await _rows_of(sessionmaker, alice.id) == {}
     assert await _rows_of(sessionmaker, bob.id) == bob_rows  # nobody else lost anything
+    # `hevy_api_keys` is a secret table, which `_rows_of` leaves out.
+    assert await hevy_rows(sessionmaker, alice.id) == (0, 0)
+    assert await hevy_rows(sessionmaker, bob.id) == (1, 1)
     assert await purge(sessionmaker, strava, bob.id) == "not_deleted"
     # The email is free again.
     async with client(app, **{"X-API-Key": API_KEY}) as owner:
@@ -121,6 +145,29 @@ async def test_delete_ends_access_at_once_and_the_purge_removes_everything(
             json={"email": alice.email, "password": PASSWORD, "invite_code": code},
         )
     assert again.status_code == 201
+
+
+async def test_delete_account_stops_hevy_at_once(
+    app: FastAPI, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    """P9.12 spec item 7: no Hevy call can be made for a deleted account, before the purge."""
+    alice = await create_user(sessionmaker, "alice@example.com")
+    bob = await create_user(sessionmaker, "bob@example.com")
+    await _seed(app, sessionmaker, alice)
+    await _seed(app, sessionmaker, bob)
+    async with signed_in(app, alice) as api:
+        deleted = await api.request("DELETE", "/v1/me", json={"password": PASSWORD})
+    assert deleted.status_code == 204
+    mine = await connection_of(sessionmaker, alice.id)
+    theirs = await connection_of(sessionmaker, bob.id)
+    assert mine is not None
+    assert theirs is not None
+    assert (mine.status, theirs.status) == ("disconnecting", "active")
+    assert await hevy_rows(sessionmaker, alice.id) == (1, 0)
+    assert await hevy_rows(sessionmaker, bob.id) == (1, 1)
+    queue: ArqJobQueue = app.state.job_queue
+    jobs = [j.function for j in await queue.pool.queued_jobs()]
+    assert "hevy_disconnect" not in jobs  # the purge removes the rows
 
 
 async def test_the_owner_account_cannot_be_deleted(app: FastAPI) -> None:

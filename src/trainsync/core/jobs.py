@@ -16,6 +16,10 @@ class JobQueue(Protocol):
 
     async def enqueue_purge_user(self, user_id: int) -> bool: ...
 
+    async def enqueue_hevy_backfill(self, user_id: int) -> bool: ...
+
+    async def enqueue_hevy_disconnect(self, user_id: int) -> bool: ...
+
 
 class CoachEvents(Protocol):
     """Workout events the worker's coach reacts to (P6.11, ADR 0030)."""
@@ -38,6 +42,14 @@ def webhook_job_id(event_id: int) -> str:
 
 def notify_job_id(strava_activity_id: int) -> str:
     return f"notify:{strava_activity_id}"
+
+
+def hevy_backfill_job_id(user_id: int) -> str:
+    return f"hevy-backfill:{user_id}"  # the id P9.14 item 4 names
+
+
+def hevy_disconnect_job_id(user_id: int) -> str:
+    return f"hevy-disconnect:{user_id}"
 
 
 async def enqueue_new_activity_notification(pool: ArqRedis, strava_activity_id: int) -> bool:
@@ -76,6 +88,22 @@ class ArqJobQueue:
     async def enqueue_purge_user(self, user_id: int) -> bool:
         """Delete everything of a soft-deleted account (ADR 0037)."""
         job = await self.pool.enqueue_job("purge_user", user_id, _job_id=f"purge_user:{user_id}")
+        return job is not None
+
+    async def enqueue_hevy_backfill(self, user_id: int) -> bool:
+        """The first Hevy import (P9.14). `False` when one is already queued or running (or
+        recently done)."""
+        job = await self.pool.enqueue_job(
+            "hevy_backfill", user_id, _job_id=hevy_backfill_job_id(user_id)
+        )
+        return job is not None
+
+    async def enqueue_hevy_disconnect(self, user_id: int) -> bool:
+        """Delete the user's Hevy rows and the connection (ADR 0040, "Leaving"). `False` when
+        one is already queued or running."""
+        job = await self.pool.enqueue_job(
+            "hevy_disconnect", user_id, _job_id=hevy_disconnect_job_id(user_id)
+        )
         return job is not None
 
     async def coach_event(self, job: str, object_id: int) -> None:

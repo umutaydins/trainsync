@@ -27,6 +27,7 @@ from trainsync.entrypoints.api.middleware import (
     MetricsMiddleware,
     RequestIdMiddleware,
 )
+from trainsync.integrations.hevy.client import build_hevy_client
 from trainsync.integrations.openfoodfacts.client import OpenFoodFactsClient
 from trainsync.integrations.strava.breaker_status import RedisBreakerPublisher, process_name
 from trainsync.integrations.strava.client import StravaClient
@@ -35,6 +36,7 @@ from trainsync.modules.admin import router as admin
 from trainsync.modules.auth import router as accounts
 from trainsync.modules.chat import router as chats
 from trainsync.modules.checkin import router as checkins
+from trainsync.modules.hevy import router as hevy
 from trainsync.modules.nutrition import router as nutrition
 from trainsync.modules.stats import router as stats
 from trainsync.modules.strava import router as auth
@@ -74,6 +76,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             # Food lookup (P6.4): the same shared client, its own timeout per request.
             app.state.openfoodfacts = OpenFoodFactsClient(http, settings)
+            # Hevy (ADR 0040): `PUT /v1/me/hevy` checks a key. Built whether Hevy is on or off;
+            # building calls nothing.
+            app.state.hevy = build_hevy_client(http, settings, redis, process_name("api"))
             log.info("app_startup", env=settings.env, demo_mode=settings.demo_mode)
             warn_dev_secrets(settings, log)
             yield
@@ -94,6 +99,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(admin.router)
     app.include_router(auth.router)
     app.include_router(auth.me_router)
+    # Registered whether Hevy is on or off; its routes answer 404 while it is off (ADR 0040).
+    app.include_router(hevy.router)
     app.include_router(webhooks.router)
     app.include_router(activities.router)
     app.include_router(stats.router)

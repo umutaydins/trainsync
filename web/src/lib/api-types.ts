@@ -407,6 +407,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/hevy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My Hevy connection
+         * @description The connection's status, the last sync and the import progress; never the key.
+         */
+        get: operations["connection_v1_me_hevy_get"];
+        /**
+         * Connect Hevy with my API key
+         * @description Checks the key with Hevy (`GET /v1/user/info`), then stores it encrypted and queues the first import of your workouts unless it has finished. Saving a new key for the same Hevy account keeps your data and sync state, and an `invalid` connection is `active` again. `201` for a new connection, `200` for a new key of the existing one.
+         */
+        put: operations["connect_v1_me_hevy_put"];
+        post?: never;
+        /**
+         * Disconnect Hevy
+         * @description Deletes the key at once and marks the connection `disconnecting`; the worker then deletes your Hevy data here and the connection. Nothing is deleted in your Hevy account. Asking again while the connection is `disconnecting` answers the same.
+         */
+        delete: operations["disconnect_v1_me_hevy_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/password": {
         parameters: {
             query?: never;
@@ -2786,6 +2814,93 @@ export interface components {
             /** Year */
             year: number;
         };
+        /**
+         * HevyConnectionOut
+         * @description The connection's state. Never the key or a part of it.
+         * @example {
+         *       "backfill_finished_at": "2026-12-09T08:04:30Z",
+         *       "backfill_started_at": "2026-12-09T08:00:02Z",
+         *       "connected_at": "2026-12-09T08:00:00Z",
+         *       "last_synced_at": "2026-12-09T08:15:00Z",
+         *       "status": "active",
+         *       "username": "lifter_1"
+         *     }
+         */
+        HevyConnectionOut: {
+            /**
+             * Backfill Finished At
+             * @description When the first import finished
+             */
+            backfill_finished_at: string | null;
+            /**
+             * Backfill Started At
+             * @description When the first import started
+             */
+            backfill_started_at: string | null;
+            /**
+             * Connected At
+             * Format: date-time
+             */
+            connected_at: string;
+            /**
+             * Last Error
+             * @description A fixed code, such as `invalid_key`
+             */
+            last_error: string | null;
+            /** Last Synced At */
+            last_synced_at: string | null;
+            /** Last Webhook At */
+            last_webhook_at: string | null;
+            /** @description `active`; `invalid` once Hevy refused the stored key (save a new one); `disconnecting` until the worker has removed your Hevy data */
+            status: components["schemas"]["HevyStatus"];
+            /**
+             * Username
+             * @description The Hevy username, when Hevy sent one
+             */
+            username: string | null;
+        };
+        /**
+         * HevyDisconnectOut
+         * @description `DELETE` answers at once; the worker removes the rest.
+         * @example {
+         *       "deleted_at_hevy": false,
+         *       "status": "disconnecting"
+         *     }
+         */
+        HevyDisconnectOut: {
+            /**
+             * Deleted At Hevy
+             * @description Nothing is deleted in your Hevy account: routines sent there stay
+             * @constant
+             */
+            deleted_at_hevy: false;
+            /**
+             * Status
+             * @description The key is deleted; your Hevy data here follows shortly
+             * @constant
+             */
+            status: "disconnecting";
+        };
+        /**
+         * HevyKeyIn
+         * @description Your Hevy API key.
+         * @example {
+         *       "api_key": "your-hevy-api-key"
+         *     }
+         */
+        HevyKeyIn: {
+            /**
+             * Api Key
+             * Format: password
+             * @description Your personal Hevy API key (needs Hevy Pro). Surrounding white space is ignored. Stored encrypted and never shown again.
+             */
+            api_key: string;
+        };
+        /**
+         * HevyStatus
+         * @enum {string}
+         */
+        HevyStatus: "active" | "invalid" | "disconnecting";
         /**
          * InviteCreated
          * @example {
@@ -6962,6 +7077,235 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    connection_v1_me_hevy_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HevyConnectionOut"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Hevy is off on this server (`Not Found`), or you have no Hevy connection (`hevy_not_connected`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "hevy_not_connected"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description The request could not be read (`invalid_request`); the answer never repeats what was sent */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "invalid_request"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    connect_v1_me_hevy_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HevyKeyIn"];
+            };
+        };
+        responses: {
+            /** @description The existing connection took the new key */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HevyConnectionOut"];
+                };
+            };
+            /** @description Connected: a new connection */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HevyConnectionOut"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Hevy is off on this server */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "Not Found"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description The Hevy account is connected to another user (`hevy_account_taken`), you are connected to another Hevy account (`hevy_account_differs`: disconnect first), or your connection is being removed (`hevy_disconnecting`: try again when it is gone) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "hevy_account_taken"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Hevy refused the key, or it is empty, longer than 256 characters or holds other than visible ASCII characters (`invalid_key`); or the body is not `{"api_key": "…"}` (`invalid_request`). The answer never repeats what was sent */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "invalid_key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Hevy cannot be reached or refuses more requests just now; nothing was stored. Try again later */
+            503: {
+                headers: {
+                    /** @description Seconds to wait, when known */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "hevy_unavailable"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    disconnect_v1_me_hevy_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HevyDisconnectOut"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Hevy is off on this server (`Not Found`), or you have no Hevy connection (`hevy_not_connected`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "hevy_not_connected"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description The request could not be read (`invalid_request`); the answer never repeats what was sent */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "invalid_request"
+                     *     }
+                     */
+                    "application/json": unknown;
                 };
             };
         };

@@ -8,6 +8,7 @@ All diagrams are Mermaid, so GitHub renders them inline. They describe the desig
 - [3. Data model (ER)](#3-data-model-er)
 - [4. Class diagram — core modules](#4-class-diagram--core-modules)
 - [5. Sequence — OAuth connect](#5-sequence--oauth-connect)
+- [5b. Sequence — Hevy connect](#5b-sequence--hevy-connect-p912-adr-0040)
 - [6. Sequence — token refresh with per-athlete lock](#6-sequence--token-refresh-with-per-athlete-lock)
 - [7. Sequence — Strava call: retries, rate limit, breaker](#7-sequence--strava-call-retries-rate-limit-breaker)
 - [8. Sequence — resumable backfill](#8-sequence--resumable-backfill)
@@ -582,6 +583,41 @@ erDiagram
     }
 ```
 
+### Hevy (Phase 9, ADR 0040)
+
+```mermaid
+erDiagram
+    users ||--o| hevy_connections : "connects (P9.12)"
+    hevy_connections ||--o| hevy_api_keys : "holds the key"
+
+    users {
+        bigint id PK
+    }
+    hevy_connections {
+        bigint user_id PK, FK
+        text hevy_user_id UK "one user per Hevy account"
+        text username "nullable"
+        varchar status "active | invalid | disconnecting"
+        boolean push_routines "default false, P9.17"
+        timestamptz connected_at
+        timestamptz backfill_started_at "nullable"
+        jsonb backfill_cursor "nullable"
+        timestamptz backfill_finished_at "nullable"
+        timestamptz events_since "nullable"
+        timestamptz last_synced_at "nullable"
+        timestamptz last_webhook_at "nullable"
+        text last_error "nullable, a fixed code"
+    }
+    hevy_api_keys {
+        bigint user_id PK, FK "to hevy_connections, cascade"
+        bytea api_key_enc "Fernet"
+        bytea webhook_secret_hash UK "nullable, P9.15"
+    }
+```
+
+`hevy_api_keys` is a secret table: never exported or logged. `DELETE /v1/me/hevy` and account
+deletion delete its row at once; `hevy_disconnect` or the purge's cascade removes the connection.
+
 ## 4. Class diagram — core modules
 
 Generated from the code (public methods; Protocols shown as interfaces).
@@ -914,6 +950,39 @@ sequenceDiagram
         API->>Q: enqueue backfill (job id backfill:{athlete_id})
         API-->>U: 200 {athlete_id, backfill: "queued"}
     end
+```
+
+## 5b. Sequence — Hevy connect (P9.12, ADR 0040)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as User (web BFF)
+    participant API as trainsync API
+    participant H as Hevy API
+    participant DB as PostgreSQL
+    participant Q as Redis (arq)
+
+    U->>API: PUT /v1/me/hevy {api_key} (Bearer session)
+    API->>API: HEVY_ENABLED? else 404
+    API->>API: trim, 1-256 visible ASCII? else 422 invalid_key
+    API->>DB: read my connection
+    alt disconnecting
+        API-->>U: 409 hevy_disconnecting
+    end
+    API->>H: GET /v1/user/info (api-key, high priority, no session open)
+    alt 401
+        API-->>U: 422 invalid_key, nothing stored
+    else down, budget closed, breaker open
+        API-->>U: 503 hevy_unavailable (Retry-After), nothing stored
+    end
+    H-->>API: id, username
+    API->>DB: BEGIN, upsert connection (same account, not disconnecting), upsert encrypted key, COMMIT
+    alt account of another user / another account of mine
+        API-->>U: 409 hevy_account_taken / hevy_account_differs, rolled back
+    end
+    API->>Q: enqueue hevy_backfill while the first import has not finished (job id hevy-backfill:{user_id})
+    API-->>U: 201 new / 200 new key, the connection without the key
 ```
 
 ## 6. Sequence — token refresh with per-athlete lock
@@ -1691,12 +1760,13 @@ flowchart TB
     notifications --> chat
     chat --> stats
     stats --> users & admin
-    users & admin --> coach & checkin & nutrition & sync
+    users & admin --> coach & checkin & nutrition & sync & hevy
     coach & checkin & nutrition --> training
     training & nutrition & sync --> activities
     activities --> strava
     sync --> strava
     strava --> auth
+    hevy --> auth
   end
   subgraph I["integrations"]
     direction LR

@@ -18,7 +18,7 @@ from trainsync.modules.models import Base
 SECRET_COLUMNS = frozenset(
     {"password_hash", "token_hash", "code_hash", "access_token_enc", "refresh_token_enc"}
 )
-SECRET_TABLES = frozenset({"oauth_tokens", "password_resets"})
+SECRET_TABLES = frozenset({"oauth_tokens", "password_resets", "hevy_api_keys"})
 INTERNAL_TABLES = frozenset({"user_data_versions"})
 EXPORT_VERSION = 1
 

@@ -2,8 +2,9 @@
 
 import logging
 import re
-from collections.abc import Mapping
-from typing import cast
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from typing import Any, cast
 
 import structlog
 from structlog.typing import EventDict, FilteringBoundLogger, Processor, WrappedLogger
@@ -64,6 +65,17 @@ def configure_logging(settings: Settings) -> None:
 
 def get_logger(name: str | None = None) -> FilteringBoundLogger:
     return cast(FilteringBoundLogger, structlog.get_logger(name))
+
+
+@contextmanager
+def job_log_context(ctx: dict[str, Any], job_name: str, **ids: int) -> Iterator[None]:
+    """Bind `job_id`, `job_name` and the job's ids (e.g. `athlete_id`) to every log line.
+
+    arq runs each job in its own asyncio task, so the binding stays inside this job."""
+    with structlog.contextvars.bound_contextvars(
+        job_id=ctx.get("job_id"), job_name=job_name, **ids
+    ):
+        yield
 
 
 def warn_dev_secrets(settings: Settings, logger: FilteringBoundLogger) -> list[str]:

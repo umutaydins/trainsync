@@ -1,7 +1,8 @@
 """arq worker entry point: `arq trainsync.entrypoints.worker.settings.WorkerSettings`.
 
 Shared resources (DB engine, Redis, the one httpx client, TokenManager, StravaClient) are created
-in `startup` and closed in `shutdown`; jobs reach them through the typed `WorkerContext`.
+in `startup` and closed in `shutdown`; jobs reach them through the typed `WorkerContext`. The Hevy
+jobs reach theirs through `HevyDeps` (ADR 0040).
 """
 
 import os
@@ -17,11 +18,14 @@ from trainsync.core.db import create_engine, create_sessionmaker
 from trainsync.core.http import build_http_client
 from trainsync.core.logging import configure_logging, get_logger, warn_dev_secrets
 from trainsync.core.settings import Settings, get_settings
+from trainsync.integrations.hevy.client import build_hevy_client
 from trainsync.integrations.strava.breaker_status import RedisBreakerPublisher, process_name
 from trainsync.integrations.strava.budget import RateBudget
 from trainsync.integrations.strava.client import StravaClient
 from trainsync.modules.coach.packs import messages_for
 from trainsync.modules.coach.voice import build_voice
+from trainsync.modules.hevy.access import HevyAccess
+from trainsync.modules.hevy.tasks import HEVY_CTX_KEY, HevyDeps, hevy_disconnect_job
 from trainsync.modules.notifications.alerts import ALERTS_CTX_KEY, alerts_cron, build_alert_deps
 from trainsync.modules.notifications.checkin import (
     CHECKIN_CTX_KEY,
@@ -123,6 +127,14 @@ async def startup(ctx: dict[str, Any]) -> None:
     ctx[COACH_CTX_KEY] = build_coach_deps(
         settings, sessionmaker, http, redis, clock, sleep, messages_for(settings)
     )
+    # Built whether Hevy is on or off; `HevyAccess` refuses every call while it is off.
+    hevy = build_hevy_client(
+        http, settings, redis, process_name("worker"), clock=clock, sleep=sleep
+    )
+    access = HevyAccess(
+        sessionmaker, TokenCipher.from_settings(settings), hevy, enabled=settings.hevy_enabled
+    )
+    ctx[HEVY_CTX_KEY] = HevyDeps(sessionmaker, access)
     log.info(
         "worker_startup",
         env=settings.env,
@@ -158,6 +170,7 @@ class WorkerSettings:
         notify_new_activity_job,
         strava_disconnect_job,
         purge_user_job,
+        hevy_disconnect_job,
         *COACH_JOBS,
     ]
     cron_jobs: ClassVar[list[Any]] = [

@@ -60,6 +60,10 @@ def test_the_spec_has_writes_and_reads() -> None:
         ("POST", "/v1/auth/logout"),
     }
     assert ("GET", "/v1/activities") in READS
+    # The Hevy routes are in the document whether Hevy is on or off (P9.12), so their cases
+    # below cannot vanish without this failing.
+    assert {("PUT", "/v1/me/hevy"), ("DELETE", "/v1/me/hevy")} <= set(WRITES)
+    assert ("GET", "/v1/me/hevy") in READS
 
 
 async def _client(demo: bool) -> AsyncIterator[httpx.AsyncClient]:

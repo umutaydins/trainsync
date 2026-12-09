@@ -1,0 +1,154 @@
+"""A user's Hevy connection and key (ADR 0040, ADR 0035: every read and write is the user's)."""
+
+from datetime import datetime
+
+from sqlalchemy import Boolean, delete, exists, literal_column, select, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from trainsync.modules.hevy.models import HevyApiKey, HevyConnection, HevyStatus
+
+# The `last_error` of a connection whose stored key Hevy refused: a fixed word, never Hevy's text.
+KEY_REFUSED = "invalid_key"
+# One Hevy account, one user (migration 0020).
+ACCOUNT_UNIQUE = "uq_hevy_connections_hevy_user_id"
+
+
+class HevyAccountTakenError(Exception):
+    """Another user is connected to this Hevy account."""
+
+
+class HevyAccountDiffersError(Exception):
+    """The user is connected to another Hevy account: disconnect first."""
+
+
+class HevyDisconnectingError(Exception):
+    """The user's connection is being removed; connect again once it is gone."""
+
+
+class HevyConnectionRepository:
+    def __init__(self, session: AsyncSession, user_id: int) -> None:
+        self._session = session
+        self._user_id = user_id
+
+    async def get(self) -> HevyConnection | None:
+        found: HevyConnection | None = await self._session.scalar(
+            select(HevyConnection)
+            .where(HevyConnection.user_id == self._user_id)
+            .execution_options(populate_existing=True)
+        )
+        return found
+
+    async def connect(
+        self, hevy_user_id: str, username: str | None, api_key_enc: bytes, now: datetime
+    ) -> tuple[HevyConnection, bool]:
+        """Create the connection, or give the user's connection to this Hevy account a new key:
+        `active` again, the sync state and `connected_at` kept. `True` when it was created."""
+        stmt = insert(HevyConnection).values(
+            user_id=self._user_id,
+            hevy_user_id=hevy_user_id,
+            username=username,
+            status=HevyStatus.ACTIVE.value,
+            connected_at=now,
+        )
+        # Only the user's own row for the same Hevy account takes the key, and never while it is
+        # being removed; `connected_at` and the sync state are not touched.
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[HevyConnection.user_id],
+            set_={
+                "username": stmt.excluded.username,
+                "status": HevyStatus.ACTIVE.value,
+                "last_error": None,
+            },
+            where=(HevyConnection.hevy_user_id == stmt.excluded.hevy_user_id)
+            & (HevyConnection.status != HevyStatus.DISCONNECTING.value),
+        )
+        try:
+            created = await self._session.scalar(
+                stmt.returning(literal_column("xmax = 0", Boolean))
+            )
+        except IntegrityError as exc:
+            if _violates(exc, ACCOUNT_UNIQUE):
+                raise HevyAccountTakenError from None
+            raise
+        if created is None:
+            # The row is the user's, but the update's condition refused it.
+            existing = await self.get()
+            if existing is not None and existing.status == HevyStatus.DISCONNECTING:
+                raise HevyDisconnectingError
+            raise HevyAccountDiffersError
+        key = insert(HevyApiKey).values(user_id=self._user_id, api_key_enc=api_key_enc)
+        await self._session.execute(
+            key.on_conflict_do_update(
+                index_elements=[HevyApiKey.user_id],
+                set_={"api_key_enc": key.excluded.api_key_enc},
+            )
+        )
+        connection = await self.get()
+        if connection is None:  # pragma: no cover - written in this transaction
+            raise LookupError("hevy connection")
+        return connection, bool(created)
+
+    async def start_disconnect(self) -> bool:
+        """Mark the connection `disconnecting` and delete the key, so no call can be made any
+        more. `False` when the user has no connection."""
+        marked = await self._session.scalar(
+            update(HevyConnection)
+            .where(HevyConnection.user_id == self._user_id)
+            .values(status=HevyStatus.DISCONNECTING.value)
+            .returning(HevyConnection.user_id)
+        )
+        if marked is None:
+            return False
+        await self._session.execute(delete(HevyApiKey).where(HevyApiKey.user_id == self._user_id))
+        return True
+
+    async def finish_disconnect(self) -> bool:
+        """Delete a `disconnecting` connection, and with it the key (cascade). Later tasks add the
+        user's Hevy rows here. `False` when there is none: removed already, or connected again."""
+        removed = await self._session.scalar(
+            delete(HevyConnection)
+            .where(
+                HevyConnection.user_id == self._user_id,
+                HevyConnection.status == HevyStatus.DISCONNECTING.value,
+            )
+            .returning(HevyConnection.user_id)
+        )
+        return removed is not None
+
+    async def active_key(self) -> bytes | None:
+        """The stored key while the connection is `active`; `None` otherwise."""
+        found: bytes | None = await self._session.scalar(
+            select(HevyApiKey.api_key_enc)
+            .join(HevyConnection, HevyConnection.user_id == HevyApiKey.user_id)
+            .where(
+                HevyConnection.user_id == self._user_id,
+                HevyConnection.status == HevyStatus.ACTIVE.value,
+            )
+        )
+        return found
+
+    async def mark_invalid(self, api_key_enc: bytes) -> bool:
+        """Hevy refused `api_key_enc`: the connection is `invalid`, unless a new key was saved
+        in the meantime. `True` when a row changed."""
+        key_unchanged = exists().where(
+            HevyApiKey.user_id == self._user_id, HevyApiKey.api_key_enc == api_key_enc
+        )
+        marked = await self._session.scalar(
+            update(HevyConnection)
+            .where(
+                HevyConnection.user_id == self._user_id,
+                HevyConnection.status == HevyStatus.ACTIVE.value,
+                key_unchanged,
+            )
+            .values(status=HevyStatus.INVALID.value, last_error=KEY_REFUSED)
+            .returning(HevyConnection.user_id)
+        )
+        return marked is not None
+
+
+def _violates(exc: IntegrityError, constraint: str) -> bool:
+    """Whether the database refused the write for `constraint` (asyncpg names it)."""
+    cause = exc.orig.__cause__ if exc.orig is not None else None
+    return getattr(cause, "constraint_name", None) == constraint

@@ -456,8 +456,9 @@ P8.10, P8.11 ([ADR 0038](docs/decisions/0038-progress-stats-aggregation.md)). De
 
 ## Configuration added for Hevy (Phase 9)
 P9.11 ([ADR 0040](docs/decisions/0040-hevy-per-user-keys-event-sync-and-routine-push.md)).
-Defaults in [.env.example](.env.example). The client and `fake_hevy` exist; nothing calls Hevy
-before P9.12. The local compose stack points `HEVY_API_BASE_URL` at the `fake-hevy` service on
+Defaults in [.env.example](.env.example). The client and `fake_hevy` exist; since P9.12 a user
+connects with their own key (`PUT /v1/me/hevy`, which asks Hevy once to check it), and no job
+calls Hevy yet. The local compose stack points `HEVY_API_BASE_URL` at the `fake-hevy` service on
 port 8002 (seeded keys `fake-hevy-key-1`, `fake-hevy-key-2`); `compose.prod.yml` and
 `compose.demo.yml` leave Hevy off.
 
@@ -479,7 +480,8 @@ Interactive docs at http://localhost:8000/docs; the OpenAPI document is committe
 - a `SERVICE_API_KEYS` key plus `X-Acting-User: <user id>` (only the Telegram bot).
 
 Accounts: `/v1/auth/{registration,register,login,logout,reset}`, `/v1/me` (profile, password,
-sessions, settings, export, delete, `strava`, `telegram`), owner-only `/v1/admin/{invites,users}`.
+sessions, settings, export, delete, `strava`, `telegram`, `hevy`), owner-only
+`/v1/admin/{invites,users}`.
 ```
 # Sign in (any account): {"token": …, "expires_at": …, "user": …}
 curl -s -H 'Content-Type: application/json' -d '{"email":"owner@example.com","password":"…"}' \
