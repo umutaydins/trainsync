@@ -24,6 +24,7 @@ from trainsync.modules.hevy.access import HevyAccess
 from trainsync.modules.hevy.link_repository import HevyExerciseLinkRepository, SyncedLink
 from trainsync.modules.hevy.models import HevyConnection, HevyStatus, LinkOrigin
 from trainsync.modules.hevy.repository import HevyConnectionRepository
+from trainsync.modules.hevy.workout_repository import HevyWorkoutRepository
 
 # 20 pages of 100: Hevy's library has 451 built-in templates (5 pages) and room for a user's own.
 MAX_PAGES = 20
@@ -148,3 +149,12 @@ async def connections_due(sessionmaker: async_sessionmaker[AsyncSession], hour: 
             .order_by(HevyConnection.user_id)
         )
         return list(rows)
+
+
+async def has_repairable_skips(
+    sessionmaker: async_sessionmaker[AsyncSession], user_id: int
+) -> bool:
+    """Whether a set of the user's Hevy workouts was skipped as `no_link` and its template has a
+    link now: then one re-projection repairs it (P9.14, R10)."""
+    async with sessionmaker() as session:
+        return await HevyWorkoutRepository(session, user_id).has_repairable_skips()

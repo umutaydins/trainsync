@@ -30,6 +30,7 @@ from trainsync.modules.hevy.tasks import (
     HEVY_CTX_KEY,
     HevyDeps,
     hevy_disconnect_job,
+    hevy_reproject_job,
     hevy_sync_templates_job,
     hevy_templates_cron,
 )
@@ -181,6 +182,7 @@ class WorkerSettings:
         purge_user_job,
         hevy_disconnect_job,
         hevy_sync_templates_job,
+        hevy_reproject_job,
         *COACH_JOBS,
     ]
     cron_jobs: ClassVar[list[Any]] = [

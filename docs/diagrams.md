@@ -97,7 +97,7 @@ flowchart LR
             purge["purge_user"]
             digest["digest_tick<br/>(cron 5 min)"]
             notifier["Notifier<br/>TelegramNotifier · NullNotifier"]
-            hjobs["hevy_sync_templates · hevy_disconnect<br/>schedule_hevy_templates (cron :41)"]
+            hjobs["hevy_sync_templates · hevy_disconnect · hevy_reproject<br/>schedule_hevy_templates (cron :41)"]
             haccess["HevyAccess<br/>the user's key, active only"]
         end
 

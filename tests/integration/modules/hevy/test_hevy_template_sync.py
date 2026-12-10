@@ -6,7 +6,7 @@ writing."""
 import asyncio
 import dataclasses
 from collections.abc import Awaitable, Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import httpx
@@ -31,16 +31,19 @@ from tests.support.hevy_links import (
     links_of,
     slug_of,
 )
+from tests.support.hevy_workouts import hevy_set, hevy_workout_with, rows_of
 from trainsync.core.crypto import TokenCipher
 from trainsync.core.jobs import redis_settings
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.worker.settings import WorkerSettings
 from trainsync.integrations.hevy.client import HevyClient
 from trainsync.integrations.hevy.errors import HevyCircuitOpen, HevyRateLimited, HevyUnavailable
+from trainsync.integrations.hevy.models import Workout
 from trainsync.modules.hevy.access import HevyAccess
+from trainsync.modules.hevy.apply import apply_updated
 from trainsync.modules.hevy.models import HevyStatus, LinkOrigin
 from trainsync.modules.hevy.repository import HevyConnectionRepository
-from trainsync.modules.hevy.tasks import hevy_sync_templates
+from trainsync.modules.hevy.tasks import hevy_reproject, hevy_sync_templates
 
 # What the first sync gives each template of fake_hevy's first account (Plan 3.3).
 EXPECTED: dict[str, tuple[str, str | None]] = {
@@ -419,6 +422,72 @@ async def test_the_job_s_log_lines(
     }
     # A user wrote the title of their own template: it is never logged.
     assert not [e for e in captured.entries if "Landmine Press" in repr(e)]
+
+
+class _Reprojections:
+    """Records the re-projections queued; any other job fails the test."""
+
+    def __init__(self) -> None:
+        self.queued: list[tuple[int, str | None]] = []
+
+    async def enqueue_hevy_reproject(
+        self, user_id: int, template_id: str | None, changed_at: datetime
+    ) -> bool:
+        self.queued.append((user_id, template_id))
+        return True
+
+
+async def test_sets_without_a_link_queue_one_reprojection_once_their_link_exists(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: TokenCipher,
+    hevy_client: HevyClient,
+    alice: Account,
+    bob: Account,
+    fake_hevy: FakeHevyState,
+) -> None:
+    """P9.14, R10 and A19: a workout imported before its template had a link is repaired by one
+    re-projection that the template sync queues after it wrote the link; a template that still
+    has none queues nothing again, and another user's sets never count."""
+    await _connect(sessionmaker, cipher, fake_hevy, alice, 1)
+    await _connect(sessionmaker, cipher, fake_hevy, bob, 2)
+    # Bob has a set whose template has a link now: his, not alice's.
+    bobs = hevy_workout_with("0d3c2b1a-0000-4000-8000-0000000000b0", [("C6272009", [hevy_set(0)])])
+    await apply_updated(sessionmaker, bob.id, Workout.model_validate(bobs), NOW)
+    await link_template(sessionmaker, bob.id, "C6272009", origin=LinkOrigin.PENDING)
+    queue = _Reprojections()
+    ctx = _ctx(sessionmaker, cipher, hevy_client, alice, queue=queue)
+    assert await hevy_sync_templates(ctx, alice.id) == "synced"
+    assert queue.queued == []
+
+    # A template made at Hevy after that sync, and one that is in no list at all.
+    account = fake_hevy.account_number(1)
+    account.templates["900003"] = dataclasses.replace(
+        account.templates["900001"], id="900003", title="Cable Fly"
+    )
+    workout = hevy_workout_with(
+        "0d3c2b1a-0000-4000-8000-0000000000a1",
+        [("900003", [hevy_set(0, weight_kg=20, reps=12)]), ("T-GONE", [hevy_set(0)])],
+    )
+    await apply_updated(sessionmaker, alice.id, Workout.model_validate(workout), NOW)
+    with structlog.testing.capture_logs() as entries:
+        assert await hevy_sync_templates(ctx, alice.id) == "synced"
+    assert queue.queued == [(alice.id, None)]
+    (line,) = [e for e in entries if e["event"] == "hevy_reproject_queued"]
+    assert {k: v for k, v in line.items() if k != "event"} == {
+        "log_level": "info",
+        "user_id": alice.id,
+        "reproject_enqueued": True,
+    }
+
+    reproject_ctx = job_ctx(sessionmaker, cipher, hevy_client, f"hevy-reproject:{alice.id}:*:1")
+    assert await hevy_reproject(reproject_ctx, alice.id, None) == "reprojected"
+    rows = await rows_of(sessionmaker, alice.id)
+    assert [(r["projected_sets"], r["skipped"]) for r in rows["hevy_workouts"]] == [
+        (1, {"no_link": 1})
+    ]
+
+    assert await hevy_sync_templates(ctx, alice.id) == "synced"
+    assert queue.queued == [(alice.id, None)]  # `T-GONE` still has no link: nothing to repair
 
 
 async def _run_worker(settings: Settings) -> None:

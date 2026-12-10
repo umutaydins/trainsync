@@ -15,10 +15,17 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from trainsync.core.clock import Clock
 from trainsync.core.jobs import JobQueue
 from trainsync.core.logging import get_logger, job_log_context
+from trainsync.core.metrics import HEVY_SYNC
 from trainsync.integrations.hevy.errors import HevyCircuitOpen, HevyRateLimited, HevyUnavailable
 from trainsync.modules.hevy.access import HevyAccess, HevyPausedError
 from trainsync.modules.hevy.repository import HevyConnectionRepository
-from trainsync.modules.hevy.templates import connections_due, read_templates, store_templates
+from trainsync.modules.hevy.reproject import REPROJECT, reproject
+from trainsync.modules.hevy.templates import (
+    connections_due,
+    has_repairable_skips,
+    read_templates,
+    store_templates,
+)
 
 log = get_logger(__name__)
 
@@ -86,6 +93,10 @@ async def hevy_sync_templates(ctx: dict[str, Any], user_id: int) -> str:
             untracked=stored.untracked,
             pending=stored.pending,
         )
+        # After the commit, so the re-projection reads the new links (R10, A19).
+        if await has_repairable_skips(deps.sessionmaker, user_id):
+            enqueued = await deps.queue.enqueue_hevy_reproject(user_id, None, deps.clock())
+            log.info("hevy_reproject_queued", user_id=user_id, reproject_enqueued=enqueued)
         return "synced"
 
 
@@ -126,6 +137,35 @@ hevy_sync_templates_job = func(
 hevy_templates_cron = cron(
     schedule_hevy_templates, name="schedule_hevy_templates", minute={41}, run_at_startup=False
 )
+
+
+async def hevy_reproject(ctx: dict[str, Any], user_id: int, template_id: str | None) -> str:
+    """Rebuild the user's Hevy workouts that use `template_id` (all of them with `None`) from
+    their raw copies (P9.14 spec item 6), queued by a re-link and by the template sync (A19).
+
+    It calls nothing at Hevy, so it runs also while `HEVY_ENABLED` is false. Outcome:
+    reprojected / skipped (the connection is gone or being removed: nothing more is written)."""
+    deps = hevy_deps(ctx)
+    with job_log_context(ctx, "hevy_reproject", user_id=user_id):
+        done = await reproject(deps.sessionmaker, user_id, template_id, deps.clock())
+        if done is None:
+            log.info("hevy_workouts_paused", user_id=user_id, kind=REPROJECT)
+            HEVY_SYNC.labels(kind=REPROJECT, outcome="skipped").inc()
+            return "skipped"
+        log.info(
+            "hevy_reprojected",
+            user_id=user_id,
+            hevy_template_id=template_id,
+            workouts=done.workouts,
+            changed=done.changed,
+        )
+        HEVY_SYNC.labels(kind=REPROJECT, outcome="reprojected").inc()
+        return "reprojected"
+
+
+# No kept result: every change queues its own job id (`hevy_reproject_job_id`), and a job that
+# fails is tried again; a re-projection twice writes nothing the second time.
+hevy_reproject_job = func(hevy_reproject, name="hevy_reproject", max_tries=3, keep_result=0)
 
 
 async def hevy_disconnect(ctx: dict[str, Any], user_id: int) -> str:

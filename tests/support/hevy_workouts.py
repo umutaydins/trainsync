@@ -1,11 +1,12 @@
-"""Hevy workouts for the tests (P9.14): an invented workout in the shape Hevy sends it, and its
-rows written straight into `workouts`, `workout_sets` and `hevy_workouts`, as the import will
-write them."""
+"""Hevy workouts for the tests (P9.14): an invented workout in the shape Hevy sends it, its rows
+written straight into `workouts`, `workout_sets` and `hevy_workouts`, as the import will write
+them, and a user's rows of those three tables read back."""
 
 import uuid
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 
+from sqlalchemy import Table, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from trainsync.integrations.hevy.models import Workout as HevyWorkoutJson
@@ -60,6 +61,50 @@ def hevy_workout_json(
             }
         ],
     }
+
+
+def hevy_set(
+    index: int,
+    *,
+    kind: str = "normal",
+    weight_kg: float | None = 60,
+    reps: int | None = 8,
+    duration_seconds: float | None = None,
+) -> Json:
+    """One set as Hevy sends it (`kind` is its `type`)."""
+    return {
+        "index": index,
+        "type": kind,
+        "weight_kg": weight_kg,
+        "reps": reps,
+        "distance_meters": None,
+        "duration_seconds": duration_seconds,
+        "rpe": None,
+        "custom_metric": None,
+    }
+
+
+def hevy_workout_with(
+    workout_id: str,
+    exercises: Sequence[tuple[str, Sequence[Json]]],
+    *,
+    title: str = "Push",
+    updated_at: str = "2026-11-02T18:01:00Z",
+) -> Json:
+    """A workout of these (template id, sets) exercises, from 17:00 to 18:00."""
+    workout = hevy_workout_json(workout_id, title=title, updated_at=updated_at)
+    workout["exercises"] = [
+        {
+            "index": position,
+            "title": f"Exercise {position}",
+            "notes": None,
+            "exercise_template_id": template_id,
+            "superset_id": None,
+            "sets": list(sets),
+        }
+        for position, (template_id, sets) in enumerate(exercises)
+    ]
+    return workout
 
 
 async def store_hevy_workout(
@@ -119,3 +164,40 @@ async def store_hevy_workout(
             row.synced_at = synced_at
         session.add(row)
         return workout.id
+
+
+def _tables() -> tuple[tuple[Table, str], ...]:
+    """The three tables a Hevy workout lives in, each with the column that orders its rows."""
+    return (
+        (Workout.__table__, "id"),
+        (WorkoutSet.__table__, "id"),
+        (HevyWorkout.__table__, "hevy_workout_id"),
+    )
+
+
+async def rows_of(
+    sessionmaker: async_sessionmaker[AsyncSession], user_id: int
+) -> dict[str, list[dict[str, object]]]:
+    """Every row of the user's in `workouts`, `workout_sets` and `hevy_workouts`, every column,
+    by table name and in a fixed order: equal before and after means no row changed."""
+    found: dict[str, list[dict[str, object]]] = {}
+    async with sessionmaker() as session:
+        for table, order in _tables():
+            rows = await session.execute(
+                select(table).where(table.c.user_id == user_id).order_by(table.c[order])
+            )
+            found[table.name] = [dict(row) for row in rows.mappings()]
+    return found
+
+
+async def set_ids_of(
+    sessionmaker: async_sessionmaker[AsyncSession], user_id: int, workout_id: int
+) -> list[uuid.UUID]:
+    """The client ids of the user's sets of this workout, in the order they were done."""
+    async with sessionmaker() as session:
+        rows = await session.scalars(
+            select(WorkoutSet.client_id)
+            .where(WorkoutSet.user_id == user_id, WorkoutSet.workout_id == workout_id)
+            .order_by(WorkoutSet.completed_at, WorkoutSet.id)
+        )
+        return list(rows)

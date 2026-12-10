@@ -32,6 +32,7 @@ from trainsync.integrations.hevy.models import ExerciseTemplate
 from trainsync.modules.hevy import mapping
 from trainsync.modules.hevy.builtin_map import template_of_slug
 from trainsync.modules.hevy.models import HevyExerciseLink, LinkOrigin
+from trainsync.modules.hevy.projection import TemplateLink
 from trainsync.modules.training.models import Exercise
 from trainsync.modules.training.repository import ExerciseRepository
 
@@ -201,6 +202,25 @@ class HevyExerciseLinkRepository:
             )
         )
         return None if taken else mapped.template_id
+
+    async def projection_links(self, template_ids: Collection[str]) -> dict[str, TemplateLink]:
+        """The user's links of these templates as the projection reads them (P9.14): the type,
+        the exercise, and whether its exercise is still to be made. A template without a link is
+        not in the answer."""
+        link = HevyExerciseLink
+        rows = await self._session.execute(
+            select(link.hevy_template_id, link.hevy_type, link.exercise_id, link.origin).where(
+                self._mine(), link.hevy_template_id.in_(list(template_ids))
+            )
+        )
+        return {
+            template_id: TemplateLink(
+                hevy_type=hevy_type,
+                exercise_id=exercise_id,
+                pending=origin == LinkOrigin.PENDING.value,
+            )
+            for template_id, hevy_type, exercise_id, origin in rows
+        }
 
     async def resolve(self, template_ids: Collection[str], now: datetime) -> dict[str, int | None]:
         """The exercise of each of these templates that has a link, for the projection (P9.14):

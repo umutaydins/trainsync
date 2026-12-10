@@ -21,7 +21,7 @@ from trainsync.modules.training.routes.workout_common import (
     NOT_FOUND,
     WORKOUT_ID_EXAMPLE,
     coach_event,
-    get_or_404,
+    get_writable_or_404,
 )
 from trainsync.modules.training.schemas import SET_EXAMPLE, SetOut
 from trainsync.modules.training.workout_schemas import SetIn
@@ -73,7 +73,7 @@ async def put_set(
     body: SetIn,
 ) -> SetOut:
     async with sessionmaker.begin() as session:
-        await get_or_404(session, principal.user_id, workout_id)
+        await get_writable_or_404(session, principal.user_id, workout_id)
         if await ExerciseRepository(session, principal.user_id).get(body.exercise_id) is None:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "exercise not found")
         values = SetValues(
@@ -117,6 +117,6 @@ async def delete_set(
     client_id: Annotated[uuid.UUID, Path(examples=[SET_EXAMPLE["client_id"]])],
 ) -> Response:
     async with sessionmaker.begin() as session:
-        await get_or_404(session, principal.user_id, workout_id)
+        await get_writable_or_404(session, principal.user_id, workout_id)
         await WorkoutRepository(session, principal.user_id).delete_set(workout_id, client_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

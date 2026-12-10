@@ -24,6 +24,7 @@ from trainsync.modules.training.routes.workout_common import (
     WORKOUT_ID_EXAMPLE,
     coach_event,
     get_or_404,
+    get_writable_or_404,
 )
 from trainsync.modules.training.schemas import decode_cursor, encode_cursor
 from trainsync.modules.training.workout_detail import (
@@ -193,7 +194,7 @@ async def finish_workout(
     body = body or WorkoutFinish()
     ended_at = as_utc(body.ended_at) or clock()
     async with sessionmaker.begin() as session:
-        workout = await get_or_404(session, principal.user_id, workout_id)
+        workout = await get_writable_or_404(session, principal.user_id, workout_id)
         if workout.ended_at is None:
             if ended_at < workout.started_at:
                 raise HTTPException(
@@ -227,6 +228,6 @@ async def delete_workout(
     workout_id: Annotated[int, Path(examples=[WORKOUT_ID_EXAMPLE])],
 ) -> Response:
     async with sessionmaker.begin() as session:
-        if not await WorkoutRepository(session, principal.user_id).delete(workout_id):
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "workout not found")
+        await get_writable_or_404(session, principal.user_id, workout_id)
+        await WorkoutRepository(session, principal.user_id).delete(workout_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

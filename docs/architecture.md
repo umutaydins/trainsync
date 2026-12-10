@@ -89,6 +89,7 @@ flowchart TB
     strava --> auth
     hevy --> auth
     hevy --> training
+    training & sync -.tables.-> hevy
   end
   subgraph integrations["integrations/ — outbound clients only"]
     stravaClient["strava"]
@@ -117,7 +118,7 @@ flowchart TB
 | `modules/strava/` | OAuth routes bound to the signed-in user, athletes, encrypted tokens, `TokenManager`, `/v1/me/strava` | `auth`, `core`, `integrations` |
 | `modules/activities/` | activity upserts, reads, `/v1/activities` | `strava` tables |
 | `modules/sync/` | backfill, incremental, webhook intake/processing/retry, deauthorization, `/v1/sync/status` | `activities`, `strava` |
-| `modules/hevy/` | the Hevy connection per user (ADR 0040): connection and encrypted key, `/v1/me/hevy`, the `hevy_disconnect` job, `HevyAccess` (the one way a job calls Hevy for a user) (P9.12); the exercise links (`/v1/me/hevy/exercises`), the committed map of Hevy's built-in templates (`builtin_map.json`), the muscle and equipment tables (`mapping.py`), the `hevy_sync_templates` job and its daily cron, `template_for` and `resolve` (P9.13) | `auth`, `core`, `integrations`; by its layer `training` (exercises: `ExerciseRepository.ensure_custom`), `activities`, `strava`; never `sync` |
+| `modules/hevy/` | the Hevy connection per user (ADR 0040): connection and encrypted key, `/v1/me/hevy`, the `hevy_disconnect` job, `HevyAccess` (the one way a job calls Hevy for a user) (P9.12); the exercise links (`/v1/me/hevy/exercises`), the committed map of Hevy's built-in templates (`builtin_map.json`), the muscle and equipment tables (`mapping.py`), the `hevy_sync_templates` job and its daily cron, `template_for` and `resolve` (P9.13); the workout import so far (P9.14, flow 1d): `hevy_workouts` (`workout_repository.py`), the pure projection of a Hevy workout (`projection.py`), the apply of one event (`apply.py`, with `apply_updated` for P9.15), the re-projection and its `hevy_reproject` job (`reproject.py`) | `auth`, `core`, `integrations`; by its layer `training` (exercises: `ExerciseRepository.ensure_custom`; workouts and sets: `WorkoutRepository`), `activities`, `strava`; never `sync` |
 | `modules/training/` | exercises, programs, workouts, sets, generator, progression, plates, `/v1/training` | `activities` |
 | `modules/checkin/` | daily check-ins, streaks, `/v1/checkins` | `training` |
 | `modules/nutrition/` | foods, logs, energy balance, free sugar, `/v1/nutrition` | `training`, `activities` |
@@ -399,13 +400,57 @@ exercise a template stands for.
 5. `PUT /v1/me/hevy/exercises/{template_id} {exercise_id | null}`: a built-in exercise or one of
    the caller's, or "not tracked"; another user's answers like a missing one (`400
    exercise_not_found`). The link becomes `manual`; after the commit `hevy_reproject(user_id,
-   template_id)` (P9.14) is queued with the link's new `updated_at` in its job id, so every
-   change gets its own run.
+   template_id)` is queued with the link's new `updated_at` in its job id, so every change gets
+   its own run; the job re-projects that template's workouts (flow 1d, step 4).
 6. `HevyExerciseLinkRepository.resolve` (for P9.14) makes the exercise of a `pending` link when a
    workout first uses its template and turns it `created`; a re-link made meanwhile wins.
    `template_for(exercise_id)` (for P9.17) answers the user's link (`manual`, then `builtin`,
    then `created`), else the map's template of a built-in exercise unless the user linked that
    template elsewhere, else none.
+
+### 1d. Hevy workout import (P9.14, ADR 0040, "Raw plus projection", "Workout import, in detail")
+Each Hevy workout is kept as Hevy sent it (`hevy_workouts.raw`) and projected into `workouts`
+(`source = 'hevy'`) and `workout_sets`. What exists so far is the projection, the apply of one
+event, the read-only rule and the re-projection. The first import and the incremental sync,
+which read Hevy's events feed and hand each event to the apply, are later parts of P9.14 and not
+built yet: until then the apply has no caller but the re-projection.
+1. Projection (`modules/hevy/projection.py`, pure: no session, no clock). The workout's client id
+   is `uuid5("hevy:{workout id}")` in the namespace of `training/client_ids.py`, a set's
+   `uuid5("hevy:{workout id}:{exercise position}:{set position}")`; the end is never before the
+   start, so a Hevy workout is never the user's open one. A set's template type comes from the
+   user's link: `weight_reps`, `reps_only` and the two bodyweight types with a load give the
+   weight sent (0 when null), the two assisted types 0, every other type is not stored. A set
+   that is not stored counts under the first of seven reasons it meets (`no_link`,
+   `unknown_type`, `not_projected_type`, `no_reps`, `reps_out_of_range`, `weight_out_of_range`,
+   `untracked`). `completed_at` is spread evenly from start to end over every set of the
+   workout, skipped ones included, so a later re-link moves no other set.
+2. Apply (`modules/hevy/apply.py`), one transaction per workout. An `updated` workout: the
+   connection is held `FOR SHARE` while it is not `disconnecting` (else nothing is written), the
+   workout row is inserted if new and held `FOR UPDATE`, then the stored copy is read; an
+   `updated_at` older than the stored one changes nothing (`stale`). Otherwise the exercise of a
+   `pending` link is made (`resolve`) only for a template with a set to store, and the workout,
+   its sets (by client id; the sets no longer projected deleted) and the raw row are written,
+   each only where a value differs, so the same event twice writes no row and bumps no
+   statistics version. A workout with no set to store keeps its row. A `deleted` event holds the
+   connection, then the workout, reads the stored copy again and deletes the workout (its sets
+   and raw row by cascade) unless `deleted_at` is older; a workout never seen changes nothing.
+   The apply calls nothing at Hevy, queues no job and sends no message; it names the templates
+   of `no_link` sets for its caller. `apply_updated` is public for P9.15's webhook. Metrics:
+   `hevy_workouts_applied_total{event}`, and `hevy_sets_skipped_total{reason}` for every
+   projection written.
+3. Read-only: set `PUT` and `DELETE`, finish and delete of a Hevy workout answer `409
+   managed_by_hevy` after the `404` of another user's workout (`get_writable_or_404` in
+   `training/routes/workout_common.py`, an `info` line `workout_write_refused`), also while Hevy is
+   off. The start by its client id and a check-in that names it are not refused (flow 7b).
+4. Re-projection: `hevy_reproject(user_id, template_id | None)` rebuilds the user's Hevy workouts
+   that use the template (all of them for `None`) from `raw`, without a call to Hevy, one
+   transaction per workout with the apply's locks in the apply's order; the raw copy is read
+   while the workout is held, so a re-projection beside an apply of a newer copy projects the
+   newer one. It is queued by a re-link (flow 1c, step 5) and by the template sync: after its
+   commit, when a set skipped as `no_link` has a link now, it queues one `hevy_reproject(user_id,
+   None)` (`hevy_reproject_queued`). The re-projection queues nothing. It runs also while Hevy is
+   off; once the connection is being removed it stops (`skipped`). Job: `max_tries` 3, no kept
+   result; `hevy_sync_total{kind="reproject"}`.
 
 ### 2. Token refresh
 - Before each Strava call: if `expires_at - 5 min < now`, refresh.
@@ -529,9 +574,8 @@ RPE 1–10 in 0.5 steps) and JSON numbers in responses.
   the Hevy workouts of the page only, filtered on the caller). Both have defaults, so they are
   optional in the API document. The API document gives `409 managed_by_hevy` for the four writes
   of a Hevy workout (set `PUT` and `DELETE`, finish, delete), after the `404` of another user's
-  workout; the routes enforce it from the part of P9.14 that writes Hevy workouts (until then no
-  workout is `hevy`). A start by a Hevy workout's client id and a check-in that names one are not
-  refused.
+  workout, and the four routes refuse them (flow 1d, step 3), also while Hevy is off. A start by
+  a Hevy workout's client id and a check-in that names one are not refused.
 - Progress: `GET /exercises/{id}/progress` (best set, e1RM and volume per workout),
   `GET /volume/weekly` (working sets and kg per ISO week and primary muscle), `GET /prs` (standing
   records, found by replaying workouts oldest first through `detect_prs`).

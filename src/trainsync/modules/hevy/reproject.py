@@ -1,0 +1,72 @@
+"""The re-projection (P9.14 spec item 6; ADR 0040, "Raw plus projection"): a user's Hevy workouts
+rebuilt from their raw copies, without a call to Hevy, after a re-link or once a template that had
+no link has one (A19).
+
+One transaction per workout, with the locks every writer of a Hevy workout takes (A7): the
+connection first, the `workouts` row second, and the raw copy read while both are held, so a
+re-projection beside an apply of a newer copy projects the newer one. It queues nothing (A19) and
+sends nothing (R6).
+"""
+
+from dataclasses import dataclass
+from datetime import datetime
+
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from trainsync.integrations.hevy.models import Workout
+from trainsync.modules.hevy.apply import NOT_LIVE, Applied, AppliedEvent, counted, write_projection
+from trainsync.modules.hevy.repository import HevyConnectionRepository
+from trainsync.modules.hevy.workout_repository import HevyWorkoutRepository
+from trainsync.modules.training.repository import WorkoutRepository
+
+# The `kind` label of `hevy_sync_total` for this job (R16).
+REPROJECT = "reproject"
+
+
+@dataclass(frozen=True, slots=True)
+class Reprojected:
+    workouts: int  # the user's Hevy workouts that use the template (all of them for `None`)
+    changed: int  # of these, the ones with a row written
+
+
+async def reproject(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    user_id: int,
+    template_id: str | None,
+    now: datetime,
+) -> Reprojected | None:
+    """Re-project the user's Hevy workouts that use `template_id` (all with `None`). None when
+    the connection is gone or being removed: from then on nothing is written."""
+    async with sessionmaker() as session:
+        targets = await HevyWorkoutRepository(session, user_id).for_reprojection(template_id)
+    changed = 0
+    for hevy_workout_id, workout_id in targets:
+        applied = await _reproject_one(sessionmaker, user_id, hevy_workout_id, workout_id, now)
+        if applied is NOT_LIVE:
+            return None
+        changed += applied.event is AppliedEvent.REPROJECTED
+    return Reprojected(workouts=len(targets), changed=changed)
+
+
+async def _reproject_one(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    user_id: int,
+    hevy_workout_id: str,
+    workout_id: int,
+    now: datetime,
+) -> Applied:
+    async with sessionmaker.begin() as session:
+        if not await HevyConnectionRepository(session, user_id).lock_live():
+            return NOT_LIVE
+        # The workout second (A7); a workout deleted meanwhile is done.
+        if await WorkoutRepository(session, user_id).lock(workout_id) is None:
+            return counted(Applied(AppliedEvent.UNCHANGED))
+        # Read while the workout is held: an apply of a newer copy has committed by now.
+        raw = await HevyWorkoutRepository(session, user_id).raw_of(hevy_workout_id)
+        if raw is None:  # pragma: no cover - the raw row goes only with the held workout
+            return counted(Applied(AppliedEvent.UNCHANGED))
+        workout = Workout.model_validate(raw)
+        written = await write_projection(session, user_id, workout_id, workout, raw, now)
+    if not written.changed:
+        return counted(Applied(AppliedEvent.UNCHANGED))
+    return counted(Applied(AppliedEvent.REPROJECTED), written.skipped)

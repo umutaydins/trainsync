@@ -15,6 +15,7 @@ from sqlalchemy import (
     delete,
     func,
     literal_column,
+    or_,
     select,
     tuple_,
     update,
@@ -55,6 +56,33 @@ class ImportedWorkout:
     ended_at: datetime
     notes: str
     source: WorkoutSource
+
+
+# The columns of a set that a write gives; `user_id`, `client_id` and `workout_id` name the row.
+SET_FIELDS = (
+    "exercise_id",
+    "set_index",
+    "reps",
+    "weight_kg",
+    "rpe",
+    "is_warmup",
+    "completed_at",
+    "rest_seconds",
+)
+
+
+def _set_fields(values: SetValues) -> dict[str, object]:
+    return {name: getattr(values, name) for name in SET_FIELDS}
+
+
+def _imported_fields(workout: ImportedWorkout) -> dict[str, object]:
+    return {
+        "client_id": workout.client_id,
+        "started_at": workout.started_at,
+        "ended_at": workout.ended_at,
+        "notes": workout.notes,
+        "source": workout.source.value,
+    }
 
 
 class WorkoutRepository:
@@ -161,16 +189,7 @@ class WorkoutRepository:
     ) -> tuple[WorkoutSet, bool] | None:
         """Idempotent upsert by `client_id`: (row, created). A retry with the same id updates
         the same row; None if that id already belongs to another workout."""
-        fields = {
-            "exercise_id": values.exercise_id,
-            "set_index": values.set_index,
-            "reps": values.reps,
-            "weight_kg": values.weight_kg,
-            "rpe": values.rpe,
-            "is_warmup": values.is_warmup,
-            "completed_at": values.completed_at,
-            "rest_seconds": values.rest_seconds,
-        }
+        fields = _set_fields(values)
         values_stmt = insert(WorkoutSet).values(
             user_id=self._user_id, client_id=client_id, workout_id=workout_id, **fields
         )
@@ -198,28 +217,97 @@ class WorkoutRepository:
         """The workout by client id, inserted if new (`ON CONFLICT DO NOTHING`), then held
         `FOR UPDATE` until the transaction ends: writers of one workout take turns.
         `True` when it was inserted."""
-        raise NotImplementedError  # P9.14 part 3
+        inserted = await self._session.scalar(
+            insert(Workout)
+            .values(user_id=self._user_id, **_imported_fields(workout))
+            .on_conflict_do_nothing(index_elements=[Workout.user_id, Workout.client_id])
+            .returning(Workout.id)
+        )
+        held = await self._session.scalar(
+            select(Workout)
+            .where(Workout.client_id == workout.client_id, self._mine())
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if held is None:  # pragma: no cover - inserted or already there
+            raise LookupError(workout.client_id)
+        return held, inserted is not None
 
     async def update_imported(self, workout_id: int, workout: ImportedWorkout) -> bool:
         """`started_at`, `ended_at`, `notes`, `source`, only where one differs; never
         `program_day_id` or `strava_activity_id` (P9.17, P9.15). `True` when the row changed."""
-        raise NotImplementedError  # P9.14 part 3
+        fields = _imported_fields(workout)
+        del fields["client_id"]
+        current = Workout.__table__.c
+        changed = await self._session.scalar(
+            update(Workout)
+            .where(
+                Workout.id == workout_id,
+                self._mine(),
+                or_(*(current[name].is_distinct_from(value) for name, value in fields.items())),
+            )
+            .values(**fields)
+            .returning(Workout.id)
+            .execution_options(synchronize_session=False)
+        )
+        return changed is not None
 
     async def replace_imported_sets(
         self, workout_id: int, sets: Sequence[tuple[uuid.UUID, SetValues]]
     ) -> int:
         """Make the workout's sets exactly these: insert, or update where a value differs, by
         client id; delete its other sets. The rows written or deleted."""
-        raise NotImplementedError  # P9.14 part 3
+        written = 0
+        if sets:
+            stmt = insert(WorkoutSet).values(
+                [
+                    {
+                        "user_id": self._user_id,
+                        "client_id": client_id,
+                        "workout_id": workout_id,
+                        **_set_fields(values),
+                    }
+                    for client_id, values in sets
+                ]
+            )
+            current = WorkoutSet.__table__.c
+            stmt = stmt.on_conflict_do_update(
+                index_elements=[WorkoutSet.user_id, WorkoutSet.client_id],
+                set_={name: stmt.excluded[name] for name in SET_FIELDS},
+                # A set of another workout keeps its own; an equal set writes nothing, so the
+                # statistics' version is not bumped (ADR 0038).
+                where=(current.workout_id == stmt.excluded.workout_id)
+                & or_(
+                    *(current[name].is_distinct_from(stmt.excluded[name]) for name in SET_FIELDS)
+                ),
+            )
+            written = len((await self._session.execute(stmt.returning(WorkoutSet.id))).all())
+        others = delete(WorkoutSet).where(
+            WorkoutSet.workout_id == workout_id, WorkoutSet.user_id == self._user_id
+        )
+        if sets:
+            others = others.where(WorkoutSet.client_id.not_in([client_id for client_id, _ in sets]))
+        deleted = len((await self._session.execute(others.returning(WorkoutSet.id))).all())
+        return written + deleted
 
     async def lock(self, workout_id: int) -> Workout | None:
         """The user's workout `FOR UPDATE` (the re-projection)."""
-        raise NotImplementedError  # P9.14 part 3
+        return await self._session.scalar(
+            select(Workout)
+            .where(Workout.id == workout_id, self._mine())
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
 
     async def delete_imported(self, client_id: uuid.UUID, source: WorkoutSource) -> bool:
         """The user's workout of `source` with this client id, and by cascade its sets and its
         raw row. `False` when there is none."""
-        raise NotImplementedError  # P9.14 part 3
+        deleted = await self._session.scalar(
+            delete(Workout)
+            .where(Workout.client_id == client_id, Workout.source == source.value, self._mine())
+            .returning(Workout.id)
+        )
+        return deleted is not None
 
     async def delete_from(self, source: WorkoutSource) -> int:
         """Every workout of the user from `source` (the disconnect). The rows deleted."""

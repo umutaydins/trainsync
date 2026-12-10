@@ -1,0 +1,171 @@
+"""Apply one Hevy workout event to the user's rows (P9.14; ADR 0040, "Raw plus projection",
+"Workout import, in detail"): the raw copy, the workout and its sets, one transaction per workout.
+
+Every writer of a Hevy workout takes its locks in one order (A7): the user's connection first
+(`lock_live`, held against a disconnect), the `workouts` row second; what it reads of the stored
+copy it reads while it holds both. Nothing here calls Hevy, queues a job or sends a message: an
+imported history is not news (R6). `apply_updated` is public for P9.15's webhook (A8).
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from enum import StrEnum
+
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from trainsync.core.metrics import HEVY_SETS_SKIPPED, HEVY_WORKOUTS_APPLIED
+from trainsync.integrations.hevy.models import Workout
+from trainsync.modules.hevy.link_repository import HevyExerciseLinkRepository
+from trainsync.modules.hevy.models import SkipReason
+from trainsync.modules.hevy.projection import (
+    TemplateLink,
+    imported_workout,
+    project,
+    to_resolve,
+    workout_client_id,
+)
+from trainsync.modules.hevy.repository import HevyConnectionRepository
+from trainsync.modules.hevy.workout_repository import HevyWorkoutRepository, RawWorkout
+from trainsync.modules.training.models import WorkoutSource
+from trainsync.modules.training.repository import WorkoutRepository
+
+
+class AppliedEvent(StrEnum):
+    """What an apply did: the `event` label of `hevy_workouts_applied_total`."""
+
+    # An `updated` event that created or changed rows.
+    UPDATED = "updated"
+    # A `deleted` event that removed the workout.
+    DELETED = "deleted"
+    # Nothing changed: the same event again, or a `deleted` for a workout never seen.
+    UNCHANGED = "unchanged"
+    # Older than the stored copy: ignored.
+    STALE = "stale"
+    # A re-projection that changed rows.
+    REPROJECTED = "reprojected"
+
+
+@dataclass(frozen=True, slots=True)
+class Applied:
+    """What one apply did. `event` is None when the user's connection is gone or being removed:
+    nothing was written, and the caller stops."""
+
+    event: AppliedEvent | None
+    # The templates of the sets skipped as `no_link`: the events path queues the template sync
+    # for them (A19).
+    unlinked: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True, slots=True)
+class Written:
+    """What one projection wrote."""
+
+    changed: bool
+    skipped: Mapping[SkipReason, int]
+    unlinked: frozenset[str]
+
+
+NOT_LIVE = Applied(None)
+
+
+async def apply_updated(
+    sessionmaker: async_sessionmaker[AsyncSession], user_id: int, workout: Workout, now: datetime
+) -> Applied:
+    """An `updated` event (or a workout P9.15's webhook fetched): the raw copy, the workout and
+    exactly its projected sets. An `updated_at` older than the stored copy's changes nothing; the
+    same workout again writes nothing."""
+    written: Written | None = None
+    async with sessionmaker.begin() as session:
+        if not await HevyConnectionRepository(session, user_id).lock_live():
+            return NOT_LIVE
+        held, inserted = await WorkoutRepository(session, user_id).lock_imported(
+            imported_workout(workout)
+        )
+        stored = await HevyWorkoutRepository(session, user_id).stored(workout.id)
+        if stored is None or workout.updated_at >= stored.hevy_updated_at:
+            written = await write_projection(session, user_id, held.id, workout, workout.raw(), now)
+    if written is None:
+        return counted(Applied(AppliedEvent.STALE))
+    changed = inserted or written.changed
+    applied = Applied(AppliedEvent.UPDATED if changed else AppliedEvent.UNCHANGED, written.unlinked)
+    return counted(applied, written.skipped if changed else None)
+
+
+async def apply_deleted(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    user_id: int,
+    hevy_workout_id: str,
+    deleted_at: datetime | None,
+) -> Applied:
+    """A `deleted` event: the workout goes, and by cascade its sets and its raw copy. A workout
+    never seen changes nothing; a `deleted_at` older than the stored copy is ignored."""
+    async with sessionmaker.begin() as session:
+        if not await HevyConnectionRepository(session, user_id).lock_live():
+            return NOT_LIVE
+        raws = HevyWorkoutRepository(session, user_id)
+        workouts = WorkoutRepository(session, user_id)
+        found = await raws.stored(hevy_workout_id)
+        # The workout row second (A7), and the stored copy read again while it is held.
+        if found is not None and await workouts.lock(found.workout_id) is not None:
+            found = await raws.stored(hevy_workout_id)
+        else:
+            found = None
+        if found is None:
+            event = AppliedEvent.UNCHANGED
+        elif deleted_at is not None and deleted_at < found.hevy_updated_at:
+            event = AppliedEvent.STALE
+        elif await workouts.delete_imported(workout_client_id(hevy_workout_id), WorkoutSource.HEVY):
+            event = AppliedEvent.DELETED
+        else:  # pragma: no cover - the row is held, so it is there
+            event = AppliedEvent.UNCHANGED
+    return counted(Applied(event))
+
+
+async def write_projection(
+    session: AsyncSession,
+    user_id: int,
+    workout_id: int,
+    workout: Workout,
+    raw: Mapping[str, object],
+    now: datetime,
+) -> Written:
+    """Project the workout through the user's links and write the result into the held
+    `workouts` row, its sets and its raw copy, each only where a value differs. The exercises of
+    `pending` links are made first, and only for templates with a set to store (A27)."""
+    link_repository = HevyExerciseLinkRepository(session, user_id)
+    links = await link_repository.projection_links(
+        {exercise.exercise_template_id for exercise in workout.exercises}
+    )
+    pending = to_resolve(workout, links)
+    if pending:
+        made = await link_repository.resolve(sorted(pending), now)
+        links = {
+            **links,
+            **{t: TemplateLink(links[t].hevy_type, made.get(t)) for t in pending},
+        }
+    projection = project(workout, links)
+    workouts = WorkoutRepository(session, user_id)
+    # Each write runs, whatever the one before it did.
+    changed = await workouts.update_imported(workout_id, projection.workout)
+    changed = await workouts.replace_imported_sets(workout_id, projection.sets) > 0 or changed
+    stored = RawWorkout(
+        hevy_workout_id=workout.id,
+        workout_id=workout_id,
+        raw=raw,
+        hevy_updated_at=workout.updated_at,
+        projected_sets=len(projection.sets),
+        skipped=projection.skipped,
+    )
+    changed = await HevyWorkoutRepository(session, user_id).put(stored, now) or changed
+    return Written(changed, projection.skipped, projection.unlinked)
+
+
+def counted(applied: Applied, skipped: Mapping[SkipReason, int] | None = None) -> Applied:
+    """Count an apply once its transaction has ended, and the skipped sets of a projection that
+    was written (R16: fixed label values only)."""
+    if applied.event is not None:
+        HEVY_WORKOUTS_APPLIED.labels(event=applied.event.value).inc()
+    for reason, count in (skipped or {}).items():
+        HEVY_SETS_SKIPPED.labels(reason=reason.value).inc(count)
+    return applied
