@@ -6,7 +6,9 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from trainsync.modules.hevy.models import SkipReason
 from trainsync.modules.training.models import Progression as ProgressionKind
+from trainsync.modules.training.models import WorkoutSource
 from trainsync.modules.training.progression import Action, Suggestion
 from trainsync.modules.training.schemas import (
     EXERCISE_EXAMPLE,
@@ -52,6 +54,23 @@ SUMMARY_EXAMPLE: dict[str, Any] = {
     "set_count": 14,
     "exercise_count": 5,
     "volume_kg": 8240.0,
+    "source": "app",
+    "skipped_sets": {},
+}
+# FastAPI leaves null values out of the API document, so this example keeps the program day that
+# a workout started from a pushed routine gets back (ADR 0040, "Routine push"; P9.17).
+HEVY_SUMMARY_EXAMPLE: dict[str, Any] = {
+    **SUMMARY_EXAMPLE,
+    "client_id": "5b0e7c1d-2f3a-5d4e-9b8c-7a6f5e4d3c2b",
+    "id": 43,
+    "started_at": "2026-10-20T17:00:00Z",
+    "ended_at": "2026-10-20T18:05:00Z",
+    "notes": "Push\nfelt strong",
+    "set_count": 12,
+    "exercise_count": 4,
+    "volume_kg": 6120.0,
+    "source": "hevy",
+    "skipped_sets": {"not_projected_type": 2, "untracked": 1},
 }
 DETAIL_EXAMPLE: dict[str, Any] = {
     **SUMMARY_EXAMPLE,
@@ -123,7 +142,9 @@ class PlannedExercise(BaseModel):
 
 
 class WorkoutSummary(BaseModel):
-    model_config = ConfigDict(json_schema_extra={"examples": [SUMMARY_EXAMPLE]})
+    model_config = ConfigDict(
+        json_schema_extra={"examples": [SUMMARY_EXAMPLE, HEVY_SUMMARY_EXAMPLE]}
+    )
 
     id: int
     client_id: uuid.UUID = Field(description="The id the client started it with (ADR 0017)")
@@ -135,6 +156,23 @@ class WorkoutSummary(BaseModel):
     set_count: int = Field(description="Logged sets, warm-ups included")
     exercise_count: int
     volume_kg: Kg = Field(description="Sum of reps x weight of the working sets")
+    # Defaults, so the API document lists both as optional and older clients stay valid (P9.14).
+    # `source` takes a factory, not `default=`: openapi-typescript 7 makes a property with a
+    # non-null `default` required in the web's generated types, and web test literals lack it.
+    source: WorkoutSource = Field(
+        default_factory=lambda: WorkoutSource.APP,
+        description=(
+            "`app`: logged here; `hevy`: imported from Hevy, read-only here (its writes answer "
+            "`409 managed_by_hevy`)"
+        ),
+    )
+    skipped_sets: dict[SkipReason, int] = Field(
+        default_factory=dict,
+        description=(
+            "Hevy sets that were not imported, by reason; reasons that did not occur are absent, "
+            "and an app workout has none"
+        ),
+    )
 
 
 class WorkoutDetail(WorkoutSummary):

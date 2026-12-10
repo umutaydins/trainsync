@@ -23,6 +23,7 @@ from tests.support.accounts import Account, create_user, signed_in
 from tests.support.factories import create_athlete, strava_activity
 from tests.support.hevy_connections import connect_hevy, connection_of, key_of
 from tests.support.hevy_links import link_template, links_of
+from tests.support.hevy_workouts import hevy_workout_json, store_hevy_workout
 from trainsync.core.crypto import TokenCipher
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.api.app import create_app
@@ -164,6 +165,13 @@ async def _create_everything(
     await link_template(
         sessionmaker, alice.id, HEVY_TEMPLATE, origin=LinkOrigin.BUILTIN, exercise_id=bench_id
     )
+    # P9.14: an imported workout, with skipped sets.
+    await store_hevy_workout(
+        sessionmaker,
+        alice.id,
+        hevy_workout_json("6a5b4c3d-0000-4000-8000-00000000000a", template_id=HEVY_TEMPLATE),
+        skipped={"untracked": 1},
+    )
     sessions = await _ok(await api.get("/v1/me/sessions"))
     return Owned(
         program_id=program["id"],
@@ -275,6 +283,8 @@ async def test_lists_never_show_another_user_s_rows(
     bob = await create_user(sessionmaker, "bob@example.com")
     async with signed_in(app, alice) as as_alice:
         await _create_everything(as_alice, sessionmaker, alice)
+        mine = await _ok(await as_alice.get("/v1/sync/status"))
+        assert (mine["hevy"]["workouts"], mine["hevy"]["skipped_sets"]) == (1, {"untracked": 1})
     async with signed_in(app, bob) as as_bob:
         empty_lists = {
             "/v1/training/programs": "items",
@@ -300,6 +310,7 @@ async def test_lists_never_show_another_user_s_rows(
         assert day["entry_count"] == 0
         status = await _ok(await as_bob.get("/v1/sync/status"))
         assert status["athletes"] == []
+        assert status["hevy"] is None  # P9.14: bob has no Hevy connection, alice has
         stats = await _ok(
             await as_bob.get("/v1/stats/summary", params={"from": "2026-01-01", "to": DAY})
         )

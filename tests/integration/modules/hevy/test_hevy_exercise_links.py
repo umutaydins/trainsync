@@ -177,6 +177,37 @@ async def test_a_built_in_exercise_and_null_are_accepted(
     assert (mine["origin"], mine["exercise_id"]) == ("manual", exercise_id)
 
 
+def _request_examples(spec: dict[str, Any], path: str, method: str) -> list[object]:
+    """Every request example the API document shows for the route, at the body and its model."""
+    content = spec["paths"][path][method]["requestBody"]["content"]["application/json"]
+    examples: list[object] = [e["value"] for e in content.get("examples", {}).values()]
+    if "example" in content:
+        examples.append(content["example"])
+    ref = content["schema"].get("$ref", "")
+    if ref:
+        examples += spec["components"]["schemas"][ref.rsplit("/", 1)[-1]].get("examples", [])
+    return examples
+
+
+async def test_the_documented_request_examples_are_accepted(
+    app: FastAPI,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: TokenCipher,
+    alice: Account,
+    bob: Account,
+) -> None:
+    """P9.13 QA finding 1: an example the document shows is a body the route takes."""
+    await _both_linked(sessionmaker, cipher, alice, bob)
+    examples = _request_examples(app.openapi(), f"{PATH}/{{template_id}}", "put")
+    assert examples
+    async with signed_in(app, alice) as api:
+        answers = [
+            (example, (await api.put(f"{PATH}/{BENCH_TEMPLATE}", json=example)).status_code)
+            for example in examples
+        ]
+    assert answers == [(example, 200) for example in examples]
+
+
 @pytest.mark.parametrize(
     ("case", "status", "detail"),
     [

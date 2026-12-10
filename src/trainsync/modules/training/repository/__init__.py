@@ -9,6 +9,7 @@ from trainsync.modules.training.repository.body_metrics import BodyMetricReposit
 from trainsync.modules.training.repository.exercises import ExerciseRepository
 from trainsync.modules.training.repository.programs import ProgramRepository, ProgramTree
 from trainsync.modules.training.repository.workouts import (
+    ImportedWorkout,
     SetValues,
     WorkoutKeyset,
     WorkoutRepository,
@@ -17,6 +18,7 @@ from trainsync.modules.training.repository.workouts import (
 __all__ = [
     "BodyMetricRepository",
     "ExerciseRepository",
+    "ImportedWorkout",
     "ProgramRepository",
     "ProgramTree",
     "SetValues",

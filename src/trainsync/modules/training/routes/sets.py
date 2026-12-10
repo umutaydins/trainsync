@@ -16,6 +16,8 @@ from trainsync.modules.training.repository import (
     WorkoutRepository,
 )
 from trainsync.modules.training.routes.workout_common import (
+    MANAGED_BY_HEVY,
+    MANAGED_BY_HEVY_DETAIL,
     NOT_FOUND,
     WORKOUT_ID_EXAMPLE,
     coach_event,
@@ -34,7 +36,8 @@ router = APIRouter(prefix="/v1/training", tags=["training"])
         "Upsert by the client-generated `client_id` (ADR 0017): the first call creates the set "
         "(`201`), a retry or a correction with the same id updates that same set (`200`, same "
         "body for the same input). Retries and double taps never create a second set. An id "
-        "already used in another workout is `409`."
+        "already used in another workout is `409`, and so is a workout imported from Hevy "
+        "(`managed_by_hevy`): it is changed at Hevy."
     ),
     response_model=SetOut,
     responses={
@@ -42,7 +45,22 @@ router = APIRouter(prefix="/v1/training", tags=["training"])
         201: {"description": "Created", "model": SetOut},
         400: error("Unknown exercise", "exercise not found"),
         404: NOT_FOUND,
-        409: error("Id used by another workout", "client_id belongs to another workout"),
+        409: {
+            "description": (
+                "Id used by another workout (`client_id belongs to another workout`), or the "
+                "workout comes from Hevy and is changed there (`managed_by_hevy`)"
+            ),
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "another_workout": {
+                            "value": {"detail": "client_id belongs to another workout"}
+                        },
+                        "managed_by_hevy": {"value": {"detail": MANAGED_BY_HEVY_DETAIL}},
+                    }
+                }
+            },
+        },
     },
 )
 async def put_set(
@@ -84,10 +102,13 @@ async def put_set(
 @router.delete(
     "/workouts/{workout_id}/sets/{client_id}",
     summary="Delete a set",
-    description="Idempotent: deleting a set that is not there is also `204`.",
+    description=(
+        "Idempotent: deleting a set that is not there is also `204`. A workout imported from "
+        "Hevy is `409`: it is changed at Hevy."
+    ),
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
-    responses={**UNAUTHORIZED, 404: NOT_FOUND},
+    responses={**UNAUTHORIZED, 404: NOT_FOUND, 409: MANAGED_BY_HEVY},
 )
 async def delete_set(
     principal: CurrentUser,

@@ -146,6 +146,10 @@ curl -si -H 'X-API-Key: dev-key-1' http://localhost:8000/auth/strava/login   # o
 make compose-smoke                             # or: scripted end-to-end check, then tear down
 ```
 If ports 5432/6379 are taken on your machine, set `POSTGRES_HOST_PORT` / `REDIS_HOST_PORT`.
+`make compose-smoke` and the stack also take `API_HOST_PORT`, `WEB_HOST_PORT`,
+`FAKE_STRAVA_HOST_PORT`, `FAKE_HEVY_HOST_PORT`, `WORKER_METRICS_HOST_PORT` and
+`BOT_METRICS_HOST_PORT` (8000, 3000, 8001, 8002, 9100, 9101 by default), to run beside another
+stack that holds those ports.
 
 Every secret in `docker-compose.yml` is `${VAR:-dev-only default}`: `TOKEN_ENCRYPTION_KEY`,
 `STATE_SIGNING_KEY`, `API_KEYS`, `SERVICE_API_KEYS`, `STRAVA_CLIENT_SECRET`,
@@ -470,6 +474,9 @@ port 8002 (seeded keys `fake-hevy-key-1`, `fake-hevy-key-2`); `compose.prod.yml`
 | `HEVY_REQUESTS_PER_5MIN` | API, worker | `600` | Requests per 5-minute window for every user together (1–1000; Hevy allows 1,000 per IP address); above 80 % only webhook fetches and incremental syncs go on |
 | `HEVY_BREAKER_FAILURE_THRESHOLD` | API, worker | `5` | Consecutive failed Hevy calls before the circuit opens |
 | `HEVY_BREAKER_COOLDOWN_S` | API, worker | `30` | Seconds the circuit stays open before one probe |
+| `HEVY_BACKFILL_PAGES_PER_JOB` | worker | `20` | Events pages (10 workouts each) the first import reads before it yields to other users' jobs (1–1000) |
+| `HEVY_SYNC_INTERVAL_MINUTES` | worker | `15` | Minutes between two incremental syncs of a connected user (5–1440) |
+| `HEVY_EVENTS_OVERLAP_MINUTES` | worker | `60` | Each incremental sync reads the events since its last start minus this many minutes (1–1440) |
 
 ## API
 Interactive docs at http://localhost:8000/docs; the OpenAPI document is committed as

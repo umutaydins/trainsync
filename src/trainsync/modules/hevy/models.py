@@ -4,6 +4,9 @@
 user's data. `hevy_api_keys` holds only secrets and is never exported or logged.
 `hevy_exercise_links` ties each of the user's Hevy exercise templates to a trainsync exercise, or
 marks it as not tracked; it is exported and goes with the connection.
+`hevy_workouts` keeps each of the user's Hevy workouts as Hevy sent it, with the `workouts` row it
+is projected into and the sets that could not be stored, by reason (P9.14); it is exported and
+goes with the connection.
 """
 
 from datetime import datetime
@@ -21,7 +24,7 @@ from sqlalchemy import (
     Text,
     text,
 )
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from trainsync.core.orm import Base, check_in, utc_timestamp
@@ -126,3 +129,56 @@ class HevyExerciseLink(Base):
     hevy_equipment: Mapped[str | None] = mapped_column(Text)
     origin: Mapped[str] = mapped_column(String(16))
     updated_at: Mapped[datetime] = utc_timestamp(default_now=True)
+
+
+class SkipReason(StrEnum):
+    """Why a Hevy set is not stored in `workout_sets`: the keys of `hevy_workouts.skipped`.
+
+    In the order a set is tested; the first rule it fails names it (ADR 0040, "Workout import,
+    in detail"). A table's vocabulary, so `training` and `sync` read it as they read the table.
+    """
+
+    # The template has no link yet: the template sync repairs it (P9.14, R10).
+    NO_LINK = "no_link"
+    # The link's type is a name the projection does not know.
+    UNKNOWN_TYPE = "unknown_type"
+    # A known type that is not weight x reps: duration, distance and the like.
+    NOT_PROJECTED_TYPE = "not_projected_type"
+    NO_REPS = "no_reps"
+    # Below 0 or above 100, which `workout_sets` refuses.
+    REPS_OUT_OF_RANGE = "reps_out_of_range"
+    # Below 0 or above 500 kg after rounding to 0.01 kg, which `workout_sets` refuses.
+    WEIGHT_OUT_OF_RANGE = "weight_out_of_range"
+    # It would be stored, but the template stands for no trainsync exercise.
+    UNTRACKED = "untracked"
+
+
+class HevyWorkout(Base):
+    """One per user and Hevy workout: the raw copy and its projection (P9.14, ADR 0040)."""
+
+    __tablename__ = "hevy_workouts"
+    __table_args__ = (
+        CheckConstraint("projected_sets >= 0", name="projected_sets"),
+        CheckConstraint("jsonb_typeof(skipped) = 'object'", name="skipped"),
+    )
+
+    # Hangs on the connection, like the links: a disconnect removes it (ADR 0040).
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("hevy_connections.user_id", ondelete="CASCADE"), primary_key=True
+    )
+    # Hevy's id, without a format check.
+    hevy_workout_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    # The workout it is projected into; every Hevy workout has one, also with no set stored. A
+    # cascade, so the purge reaches this row through `workouts` too and needs no deferred key.
+    workout_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("workouts.id", ondelete="CASCADE"), unique=True
+    )
+    # The workout as Hevy sent it (`Workout.raw()`): the user's titles and notes, never logged.
+    raw: Mapped[dict[str, Any]]
+    # The workout's `updated_at` at Hevy: an event older than this changes nothing.
+    hevy_updated_at: Mapped[datetime] = utc_timestamp()
+    projected_sets: Mapped[int] = mapped_column(Integer)
+    # A `SkipReason` value to a count above 0; reasons that did not occur are absent.
+    skipped: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
+    # When the row last changed.
+    synced_at: Mapped[datetime] = utc_timestamp(default_now=True)

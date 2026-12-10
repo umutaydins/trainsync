@@ -931,7 +931,7 @@ export interface paths {
         };
         /**
          * Sync status
-         * @description Latest backfill and incremental run per active athlete, webhook intake and retry counts, current Strava rate-limit usage, and the circuit breaker state of every process that talks to Strava.
+         * @description Latest backfill and incremental run per active athlete, webhook intake and retry counts, current Strava rate-limit usage, and the circuit breaker state of every process that talks to Strava. `hevy`: your Hevy connection's first import and incremental sync, the Hevy request budget and the Hevy client's breakers.
          */
         get: operations["sync_status_v1_sync_status_get"];
         put?: never;
@@ -1332,7 +1332,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a workout
-         * @description Deletes the workout and its sets.
+         * @description Deletes the workout and its sets. A workout imported from Hevy is `409`: it is deleted at Hevy.
          */
         delete: operations["delete_workout_v1_training_workouts__workout_id__delete"];
         options?: never;
@@ -1351,7 +1351,7 @@ export interface paths {
         put?: never;
         /**
          * Finish a workout
-         * @description Sets `ended_at` (default now); an empty workout can be finished. Finishing again keeps the first `ended_at` (idempotent) but updates `notes` when sent.
+         * @description Sets `ended_at` (default now); an empty workout can be finished. Finishing again keeps the first `ended_at` (idempotent) but updates `notes` when sent. A workout imported from Hevy is `409`: it is changed at Hevy.
          */
         post: operations["finish_workout_v1_training_workouts__workout_id__finish_post"];
         delete?: never;
@@ -1370,13 +1370,13 @@ export interface paths {
         get?: never;
         /**
          * Log or correct a set (idempotent)
-         * @description Upsert by the client-generated `client_id` (ADR 0017): the first call creates the set (`201`), a retry or a correction with the same id updates that same set (`200`, same body for the same input). Retries and double taps never create a second set. An id already used in another workout is `409`.
+         * @description Upsert by the client-generated `client_id` (ADR 0017): the first call creates the set (`201`), a retry or a correction with the same id updates that same set (`200`, same body for the same input). Retries and double taps never create a second set. An id already used in another workout is `409`, and so is a workout imported from Hevy (`managed_by_hevy`): it is changed at Hevy.
          */
         put: operations["put_set_v1_training_workouts__workout_id__sets__client_id__put"];
         post?: never;
         /**
          * Delete a set
-         * @description Idempotent: deleting a set that is not there is also `204`.
+         * @description Idempotent: deleting a set that is not there is also `204`. A workout imported from Hevy is `409`: it is changed at Hevy.
          */
         delete: operations["delete_set_v1_training_workouts__workout_id__sets__client_id__delete"];
         options?: never;
@@ -2855,6 +2855,27 @@ export interface components {
             year: number;
         };
         /**
+         * HevyBudgetOut
+         * @description Hevy's request budget, shared by every user of this server (ADR 0040, "Budget").
+         */
+        HevyBudgetOut: {
+            /**
+             * Blocked Until
+             * @description Set after a 429 from Hevy: no call goes out until then
+             */
+            blocked_until: string | null;
+            /**
+             * Used Ratio
+             * @description Share of this 5-minute window used, by every user
+             */
+            used_ratio: number;
+            /**
+             * Window Start
+             * Format: date-time
+             */
+            window_start: string;
+        };
+        /**
          * HevyConnectionOut
          * @description The connection's state. Never the key or a part of it.
          * @example {
@@ -2935,7 +2956,6 @@ export interface components {
          * @example {
          *       "exercise_id": 20
          *     }
-         * @example {}
          */
         HevyExerciseLinkIn: {
             /**
@@ -2954,13 +2974,6 @@ export interface components {
          *       "hevy_title": "Bench Press (Barbell)",
          *       "hevy_type": "weight_reps",
          *       "origin": "builtin",
-         *       "updated_at": "2026-12-10T08:00:05Z"
-         *     }
-         * @example {
-         *       "hevy_template_id": "AC1BB830",
-         *       "hevy_title": "Running",
-         *       "hevy_type": "distance_duration",
-         *       "origin": "untracked",
          *       "updated_at": "2026-12-10T08:00:05Z"
          *     }
          */
@@ -3012,15 +3025,9 @@ export interface components {
          *           "hevy_type": "weight_reps",
          *           "origin": "builtin",
          *           "updated_at": "2026-12-10T08:00:05Z"
-         *         },
-         *         {
-         *           "hevy_template_id": "AC1BB830",
-         *           "hevy_title": "Running",
-         *           "hevy_type": "distance_duration",
-         *           "origin": "untracked",
-         *           "updated_at": "2026-12-10T08:00:05Z"
          *         }
-         *       ]
+         *       ],
+         *       "next_cursor": "79D0BB3A"
          *     }
          */
         HevyExerciseLinkPage: {
@@ -3031,6 +3038,32 @@ export interface components {
              * @description Pass as `cursor` for the next page; `null` on the last page
              */
             next_cursor: string | null;
+        };
+        /**
+         * HevyImportOut
+         * @description The first import of your Hevy history (P9.14).
+         */
+        HevyImportOut: {
+            /**
+             * Finished At
+             * @description When it finished; null while it runs
+             */
+            finished_at: string | null;
+            /**
+             * Page Count
+             * @description Pages Hevy had at the last page read; null before the first page
+             */
+            page_count: number | null;
+            /**
+             * Pages Read
+             * @description Events pages imported so far (10 workouts each)
+             */
+            pages_read: number;
+            /**
+             * Started At
+             * @description When the first import started
+             */
+            started_at: string | null;
         };
         /**
          * HevyKeyIn
@@ -3084,6 +3117,72 @@ export interface components {
          * @enum {string}
          */
         HevyStatus: "active" | "invalid" | "disconnecting";
+        /**
+         * HevySyncOut
+         * @description Your Hevy connection's import and sync (P9.14, ADR 0040).
+         * @example {
+         *       "budget": {
+         *         "blocked_until": "2026-12-10T09:20:00Z",
+         *         "used_ratio": 0.42,
+         *         "window_start": "2026-12-10T09:15:00Z"
+         *       },
+         *       "circuit": {
+         *         "processes": [],
+         *         "state": "closed"
+         *       },
+         *       "events_since": "2026-12-10T09:15:00Z",
+         *       "first_import": {
+         *         "finished_at": "2026-12-09T08:04:30Z",
+         *         "page_count": 45,
+         *         "pages_read": 45,
+         *         "started_at": "2026-12-09T08:00:02Z"
+         *       },
+         *       "last_error": "invalid_key",
+         *       "last_synced_at": "2026-12-10T09:15:04Z",
+         *       "skipped_sets": {
+         *         "no_link": 3,
+         *         "not_projected_type": 212,
+         *         "untracked": 9
+         *       },
+         *       "status": "invalid",
+         *       "workouts": 448
+         *     }
+         */
+        HevySyncOut: {
+            budget: components["schemas"]["HevyBudgetOut"];
+            /** @description The Hevy client's breaker in every process */
+            circuit: components["schemas"]["CircuitOut"];
+            /**
+             * Events Since
+             * @description The next incremental sync reads Hevy's changes from here, less the overlap; null until the first import finished
+             */
+            events_since: string | null;
+            first_import: components["schemas"]["HevyImportOut"];
+            /**
+             * Last Error
+             * @description A fixed code, such as `invalid_key`
+             */
+            last_error: string | null;
+            /**
+             * Last Synced At
+             * @description When the first import or the last incremental sync finished
+             */
+            last_synced_at: string | null;
+            /**
+             * Skipped Sets
+             * @description Hevy sets not imported, summed over your Hevy workouts, by reason
+             */
+            skipped_sets: {
+                [key: string]: number;
+            };
+            /** @description `active`; `invalid` once Hevy refused the stored key (save a new one); `disconnecting` until the worker has removed your Hevy data */
+            status: components["schemas"]["HevyStatus"];
+            /**
+             * Workouts
+             * @description Your Hevy workouts imported
+             */
+            workouts: number;
+        };
         /**
          * InviteCreated
          * @example {
@@ -4932,6 +5031,15 @@ export interface components {
          */
         Sex: "male" | "female";
         /**
+         * SkipReason
+         * @description Why a Hevy set is not stored in `workout_sets`: the keys of `hevy_workouts.skipped`.
+         *
+         *     In the order a set is tested; the first rule it fails names it (ADR 0040, "Workout import,
+         *     in detail"). A table's vocabulary, so `training` and `sync` read it as they read the table.
+         * @enum {string}
+         */
+        SkipReason: "no_link" | "unknown_type" | "not_projected_type" | "no_reps" | "reps_out_of_range" | "weight_out_of_range" | "untracked";
+        /**
          * SportGroup
          * @enum {string}
          */
@@ -5388,6 +5496,33 @@ export interface components {
          *         ],
          *         "state": "open"
          *       },
+         *       "hevy": {
+         *         "budget": {
+         *           "blocked_until": "2026-12-10T09:20:00Z",
+         *           "used_ratio": 0.42,
+         *           "window_start": "2026-12-10T09:15:00Z"
+         *         },
+         *         "circuit": {
+         *           "processes": [],
+         *           "state": "closed"
+         *         },
+         *         "events_since": "2026-12-10T09:15:00Z",
+         *         "first_import": {
+         *           "finished_at": "2026-12-09T08:04:30Z",
+         *           "page_count": 45,
+         *           "pages_read": 45,
+         *           "started_at": "2026-12-09T08:00:02Z"
+         *         },
+         *         "last_error": "invalid_key",
+         *         "last_synced_at": "2026-12-10T09:15:04Z",
+         *         "skipped_sets": {
+         *           "no_link": 3,
+         *           "not_projected_type": 212,
+         *           "untracked": 9
+         *         },
+         *         "status": "invalid",
+         *         "workouts": 448
+         *       },
          *       "last_synced_at": "2026-10-18T09:20:01Z",
          *       "rate_limit": {
          *         "daily_ratio": 0.31,
@@ -5408,6 +5543,8 @@ export interface components {
             /** Athletes */
             athletes: components["schemas"]["AthleteSync"][];
             circuit: components["schemas"]["CircuitOut"];
+            /** @description Your Hevy sync; null while Hevy is off on this server or you have no Hevy connection */
+            hevy?: components["schemas"]["HevySyncOut"] | null;
             /** Last Synced At */
             last_synced_at: string | null;
             /** @description Null until Strava has answered once */
@@ -5664,6 +5801,8 @@ export interface components {
          *           "workout_id": 42
          *         }
          *       ],
+         *       "skipped_sets": {},
+         *       "source": "app",
          *       "started_at": "2026-10-18T17:30:00Z",
          *       "volume_kg": 8240
          *     }
@@ -5711,6 +5850,15 @@ export interface components {
              */
             sets: components["schemas"]["SetOut"][];
             /**
+             * Skipped Sets
+             * @description Hevy sets that were not imported, by reason; reasons that did not occur are absent, and an app workout has none
+             */
+            skipped_sets?: {
+                [key: string]: number;
+            };
+            /** @description `app`: logged here; `hevy`: imported from Hevy, read-only here (its writes answer `409 managed_by_hevy`) */
+            source?: components["schemas"]["WorkoutSource"];
+            /**
              * Started At
              * Format: date-time
              */
@@ -5750,6 +5898,8 @@ export interface components {
          *           "program_day_id": 11,
          *           "program_day_name": "Upper A",
          *           "set_count": 14,
+         *           "skipped_sets": {},
+         *           "source": "app",
          *           "started_at": "2026-10-18T17:30:00Z",
          *           "volume_kg": 8240
          *         }
@@ -5765,6 +5915,12 @@ export interface components {
              */
             next_cursor: string | null;
         };
+        /**
+         * WorkoutSource
+         * @description Who owns a workout (P9.14, ADR 0040).
+         * @enum {string}
+         */
+        WorkoutSource: "app" | "hevy";
         /**
          * WorkoutStart
          * @example {
@@ -5802,8 +5958,27 @@ export interface components {
          *       "program_day_id": 11,
          *       "program_day_name": "Upper A",
          *       "set_count": 14,
+         *       "skipped_sets": {},
+         *       "source": "app",
          *       "started_at": "2026-10-18T17:30:00Z",
          *       "volume_kg": 8240
+         *     }
+         * @example {
+         *       "client_id": "5b0e7c1d-2f3a-5d4e-9b8c-7a6f5e4d3c2b",
+         *       "ended_at": "2026-10-20T18:05:00Z",
+         *       "exercise_count": 4,
+         *       "id": 43,
+         *       "notes": "Push\nfelt strong",
+         *       "program_day_id": 11,
+         *       "program_day_name": "Upper A",
+         *       "set_count": 12,
+         *       "skipped_sets": {
+         *         "not_projected_type": 2,
+         *         "untracked": 1
+         *       },
+         *       "source": "hevy",
+         *       "started_at": "2026-10-20T17:00:00Z",
+         *       "volume_kg": 6120
          *     }
          */
         WorkoutSummary: {
@@ -5833,6 +6008,15 @@ export interface components {
              * @description Logged sets, warm-ups included
              */
             set_count: number;
+            /**
+             * Skipped Sets
+             * @description Hevy sets that were not imported, by reason; reasons that did not occur are absent, and an app workout has none
+             */
+            skipped_sets?: {
+                [key: string]: number;
+            };
+            /** @description `app`: logged here; `hevy`: imported from Hevy, read-only here (its writes answer `409 managed_by_hevy`) */
+            source?: components["schemas"]["WorkoutSource"];
             /**
              * Started At
              * Format: date-time
@@ -10824,6 +11008,20 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
+            /** @description The workout comes from Hevy and is changed there */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "managed_by_hevy"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -10896,6 +11094,20 @@ export interface operations {
                     /**
                      * @example {
                      *       "detail": "workout not found"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description The workout comes from Hevy and is changed there */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "managed_by_hevy"
                      *     }
                      */
                     "application/json": unknown;
@@ -10988,17 +11200,12 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Id used by another workout */
+            /** @description Id used by another workout (`client_id belongs to another workout`), or the workout comes from Hevy and is changed there (`managed_by_hevy`) */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    /**
-                     * @example {
-                     *       "detail": "client_id belongs to another workout"
-                     *     }
-                     */
                     "application/json": unknown;
                 };
             };
@@ -11055,6 +11262,20 @@ export interface operations {
                     /**
                      * @example {
                      *       "detail": "workout not found"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description The workout comes from Hevy and is changed there */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "managed_by_hevy"
                      *     }
                      */
                     "application/json": unknown;

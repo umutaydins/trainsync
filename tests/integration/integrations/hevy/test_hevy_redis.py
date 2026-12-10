@@ -1,6 +1,7 @@
 """The Hevy budget and breaker state in a real Redis (ADR 0040): one 5-minute window shared by
-every process, two priorities, a 429 that closes the window, and the breaker's state under its own
-key prefix so the Strava status never reads it."""
+every process, two priorities, a 429 that closes the window, the read of the window for the
+status (P9.14), and the breaker's state under its own key prefix so the Strava status never reads
+it."""
 
 from datetime import UTC, datetime, timedelta
 
@@ -77,6 +78,34 @@ async def test_two_processes_share_one_window(redis: Redis) -> None:
     assert not (await worker.allow("low")).allowed
     await api.close_window()
     assert not (await worker.allow("high")).allowed
+
+
+async def test_usage_reads_without_counting(redis: Redis) -> None:
+    """P9.14: `GET /v1/sync/status` reads the shared window; reading it counts no call."""
+    clock = ManualClock(NOW)
+    budget = HevyBudget(redis, 600, clock)
+    for _ in range(3):
+        assert (await budget.allow("low")).allowed
+    open_window = await budget.usage()
+    assert (open_window.used, open_window.closed_until) == (3, None)
+    assert int(await redis.get(used_key(NOW))) == 3  # the read counted no call
+    await budget.close_window()
+    first = await budget.usage()
+    assert (first.used, first.limit, first.window_start, first.closed_until) == (
+        3,
+        600,
+        window_start(NOW),
+        WINDOW_END,
+    )
+    assert first.used_ratio == 3 / 600
+    assert await budget.usage() == first
+    assert int(await redis.get(used_key(NOW))) == 3
+
+    # The next window: nothing used yet, and the closed window lies behind (its key may outlive
+    # it in Redis).
+    clock.now = WINDOW_END
+    later = await budget.usage()
+    assert (later.used, later.window_start, later.closed_until) == (0, WINDOW_END, None)
 
 
 async def test_budget_used_gauge_follows_the_window(redis: Redis) -> None:

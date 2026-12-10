@@ -1,4 +1,5 @@
-"""The five Hevy settings of P9.11: off by default, and a budget that stays within Hevy's limit."""
+"""The five Hevy settings of P9.11: off by default, and a budget that stays within Hevy's limit.
+The three of the workout import (P9.14), with their bounds."""
 
 import pytest
 from pydantic import ValidationError
@@ -37,8 +38,38 @@ def test_requests_per_5min_accepts_its_bounds(value: int) -> None:
         ("hevy_requests_per_5min", 1001),
         ("hevy_breaker_failure_threshold", 0),
         ("hevy_breaker_cooldown_s", 0),
+        # The workout import (P9.14).
+        ("hevy_backfill_pages_per_job", 0),
+        ("hevy_backfill_pages_per_job", 1001),
+        ("hevy_sync_interval_minutes", 4),
+        ("hevy_sync_interval_minutes", 1441),
+        ("hevy_events_overlap_minutes", 0),
+        ("hevy_events_overlap_minutes", 1441),
     ],
 )
 def test_out_of_bounds_is_refused(name: str, value: int) -> None:
     with pytest.raises(ValidationError, match=name):
         make_settings(**{name: value})
+
+
+def test_workout_import_defaults() -> None:
+    """P9.14: 20 pages per import job, a sync every 15 minutes, an overlap of 60 minutes."""
+    settings = make_settings()
+    assert settings.hevy_backfill_pages_per_job == 20
+    assert settings.hevy_sync_interval_minutes == 15
+    assert settings.hevy_events_overlap_minutes == 60
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("hevy_backfill_pages_per_job", 1),
+        ("hevy_backfill_pages_per_job", 1000),
+        ("hevy_sync_interval_minutes", 5),
+        ("hevy_sync_interval_minutes", 1440),
+        ("hevy_events_overlap_minutes", 1),
+        ("hevy_events_overlap_minutes", 1440),
+    ],
+)
+def test_workout_import_settings_accept_their_bounds(name: str, value: int) -> None:
+    assert getattr(make_settings(**{name: value}), name) == value

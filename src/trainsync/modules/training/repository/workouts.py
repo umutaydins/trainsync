@@ -22,7 +22,8 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from trainsync.modules.training.models import Workout, WorkoutSet
+from trainsync.modules.hevy.models import HevyWorkout
+from trainsync.modules.training.models import Workout, WorkoutSet, WorkoutSource
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +44,17 @@ class SetValues:
     rpe: Decimal | None = None
     is_warmup: bool = False
     rest_seconds: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ImportedWorkout:
+    """A workout another source owns (`source`), written by its client id (P9.14)."""
+
+    client_id: uuid.UUID
+    started_at: datetime
+    ended_at: datetime
+    notes: str
+    source: WorkoutSource
 
 
 class WorkoutRepository:
@@ -178,6 +190,52 @@ class WorkoutRepository:
         if stored is None:  # pragma: no cover - just returned by the upsert
             raise LookupError(row.id)
         return stored, bool(row.created)
+
+    # Imported workouts (P9.14). The importer is the only writer of a workout whose `source` is
+    # not `app`; the routes refuse to change one (`409 managed_by_hevy`).
+
+    async def lock_imported(self, workout: ImportedWorkout) -> tuple[Workout, bool]:
+        """The workout by client id, inserted if new (`ON CONFLICT DO NOTHING`), then held
+        `FOR UPDATE` until the transaction ends: writers of one workout take turns.
+        `True` when it was inserted."""
+        raise NotImplementedError  # P9.14 part 3
+
+    async def update_imported(self, workout_id: int, workout: ImportedWorkout) -> bool:
+        """`started_at`, `ended_at`, `notes`, `source`, only where one differs; never
+        `program_day_id` or `strava_activity_id` (P9.17, P9.15). `True` when the row changed."""
+        raise NotImplementedError  # P9.14 part 3
+
+    async def replace_imported_sets(
+        self, workout_id: int, sets: Sequence[tuple[uuid.UUID, SetValues]]
+    ) -> int:
+        """Make the workout's sets exactly these: insert, or update where a value differs, by
+        client id; delete its other sets. The rows written or deleted."""
+        raise NotImplementedError  # P9.14 part 3
+
+    async def lock(self, workout_id: int) -> Workout | None:
+        """The user's workout `FOR UPDATE` (the re-projection)."""
+        raise NotImplementedError  # P9.14 part 3
+
+    async def delete_imported(self, client_id: uuid.UUID, source: WorkoutSource) -> bool:
+        """The user's workout of `source` with this client id, and by cascade its sets and its
+        raw row. `False` when there is none."""
+        raise NotImplementedError  # P9.14 part 3
+
+    async def delete_from(self, source: WorkoutSource) -> int:
+        """Every workout of the user from `source` (the disconnect). The rows deleted."""
+        raise NotImplementedError  # P9.14 part 4
+
+    async def skipped_sets(self, workout_ids: Sequence[int]) -> dict[int, dict[str, int]]:
+        """`hevy_workouts.skipped` of these workouts of the user's, by workout id; a workout
+        without a raw row is absent."""
+        if not workout_ids:
+            return {}
+        rows = await self._session.execute(
+            select(HevyWorkout.workout_id, HevyWorkout.skipped).where(
+                HevyWorkout.workout_id.in_(workout_ids), HevyWorkout.user_id == self._user_id
+            )
+        )
+        return {workout_id: dict(skipped) for workout_id, skipped in rows}
 
     async def delete_set(self, workout_id: int, client_id: uuid.UUID) -> bool:
         result = await self._session.execute(

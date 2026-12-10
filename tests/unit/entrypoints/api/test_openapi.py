@@ -72,6 +72,57 @@ def test_every_operation_has_summary_tag_and_examples(spec: dict[str, Any]) -> N
     assert problems == []
 
 
+# Models whose examples must hold every required field (P9.13 QA finding 1, P9.14). FastAPI
+# leaves the nulls of an example out of the document, so an example with a null in a required
+# field shows a body the route would refuse, or an answer it never gives.
+EXAMPLES_KEEP_REQUIRED = (
+    "HevyExerciseLinkIn",
+    "HevyExerciseLinkOut",
+    "HevyExerciseLinkPage",
+    "HevySyncOut",
+    "WorkoutSummary",
+)
+
+
+def _ref(schema: dict[str, Any]) -> str | None:
+    """The component a property points at, also through `anyOf` with null."""
+    refs = [s["$ref"] for s in [schema, *schema.get("anyOf", [])] if "$ref" in s]
+    return refs[0].rsplit("/", 1)[-1] if refs else None
+
+
+def _missing(
+    example: object, name: str, schemas: dict[str, Any], path: str, seen: set[str]
+) -> list[str]:
+    """The required fields the example lacks, in it and in the objects it nests."""
+    seen.add(name)
+    schema = schemas[name]
+    if not isinstance(example, dict):
+        return []
+    missing = [f"{path}.{field}" for field in schema.get("required", []) if field not in example]
+    for field, value in example.items():
+        prop = schema.get("properties", {}).get(field, {})
+        if (target := _ref(prop)) is not None:
+            missing += _missing(value, target, schemas, f"{path}.{field}", seen)
+        elif prop.get("type") == "array" and (target := _ref(prop.get("items", {}))):
+            for i, item in enumerate(value):
+                missing += _missing(item, target, schemas, f"{path}.{field}[{i}]", seen)
+    return missing
+
+
+def test_examples_keep_their_required_fields(spec: dict[str, Any]) -> None:
+    schemas = spec["components"]["schemas"]
+    seen: set[str] = set()
+    missing = []
+    for name in EXAMPLES_KEEP_REQUIRED:
+        examples = schemas[name].get("examples", [])
+        assert examples, name
+        for i, example in enumerate(examples):
+            missing += _missing(example, name, schemas, f"{name}[{i}]", seen)
+    assert missing == []
+    # The nested models were checked through the examples that hold them.
+    assert {"HevyImportOut", "HevyBudgetOut", "CircuitOut"} <= seen
+
+
 def test_every_endpoint_is_documented(spec: dict[str, Any]) -> None:
     assert {name for name, _ in _operations(spec)} == {
         "GET /health/live",

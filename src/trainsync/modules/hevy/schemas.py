@@ -36,6 +36,8 @@ CONNECTION_EXAMPLE: dict[str, Any] = {
     "backfill_finished_at": "2026-12-09T08:04:30Z",
     "exercise_links": LINK_COUNTS_EXAMPLE,
 }
+# No example of a link without an exercise: its nulls would be left out, and the example would
+# lack two required fields (P9.13 QA, finding 1).
 LINK_EXAMPLE: dict[str, Any] = {
     "hevy_template_id": "79D0BB3A",
     "hevy_title": "Bench Press (Barbell)",
@@ -43,15 +45,6 @@ LINK_EXAMPLE: dict[str, Any] = {
     "origin": "builtin",
     "exercise_id": 20,
     "exercise_name": "Bench Press",
-    "updated_at": "2026-12-10T08:00:05Z",
-}
-UNTRACKED_LINK_EXAMPLE: dict[str, Any] = {
-    "hevy_template_id": "AC1BB830",
-    "hevy_title": "Running",
-    "hevy_type": "distance_duration",
-    "origin": "untracked",
-    "exercise_id": None,
-    "exercise_name": None,
     "updated_at": "2026-12-10T08:00:05Z",
 }
 
@@ -140,9 +133,9 @@ class HevyConnectionOut(BaseModel):
 class HevyExerciseLinkIn(BaseModel):
     """The trainsync exercise a Hevy template stands for."""
 
-    model_config = ConfigDict(
-        json_schema_extra={"examples": [{"exercise_id": 20}, {"exercise_id": None}]}
-    )
+    # Only the example without a null: the API document would show `{"exercise_id": null}` as
+    # `{}`, a body this route refuses (P9.13 QA, finding 1). The description says to send null.
+    model_config = ConfigDict(json_schema_extra={"examples": [{"exercise_id": 20}]})
 
     exercise_id: int | None = Field(
         description=(
@@ -155,9 +148,7 @@ class HevyExerciseLinkIn(BaseModel):
 class HevyExerciseLinkOut(BaseModel):
     """One Hevy exercise template of yours and the trainsync exercise it stands for."""
 
-    model_config = ConfigDict(
-        json_schema_extra={"examples": [LINK_EXAMPLE, UNTRACKED_LINK_EXAMPLE]}
-    )
+    model_config = ConfigDict(json_schema_extra={"examples": [LINK_EXAMPLE]})
 
     hevy_template_id: str = Field(
         description="Hevy's template id: 8 characters for a built-in template, a UUID for yours"
@@ -192,9 +183,7 @@ class HevyExerciseLinkPage(BaseModel):
     """One page of your exercise links, ordered by `hevy_template_id`."""
 
     model_config = ConfigDict(
-        json_schema_extra={
-            "examples": [{"items": [LINK_EXAMPLE, UNTRACKED_LINK_EXAMPLE], "next_cursor": None}]
-        }
+        json_schema_extra={"examples": [{"items": [LINK_EXAMPLE], "next_cursor": "79D0BB3A"}]}
     )
 
     items: list[HevyExerciseLinkOut]

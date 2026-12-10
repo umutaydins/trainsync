@@ -235,13 +235,14 @@ Strava and sync:
 Indexes: `activities (athlete_id, start_date desc)`, `activities (athlete_id, sport_type, start_date)`,
 `activities (user_id, start_date desc)`, `webhook_events (status, received_at)`.
 
-Hevy (Phase 9, ADR 0040, migration 0020; P9.12; migration 0021: P9.13):
+Hevy (Phase 9, ADR 0040, migration 0020; P9.12; migration 0021: P9.13; migration 0022: P9.14):
 
 | Table | Key columns | Notes |
 |---|---|---|
 | `hevy_connections` | `user_id` (PK, FK `users` cascade), `hevy_user_id` (text, unique), `username`, `status` (`active` / `invalid` / `disconnecting`), `push_routines` (default false), `connected_at`, `backfill_started_at`, `backfill_cursor` (jsonb), `backfill_finished_at`, `events_since`, `last_synced_at`, `last_webhook_at`, `last_error` | one connection per user and one user per Hevy account; `invalid` after Hevy refused the stored key (`last_error` a fixed code such as `invalid_key`), `disconnecting` while `hevy_disconnect` runs; exported with the user's data. The sync columns and `push_routines` are written by P9.14 and P9.17 |
 | `hevy_api_keys` | `user_id` (PK, FK `hevy_connections` cascade), `api_key_enc` (Fernet, `TokenCipher`), `webhook_secret_hash` (SHA-256, unique, nullable; P9.15) | a secret table: never exported, never logged; deleted at once by `DELETE /v1/me/hevy` and by account deletion |
 | `hevy_exercise_links` | PK (`user_id`, `hevy_template_id`); `user_id` FK `hevy_connections` cascade; `exercise_id` (nullable, FK `exercises`, no action, `DEFERRABLE INITIALLY DEFERRED`), `hevy_title`, `hevy_type` (text, as Hevy sends it, no check), `hevy_primary_muscle`, `hevy_secondary_muscles` (text[]), `hevy_equipment`, `origin` (`builtin` / `created` / `untracked` / `pending` / `manual`), `updated_at`; index (`user_id`, `exercise_id`) | one per user and Hevy template (flow 1c); a check ties `origin` to `exercise_id` (`builtin` and `created` have one, `untracked` and `pending` none, `manual` either). It hangs on the connection, not on `users` (ADR 0040), so it goes with the connection, and the purge reaches it through `users → hevy_connections`. A linked exercise cannot be deleted, but that key is checked at commit: the purge's one `DELETE FROM users` removes the user's exercises a cascade level before the links, and a key checked with the statement would refuse it. Exported with the user's data |
+| `hevy_workouts` | PK (`user_id`, `hevy_workout_id`); `user_id` FK `hevy_connections` cascade; `workout_id` (unique, FK `workouts` cascade), `raw` (jsonb), `hevy_updated_at`, `projected_sets`, `skipped` (jsonb, default `{}`), `synced_at` | one per user and Hevy workout (ADR 0040, "Workout import, in detail"): `raw` is the workout as Hevy sent it, `workout_id` the `workouts` row it is projected into, which every Hevy workout gets, also with no set projected; `skipped` counts the sets that were not, by reason (`no_link`, `unknown_type`, `not_projected_type`, `no_reps`, `reps_out_of_range`, `weight_out_of_range`, `untracked`; `SkipReason` in `modules/hevy/models.py`), a reason that did not occur is absent. It hangs on the connection like the links; both its keys are cascades, so a deleted workout takes its row, and the purge reaches it through `users → hevy_connections` and `users → workouts` and needs no deferred key. Exported with the user's data, `raw` included. The workout answers and `/v1/sync/status` read it today; the import that writes it is built in the later parts of P9.14 |
 
 Training (Phase 6, per user since Phase 8, no `athlete_id`; every table below has `user_id`):
 
@@ -251,7 +252,7 @@ Training (Phase 6, per user since Phase 8, no `athlete_id`; every table below ha
 | `programs` | `id`, `name`, `goal` (strength / hypertrophy / general), `days_per_week`, `weeks`, `active`, `created_at` | partial unique index: at most one active program per user |
 | `program_days` | `id`, `program_id` (FK cascade), `day_index`, `name`, `weekday` (0–6, nullable), `start_time` (nullable); unique (`program_id`, `day_index`) | `weekday`/`start_time` drive the coach's reminders; null = default spread and `WORKOUT_REMINDER_TIME` (ADR 0030) |
 | `program_exercises` | `id`, `program_day_id` (FK cascade), `exercise_id`, `position`, `sets`, `rep_min`, `rep_max`, `rest_seconds`, `start_weight_kg`, `progression` | |
-| `workouts` | `id`, `client_id` (uuid, unique per user), `program_day_id` (nullable, set null), `started_at`, `ended_at`, `notes`, `strava_activity_id` (link, no FK) | started with `PUT` by `client_id`: a retried start is one workout (ADR 0017) |
+| `workouts` | `id`, `client_id` (uuid, unique per user), `program_day_id` (nullable, set null), `started_at`, `ended_at`, `notes`, `strava_activity_id` (link, no FK), `source` (`app` / `hevy`, default `app`; migration 0022) | started with `PUT` by `client_id`: a retried start is one workout (ADR 0017); a `hevy` workout is imported from Hevy (`hevy_workouts`) and read-only here (ADR 0040) |
 | `workout_sets` | `id`, `client_id` (uuid, unique per user), `workout_id` (FK cascade), `exercise_id`, `set_index`, `reps`, `weight_kg` numeric(6,2), `rpe`, `is_warmup`, `completed_at`, `rest_seconds` | upsert on `client_id`: a retried log is one row |
 | `body_metrics` | (`user_id`, `date`) PK, `weight_kg` | only what the user enters |
 | `daily_checkins` | `id`, `date` (unique per user, local day), `status` (done / partial / skipped / rest / sick_or_injured), `workout_id` (nullable, set null), `reason_note`, `sleep_hours`, `energy_1_5`, `body_weight_kg`, `created_at`, `updated_at` | upsert on (`user_id`, `date`); a body weight is also written to `body_metrics` (P6.9, ADR 0020) |
@@ -485,6 +486,13 @@ exercise a template stands for.
 - `GET /v1/stats/series`, `/heatmap`, `/prs`: flow 7e.
 - `GET /v1/sync/status`: last sync runs, last webhook, webhook retry and dead-letter counts, current
   rate-limit usage, circuit state of every process (each publishes its breaker transitions to Redis).
+  Its `hevy` block (P9.14) is the caller's Hevy connection: `status` and `last_error`, the first
+  import (`started_at`, `finished_at`, `pages_read` and `page_count` from `backfill_cursor`),
+  `last_synced_at`, `events_since`, the count of Hevy workouts and their skipped sets summed by
+  reason (`hevy_workouts`), the Hevy budget's current window (`HevyBudget.usage()`, which reads
+  the shared Redis keys and counts no call) and the Hevy client's breakers (under `hevy:breaker:`,
+  which the Strava `circuit` never reads). Null while `HEVY_ENABLED` is false or the caller has no
+  connection; a `disconnecting` connection shows until `hevy_disconnect` removed it.
 - Responses include `last_synced_at`, so the client knows how fresh the data is when Strava is degraded.
 - `GET/PATCH /v1/me/settings`: the user's settings (`user_settings`, null = the environment
   default), written by the dashboard and the bot's `/lang` and `/swear`, read by the bot (cached
@@ -515,6 +523,15 @@ RPE 1–10 in 0.5 steps) and JSON numbers in responses.
   workouts).
 - Sets: `PUT /workouts/{id}/sets/{client_id}` upserts by a client-generated UUID (`201` first,
   `200` on a repeat, `409` when the id belongs to another workout); `DELETE` is idempotent (ADR 0017).
+- Hevy workouts (P9.14, ADR 0040, "Read-only"): every workout answer (the list, the detail, the
+  start and the finish) carries `source` (`app` / `hevy`) and `skipped_sets`, the counts by reason
+  of the Hevy sets that were not imported (`{}` for an app workout; read from `hevy_workouts` for
+  the Hevy workouts of the page only, filtered on the caller). Both have defaults, so they are
+  optional in the API document. The API document gives `409 managed_by_hevy` for the four writes
+  of a Hevy workout (set `PUT` and `DELETE`, finish, delete), after the `404` of another user's
+  workout; the routes enforce it from the part of P9.14 that writes Hevy workouts (until then no
+  workout is `hevy`). A start by a Hevy workout's client id and a check-in that names one are not
+  refused.
 - Progress: `GET /exercises/{id}/progress` (best set, e1RM and volume per workout),
   `GET /volume/weekly` (working sets and kg per ISO week and primary muscle), `GET /prs` (standing
   records, found by replaying workouts oldest first through `detect_prs`).

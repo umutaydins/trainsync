@@ -33,6 +33,20 @@ class Allowance:
     resume_at: datetime | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class BudgetUsage:
+    """The current window as every process counted it, for the status endpoint."""
+
+    used: int
+    limit: int
+    window_start: datetime
+    closed_until: datetime | None  # set after a 429, until the window ends
+
+    @property
+    def used_ratio(self) -> float:
+        return self.used / self.limit
+
+
 class BudgetHook(Protocol):
     """What the Hevy client needs from its budget (implemented by `HevyBudget`)."""
 
@@ -100,6 +114,22 @@ class HevyBudget:
         retry_at = window_end(now)
         await self._redis.set(CLOSED_KEY, retry_at.isoformat(), ex=_ttl_seconds(retry_at - now))
         return retry_at
+
+    async def usage(self) -> BudgetUsage:
+        """Read the current window without counting a call (P9.14, `GET /v1/sync/status`)."""
+        now = self._clock()
+        start = window_start(now)
+        async with self._redis.pipeline(transaction=False) as pipe:
+            pipe.get(f"{USED_KEY_PREFIX}{start.isoformat()}")
+            pipe.get(CLOSED_KEY)
+            used_raw, closed_raw = await pipe.execute()
+        closed_until = datetime.fromisoformat(_text(closed_raw)) if closed_raw else None
+        return BudgetUsage(
+            used=int(used_raw or 0),
+            limit=self._limit,
+            window_start=start,
+            closed_until=closed_until if closed_until is not None and closed_until > now else None,
+        )
 
 
 def _text(value: bytes | str) -> str:

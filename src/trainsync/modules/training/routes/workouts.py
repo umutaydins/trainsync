@@ -19,6 +19,7 @@ from trainsync.modules.training.repository import (
     WorkoutRepository,
 )
 from trainsync.modules.training.routes.workout_common import (
+    MANAGED_BY_HEVY,
     NOT_FOUND,
     WORKOUT_ID_EXAMPLE,
     coach_event,
@@ -27,6 +28,7 @@ from trainsync.modules.training.routes.workout_common import (
 from trainsync.modules.training.schemas import decode_cursor, encode_cursor
 from trainsync.modules.training.workout_detail import (
     day_name,
+    hevy_ids,
     progression_rules,
     summary_fields,
     workout_detail,
@@ -122,10 +124,14 @@ async def list_workouts(
         sets_by_workout: dict[int, list[WorkoutSet]] = {w.id: [] for w in page}
         for s in await repo.sets(list(sets_by_workout)):
             sets_by_workout[s.workout_id].append(s)
+        skipped = await repo.skipped_sets(hevy_ids(page))
         items = [
             WorkoutSummary(
                 **summary_fields(
-                    w, await day_name(session, principal.user_id, w), sets_by_workout[w.id]
+                    w,
+                    await day_name(session, principal.user_id, w),
+                    sets_by_workout[w.id],
+                    skipped.get(w.id, {}),
                 )
             )
             for w in page
@@ -161,13 +167,15 @@ async def get_workout(
     summary="Finish a workout",
     description=(
         "Sets `ended_at` (default now); an empty workout can be finished. Finishing again keeps "
-        "the first `ended_at` (idempotent) but updates `notes` when sent."
+        "the first `ended_at` (idempotent) but updates `notes` when sent. A workout imported "
+        "from Hevy is `409`: it is changed at Hevy."
     ),
     response_model=WorkoutDetail,
     responses={
         **UNAUTHORIZED,
         400: error("`ended_at` before the start", "`ended_at` is before `started_at`"),
         404: NOT_FOUND,
+        409: MANAGED_BY_HEVY,
     },
 )
 async def finish_workout(
@@ -205,10 +213,13 @@ async def finish_workout(
 @router.delete(
     "/workouts/{workout_id}",
     summary="Delete a workout",
-    description="Deletes the workout and its sets.",
+    description=(
+        "Deletes the workout and its sets. A workout imported from Hevy is `409`: it is "
+        "deleted at Hevy."
+    ),
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
-    responses={**UNAUTHORIZED, 404: NOT_FOUND},
+    responses={**UNAUTHORIZED, 404: NOT_FOUND, 409: MANAGED_BY_HEVY},
 )
 async def delete_workout(
     principal: CurrentUser,

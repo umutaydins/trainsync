@@ -1,6 +1,8 @@
 """P8.6, ADR 0037: the data export and account deletion (soft delete now, purge in the worker)."""
 
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from decimal import Decimal
 
 import pytest
 from asgi_lifespan import LifespanManager
@@ -12,6 +14,7 @@ from tests.support.accounts import API_KEY, PASSWORD, Account, client, create_us
 from tests.support.factories import create_athlete, strava_activity
 from tests.support.hevy_connections import connect_hevy, connection_of, hevy_rows
 from tests.support.hevy_links import builtin_id, link_template
+from tests.support.hevy_workouts import hevy_workout_json, store_hevy_workout
 from tests.support.linked import link_chat
 from trainsync.core.crypto import TokenCipher
 from trainsync.core.jobs import ArqJobQueue
@@ -20,7 +23,7 @@ from trainsync.entrypoints.api.app import create_app
 from trainsync.modules.activities.repository import ActivityRepository
 from trainsync.modules.hevy.models import LinkOrigin
 from trainsync.modules.training.models import Equipment, Muscle
-from trainsync.modules.training.repository import ExerciseRepository
+from trainsync.modules.training.repository import ExerciseRepository, SetValues
 from trainsync.modules.users.export import SECRET_COLUMNS, owned_tables
 from trainsync.modules.users.lifecycle import purge
 
@@ -32,6 +35,13 @@ def hevy_key(user_id: int) -> str:
 def own_template(user_id: int) -> str:
     """The id of a Hevy template the user made (a UUID at Hevy; any text here)."""
     return f"4b2e8f10-0000-4000-8000-{user_id:012d}"
+
+
+def hevy_workout(user_id: int) -> dict[str, object]:
+    """An invented Hevy workout of the user's (P9.14)."""
+    return hevy_workout_json(
+        f"9a7e3c51-0000-4000-8000-{user_id:012d}", title="Push", description=f"note {user_id}"
+    )
 
 
 class Strava:
@@ -97,6 +107,19 @@ async def _seed(
     await link_template(
         sessionmaker, user_id, own_template(user_id), origin=LinkOrigin.CREATED, exercise_id=made
     )
+    # P9.14: an imported workout with its raw row, a set on a built-in and one on the exercise the
+    # template sync made.
+    done = datetime(2026, 11, 2, 17, 30, tzinfo=UTC)
+    await store_hevy_workout(
+        sessionmaker,
+        user_id,
+        hevy_workout(user_id),
+        skipped={"not_projected_type": 1},
+        sets=[
+            SetValues(exercise_id=e, set_index=0, reps=8, weight_kg=Decimal(60), completed_at=done)
+            for e in (bench, made)
+        ],
+    )
     return stored
 
 
@@ -135,6 +158,10 @@ async def test_export_has_every_row_of_mine_and_no_secret(
         for row in document["tables"]["hevy_exercise_links"]
     }
     assert links == {("79D0BB3A", "builtin"), (own_template(alice.id), "created")}
+    # P9.14: the imported workouts, with the raw copy as Hevy sent it.
+    raw = {r["hevy_workout_id"]: r["raw"] for r in document["tables"].get("hevy_workouts", [])}
+    assert raw == {hevy_workout(alice.id)["id"]: hevy_workout(alice.id)}
+    assert [row["source"] for row in document["tables"]["workouts"]] == ["hevy"]
     assert hevy_key(alice.id) not in response.text
     assert alice_hevy.decode() not in response.text
 

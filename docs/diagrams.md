@@ -558,6 +558,7 @@ erDiagram
         timestamptz ended_at "nullable"
         text notes
         bigint strava_activity_id "nullable, no FK"
+        varchar source "app | hevy, default app"
     }
     workout_sets {
         bigint id PK
@@ -601,12 +602,17 @@ erDiagram
     hevy_connections ||--o| hevy_api_keys : "holds the key"
     hevy_connections ||--o{ hevy_exercise_links : "links templates (P9.13)"
     exercises |o--o{ hevy_exercise_links : "stands for"
+    hevy_connections ||--o{ hevy_workouts : "imports (P9.14)"
+    workouts ||--o| hevy_workouts : "projected from"
 
     users {
         bigint id PK
     }
     exercises {
         int id PK
+    }
+    workouts {
+        bigint id PK
     }
     hevy_connections {
         bigint user_id PK, FK
@@ -640,6 +646,16 @@ erDiagram
         varchar origin "builtin | created | untracked | pending | manual"
         timestamptz updated_at
     }
+    hevy_workouts {
+        bigint user_id PK, FK "to hevy_connections, cascade"
+        text hevy_workout_id PK "Hevy's id"
+        bigint workout_id FK, UK "to workouts, cascade"
+        jsonb raw "the workout as Hevy sent it"
+        timestamptz hevy_updated_at
+        int projected_sets
+        jsonb skipped "reason to count, default empty"
+        timestamptz synced_at
+    }
 ```
 
 `hevy_api_keys` is a secret table: never exported or logged. `DELETE /v1/me/hevy` and account
@@ -647,6 +663,9 @@ deletion delete its row at once; `hevy_disconnect` or the purge's cascade remove
 `hevy_exercise_links` go with the connection; the exercises they made stay the user's. The key to
 `exercises` is checked at commit, so the purge's one `DELETE FROM users` passes although it
 removes the user's exercises a cascade level before the links (ADR 0040).
+`hevy_workouts` (P9.14) also goes with the connection, and with its workout: both keys are
+cascades, so the purge needs no deferred key for it. Every Hevy workout has its `workouts` row
+(`source = 'hevy'`), also when none of its sets could be stored.
 
 ## 4. Class diagram — core modules
 
@@ -1780,6 +1799,8 @@ Imports only point down. import-linter checks the layer order, the independence 
 entrypoints, the module order and that `ops` stays standard-library only (`make lint`). Every
 module may import any module's `models.py`. `stats` has its own layer between `chat` and
 `admin | users` because it reads check-ins, nutrition rules and user settings (ADR 0038).
+Dotted arrows: a module that reads a table of a module it may not import otherwise (P9.14:
+`training` and `sync` read `hevy_workouts`).
 
 ```mermaid
 flowchart TB
@@ -1799,6 +1820,8 @@ flowchart TB
     strava --> auth
     hevy --> auth
     hevy --> training
+    training -. "tables" .-> hevy
+    sync -. "tables" .-> hevy
   end
   subgraph I["integrations"]
     direction LR

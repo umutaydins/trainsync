@@ -85,6 +85,13 @@ class Progression(StrEnum):
     NONE = "none"
 
 
+class WorkoutSource(StrEnum):
+    """Who owns a workout (P9.14, ADR 0040)."""
+
+    APP = "app"  # logged here
+    HEVY = "hevy"  # imported from Hevy (`hevy_workouts`): read-only here
+
+
 class Exercise(Base):
     __tablename__ = "exercises"
     __table_args__ = (
@@ -189,6 +196,7 @@ class ProgramExercise(Base):
 class Workout(Base):
     __tablename__ = "workouts"
     __table_args__ = (
+        CheckConstraint(check_in("source", WorkoutSource), name="source"),
         Index("ix_workouts_started_at", "user_id", text("started_at DESC"), "id"),
         # Client-generated per user: a retried start is one workout (ADR 0017, 0035).
         UniqueConstraint("user_id", "client_id", name="uq_workouts_user_client_id"),
@@ -205,6 +213,7 @@ class Workout(Base):
     notes: Mapped[str] = mapped_column(Text, server_default=text("''"))
     # A link to a synced activity, not a foreign key: activities can be deleted and re-synced.
     strava_activity_id: Mapped[int | None] = mapped_column(BigInteger)
+    source: Mapped[str] = mapped_column(String(16), server_default=text("'app'"))
 
 
 class WorkoutSet(Base):

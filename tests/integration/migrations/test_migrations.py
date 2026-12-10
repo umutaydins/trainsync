@@ -47,6 +47,7 @@ TABLES = {
     "hevy_connections",
     "hevy_api_keys",
     "hevy_exercise_links",
+    "hevy_workouts",
 }
 
 

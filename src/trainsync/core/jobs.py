@@ -27,6 +27,8 @@ class JobQueue(Protocol):
         self, user_id: int, template_id: str | None, changed_at: datetime
     ) -> bool: ...
 
+    async def enqueue_hevy_sync(self, user_id: int) -> bool: ...
+
 
 class CoachEvents(Protocol):
     """Workout events the worker's coach reacts to (P6.11, ADR 0030)."""
@@ -61,6 +63,10 @@ def hevy_disconnect_job_id(user_id: int) -> str:
 
 def hevy_templates_job_id(user_id: int) -> str:
     return f"hevy-templates:{user_id}"  # one id for the sync at connect and the daily run
+
+
+def hevy_sync_job_id(user_id: int) -> str:
+    return f"hevy-sync:{user_id}"  # one id for the cron and the webhook (P9.15)
 
 
 def hevy_reproject_job_id(user_id: int, template_id: str | None, changed_at: datetime) -> str:
@@ -143,6 +149,12 @@ class ArqJobQueue:
             template_id,
             _job_id=hevy_reproject_job_id(user_id, template_id, changed_at),
         )
+        return job is not None
+
+    async def enqueue_hevy_sync(self, user_id: int) -> bool:
+        """The user's incremental Hevy sync (P9.14), for the cron and P9.15's webhook. `False`
+        while one is queued or running."""
+        job = await self.pool.enqueue_job("hevy_sync", user_id, _job_id=hevy_sync_job_id(user_id))
         return job is not None
 
     async def coach_event(self, job: str, object_id: int) -> None:
