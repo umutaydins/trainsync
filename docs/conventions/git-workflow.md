@@ -34,7 +34,7 @@
 
 - The owner merges, when every task on the branch is closed ("Closing a task" in `docs/conventions/agent-workflow.md`) and CI is green.
 - A merge commit, not a squash: each task commit stays in the history of `main`.
-- No agent merges.
+- No agent merges. The one exception is the lead, where "Owner delegation" in `docs/conventions/agent-workflow.md` hands it the merge; the conditions above hold for it as for the owner.
 
 ## Generated files
 
@@ -46,5 +46,5 @@
 
 - force-push `main`
 - rewrite the history of a branch that is pushed, or that another agent is working on
-- merge your own pull request
+- merge your own pull request (the lead may, only under the delegation named in "Merging")
 - mix a formatting sweep with a behaviour change
