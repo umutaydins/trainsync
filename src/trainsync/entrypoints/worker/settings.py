@@ -7,6 +7,7 @@ jobs reach theirs through `HevyDeps` (ADR 0040).
 
 import os
 from contextlib import AsyncExitStack
+from datetime import timedelta
 from typing import Any, ClassVar
 
 from arq.connections import ArqRedis, RedisSettings
@@ -32,6 +33,8 @@ from trainsync.modules.hevy.tasks import (
     hevy_backfill_job,
     hevy_disconnect_job,
     hevy_reproject_job,
+    hevy_sync_cron,
+    hevy_sync_job,
     hevy_sync_templates_job,
     hevy_templates_cron,
 )
@@ -150,6 +153,8 @@ async def startup(ctx: dict[str, Any]) -> None:
         ArqJobQueue(redis),
         enabled=settings.hevy_enabled,
         backfill_pages=settings.hevy_backfill_pages_per_job,
+        sync_interval_minutes=settings.hevy_sync_interval_minutes,
+        events_overlap=timedelta(minutes=settings.hevy_events_overlap_minutes),
     )
     log.info(
         "worker_startup",
@@ -190,6 +195,7 @@ class WorkerSettings:
         hevy_sync_templates_job,
         hevy_reproject_job,
         hevy_backfill_job,
+        hevy_sync_job,
         *COACH_JOBS,
     ]
     cron_jobs: ClassVar[list[Any]] = [
@@ -200,6 +206,7 @@ class WorkerSettings:
         coach_cron,
         digest_cron,
         hevy_templates_cron,
+        hevy_sync_cron,
     ]
     on_startup = startup
     on_shutdown = shutdown

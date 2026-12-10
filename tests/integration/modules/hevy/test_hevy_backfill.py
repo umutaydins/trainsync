@@ -47,7 +47,13 @@ from trainsync.integrations.hevy.models import WorkoutEventsPage
 from trainsync.modules.hevy.access import HevyAccess
 from trainsync.modules.hevy.models import HevyConnection, HevyStatus
 from trainsync.modules.hevy.repository import HevyConnectionRepository
-from trainsync.modules.hevy.tasks import hevy_backfill, hevy_reproject, hevy_sync_templates
+from trainsync.modules.hevy.tasks import (
+    HevyDeps,
+    hevy_backfill,
+    hevy_deps,
+    hevy_reproject,
+    hevy_sync_templates,
+)
 from trainsync.modules.notifications.models import Notification
 from trainsync.modules.stats.models import UserDataVersion
 
@@ -739,8 +745,9 @@ async def test_the_metrics(
 # ---------------------------------------------------------------- the worker
 
 
-async def _run_worker(settings: Settings) -> None:
-    """A burst worker as production builds it: the registered functions and `startup`."""
+async def _run_worker(settings: Settings) -> HevyDeps:
+    """A burst worker as production builds it: the registered functions and `startup`. Returns
+    what `startup` gave the Hevy jobs."""
     worker = Worker(
         functions=WorkerSettings.functions,
         on_startup=WorkerSettings.on_startup,
@@ -755,9 +762,10 @@ async def _run_worker(settings: Settings) -> None:
         await worker.async_run()
     finally:
         await worker.close()
+    return hevy_deps(worker.ctx)
 
 
-async def test_the_worker_runs_the_queued_import(
+async def test_the_worker_runs_the_queued_import_and_then_a_sync(
     app: FastAPI,
     hevy_settings: Settings,
     sessionmaker: async_sessionmaker[AsyncSession],
@@ -765,7 +773,9 @@ async def test_the_worker_runs_the_queued_import(
 ) -> None:
     """Linux only: arq's `Worker.close` sends SIGUSR1. `PUT /v1/me/hevy` queues the import; the
     worker takes `HEVY_BACKFILL_PAGES_PER_JOB` from the settings: one page a run here, so the
-    job yields once (a burst worker waits for the second of its yield) and then finishes."""
+    job yields once (a burst worker waits for the second of its yield) and then finishes. Then a
+    queued incremental sync (P9.14 spec item 5) brings a change made at Hevy, with the interval
+    and the overlap of the settings."""
     async with signed_in(app, alice) as api:
         assert (await api.put("/v1/me/hevy", json={"api_key": KEY_1})).status_code == 201
     yielded = _runs("yielded")
@@ -774,12 +784,29 @@ async def test_the_worker_runs_the_queued_import(
     with run_fake_hevy(seed_workouts=15) as url:
         await _run_worker(settings.model_copy(update={"hevy_api_base_url": url}))
 
+        rows = await rows_of(sessionmaker, alice.id)
+        assert len(rows["hevy_workouts"]) == len(rows["workouts"]) == 15
+        connection = await connection_of(sessionmaker, alice.id)
+        assert connection is not None
+        assert connection.backfill_cursor == {"page": 2, "page_count": 2}
+        assert _runs("yielded") - yielded == 1
+        assert await queued(app) == []
+
+        first = rows["hevy_workouts"][0]
+        async with httpx.AsyncClient(base_url=url) as fake:
+            edit = {"action": "edit", "id": first["hevy_workout_id"], "title": "Edited at Hevy"}
+            assert (await fake.post("/_control/workouts", json=edit)).status_code == 200
+        assert await app.state.job_queue.enqueue_hevy_sync(alice.id) is True
+        changes = {"hevy_sync_interval_minutes": 30, "hevy_events_overlap_minutes": 90}
+        deps = await _run_worker(settings.model_copy(update={"hevy_api_base_url": url, **changes}))
+
+    assert (deps.sync_interval_minutes, deps.events_overlap) == (30, timedelta(minutes=90))
     rows = await rows_of(sessionmaker, alice.id)
-    assert len(rows["hevy_workouts"]) == len(rows["workouts"]) == 15
-    connection = await connection_of(sessionmaker, alice.id)
-    assert connection is not None
-    assert connection.backfill_cursor == {"page": 2, "page_count": 2}
-    assert _runs("yielded") - yielded == 1
+    assert [w["notes"] for w in rows["workouts"] if w["id"] == first["workout_id"]] == [
+        "Edited at Hevy"
+    ]
     assert await queued(app) == []
-    # No kept result: a new key can queue the import again at once.
+    # No kept result: a new key can queue the import again at once, and the cron's next slot or
+    # P9.15's webhook the sync.
     assert await app.state.job_queue.enqueue_hevy_backfill(alice.id) is True
+    assert await app.state.job_queue.enqueue_hevy_sync(alice.id) is True

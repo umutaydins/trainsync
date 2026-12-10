@@ -181,6 +181,24 @@ class HevyConnectionRepository:
                 )
             )
 
+    async def store_sync(self, started_at: datetime, now: datetime) -> bool:
+        """An incremental sync that started at `started_at` has applied what it read: the next one
+        reads from there, less the overlap, and `events_since` never moves back. `False` when there
+        is no connection or it is being removed: then nothing is written."""
+        stored = await self._session.scalar(
+            update(HevyConnection)
+            .where(
+                HevyConnection.user_id == self._user_id,
+                HevyConnection.status != HevyStatus.DISCONNECTING.value,
+            )
+            .values(
+                events_since=func.greatest(HevyConnection.events_since, started_at),
+                last_synced_at=now,
+            )
+            .returning(HevyConnection.user_id)
+        )
+        return stored is not None
+
     async def active_key(self) -> bytes | None:
         """The stored key while the connection is `active`; `None` otherwise."""
         found: bytes | None = await self._session.scalar(

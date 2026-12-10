@@ -2,7 +2,7 @@
 values, and the ctx of a Hevy job (P9.13)."""
 
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -60,12 +60,22 @@ def job_ctx(
     enabled: bool = True,
     access: HevyAccess | None = None,
     backfill_pages: int = 20,
+    sync_interval_minutes: int = 15,
+    events_overlap: timedelta = timedelta(minutes=60),
 ) -> dict[str, Any]:
-    """arq's ctx as the worker's `startup` fills it for the Hevy jobs (`backfill_pages`: the
-    default of `HEVY_BACKFILL_PAGES_PER_JOB`)."""
+    """arq's ctx as the worker's `startup` fills it for the Hevy jobs (the defaults of
+    `HEVY_BACKFILL_PAGES_PER_JOB`, `HEVY_SYNC_INTERVAL_MINUTES` and
+    `HEVY_EVENTS_OVERLAP_MINUTES`)."""
     access = access or HevyAccess(sessionmaker, cipher, hevy, enabled=enabled)
     deps = HevyDeps(
-        sessionmaker, access, clock, queue or NoQueue(), enabled, backfill_pages=backfill_pages
+        sessionmaker,
+        access,
+        clock,
+        queue or NoQueue(),
+        enabled,
+        backfill_pages=backfill_pages,
+        sync_interval_minutes=sync_interval_minutes,
+        events_overlap=events_overlap,
     )
     return {HEVY_CTX_KEY: deps, "job_id": job_id}
 

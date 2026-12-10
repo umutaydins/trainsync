@@ -20,6 +20,13 @@ from trainsync.integrations.hevy.errors import HevyCircuitOpen, HevyRateLimited,
 from trainsync.modules.hevy.access import HevyAccess, HevyPausedError
 from trainsync.modules.hevy.apply import AppliedEvent
 from trainsync.modules.hevy.backfill import BACKFILL, SKIPPED, YIELDED, ImportRun, run_backfill
+from trainsync.modules.hevy.incremental import (
+    IMPORT_PENDING,
+    INCREMENTAL,
+    run_sync,
+    sync_slot,
+    syncs_due,
+)
 from trainsync.modules.hevy.repository import HevyConnectionRepository
 from trainsync.modules.hevy.reproject import REPROJECT, reproject
 from trainsync.modules.hevy.templates import (
@@ -44,6 +51,9 @@ UNAVAILABLE_DEFER = timedelta(seconds=60)
 BACKFILL_MAX_TRIES = 1000
 # A yielding import goes back into the queue for this long, behind the jobs queued meanwhile.
 YIELD_DEFER = timedelta(seconds=1)
+# The incremental sync: a deferral is a try; once they run out, the next slot of the cron queues
+# the sync again.
+SYNC_MAX_TRIES = 5
 
 DeferredError = HevyRateLimited | HevyCircuitOpen | HevyUnavailable
 
@@ -57,6 +67,10 @@ class HevyDeps:
     enabled: bool
     # `HEVY_BACKFILL_PAGES_PER_JOB`: events pages one run of the first import applies.
     backfill_pages: int = 20
+    # `HEVY_SYNC_INTERVAL_MINUTES`: every connected user's incremental sync runs this often.
+    sync_interval_minutes: int = 15
+    # `HEVY_EVENTS_OVERLAP_MINUTES`: the incremental sync reads from its last start less this.
+    events_overlap: timedelta = timedelta(minutes=60)
 
 
 def hevy_deps(ctx: dict[str, Any]) -> HevyDeps:
@@ -199,6 +213,85 @@ def _log_import(user_id: int, run: ImportRun) -> None:
 # queue the import again at once.
 hevy_backfill_job = func(
     hevy_backfill, name="hevy_backfill", max_tries=BACKFILL_MAX_TRIES, keep_result=0
+)
+
+
+async def hevy_sync(ctx: dict[str, Any], user_id: int) -> str:
+    """The user's incremental sync (P9.14 spec item 5), queued by `schedule_hevy_sync` once per
+    `HEVY_SYNC_INTERVAL_MINUTES` and by P9.15's webhook. Job id `hevy-sync:{user_id}`: arq keeps
+    one queued, deferred or running.
+
+    Outcome: synced / import_pending (the first import has not finished: it is queued, and
+    nothing is read) / paused (no call made, or Hevy refused the key) / skipped (no live
+    connection). A rate limit, the open breaker or an outage defers the job through arq's
+    `Retry`; nothing read by that run is applied, and the next run reads it again."""
+    deps = hevy_deps(ctx)
+    with job_log_context(ctx, "hevy_sync", user_id=user_id):
+        try:
+            run = await run_sync(
+                deps.sessionmaker,
+                deps.access,
+                deps.queue,
+                deps.clock,
+                user_id,
+                overlap=deps.events_overlap,
+            )
+        except HevyPausedError:
+            return _paused(user_id, INCREMENTAL, "paused")
+        except (HevyRateLimited, HevyCircuitOpen, HevyUnavailable) as exc:
+            raise _deferred(deps, user_id, INCREMENTAL, exc) from None
+        except Exception:
+            # A page the client cannot read (an `error` line from arq); the next slot tries again.
+            HEVY_SYNC.labels(kind=INCREMENTAL, outcome="error").inc()
+            raise
+        if not run.live:
+            return _paused(user_id, INCREMENTAL, run.outcome)
+        if run.outcome == IMPORT_PENDING:
+            log.info(
+                "hevy_sync_import_pending", user_id=user_id, backfill_enqueued=run.backfill_enqueued
+            )
+        else:
+            log.info(
+                "hevy_synced",
+                user_id=user_id,
+                pages=run.pages,
+                events=run.events,
+                updated=run.applied[AppliedEvent.UPDATED],
+                deleted=run.applied[AppliedEvent.DELETED],
+                unchanged=run.applied[AppliedEvent.UNCHANGED],
+                stale=run.applied[AppliedEvent.STALE],
+            )
+        HEVY_SYNC.labels(kind=INCREMENTAL, outcome=run.outcome).inc()
+        return run.outcome
+
+
+# No kept result: arq refuses a job id while its result is kept, and the next slot of the cron or
+# P9.15's webhook must be able to queue the sync again at once.
+hevy_sync_job = func(hevy_sync, name="hevy_sync", max_tries=SYNC_MAX_TRIES, keep_result=0)
+
+
+async def schedule_hevy_sync(ctx: dict[str, Any]) -> int:
+    """Every minute: queue the incremental sync of the `active` connections in this minute's slot
+    (`user_id % HEVY_SYNC_INTERVAL_MINUTES`, against the minutes since the epoch), so each
+    connected user is synced once per interval, spread over it (ADR 0037). Nothing while Hevy is
+    off. Answers how many jobs were queued; a user whose sync is still queued, deferred or running
+    counts as none. Its line only in a minute that has a connection due: it runs every minute."""
+    deps = hevy_deps(ctx)
+    if not deps.enabled:
+        return 0
+    with job_log_context(ctx, "schedule_hevy_sync"):
+        slot = sync_slot(deps.clock(), deps.sync_interval_minutes)
+        due = await syncs_due(deps.sessionmaker, deps.sync_interval_minutes, slot)
+        queued = 0
+        for user_id in due:
+            queued += await deps.queue.enqueue_hevy_sync(user_id)
+        if due:
+            log.info("hevy_sync_scheduled", slot=slot, users=queued)
+        return queued
+
+
+hevy_sync_cron = cron(
+    schedule_hevy_sync, name="schedule_hevy_sync", minute=set(range(60)), run_at_startup=False
 )
 
 
