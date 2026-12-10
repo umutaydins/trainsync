@@ -350,8 +350,9 @@ async def hevy_reproject(ctx: dict[str, Any], user_id: int, template_id: str | N
         return "reprojected"
 
 
-# No kept result: every change queues its own job id (`hevy_reproject_job_id`), and a job that
-# fails is tried again; a re-projection twice writes nothing the second time.
+# No kept result: every change queues its own job id (`hevy_reproject_job_id`). A try that raises
+# is not tried again: arq repeats a job only after a `Retry` or a cancellation (A44 of
+# docs/log/P9.14-brief.md); a re-projection twice writes nothing the second time.
 hevy_reproject_job = func(hevy_reproject, name="hevy_reproject", max_tries=3, keep_result=0)
 
 

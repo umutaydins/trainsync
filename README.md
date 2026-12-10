@@ -463,7 +463,9 @@ P9.11 ([ADR 0040](docs/decisions/0040-hevy-per-user-keys-event-sync-and-routine-
 Defaults in [.env.example](.env.example). The client and `fake_hevy` exist; since P9.12 a user
 connects with their own key (`PUT /v1/me/hevy`, which asks Hevy once to check it), and since
 P9.13 the worker reads each connected user's exercise templates (at connect and once a day) to
-link them to trainsync exercises. The local compose stack points `HEVY_API_BASE_URL` at the `fake-hevy` service on
+link them to trainsync exercises. Since P9.14 the worker imports each connected user's Hevy
+workouts into the training history, the whole history once and then the changes every 15
+minutes (`HEVY_SYNC_INTERVAL_MINUTES`); there they are read-only. The local compose stack points `HEVY_API_BASE_URL` at the `fake-hevy` service on
 port 8002 (seeded keys `fake-hevy-key-1`, `fake-hevy-key-2`); `compose.prod.yml` and
 `compose.demo.yml` leave Hevy off.
 

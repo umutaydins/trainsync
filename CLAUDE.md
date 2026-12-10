@@ -76,7 +76,8 @@ src/trainsync/
                    #   /webhooks/strava)
     hevy/          #   Hevy connection per user: encrypted API key, disconnect job, HevyAccess
                    #   (the one way a job calls Hevy for a user), exercise links, the template
-                   #   sync (/v1/me/hevy)
+                   #   sync, the workout import (raw plus projection, first import, incremental
+                   #   sync, re-projection) (/v1/me/hevy)
     training/      #   exercises, programs, workouts, sets, progression, plates (/v1/training)
     checkin/       #   daily check-ins, streaks (/v1/checkins)
     nutrition/     #   foods, favourites, logs, energy balance (/v1/nutrition)

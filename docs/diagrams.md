@@ -39,6 +39,7 @@ All diagrams are Mermaid, so GitHub renders them inline. They describe the desig
 - [33. Sequence — Monday progress digest](#33-sequence--monday-progress-digest-p811-adr-0038)
 - [34. Layers — web app and allowed imports](#34-layers--web-app-and-allowed-imports-p812-adr-0039)
 - [35. Sequence — first render in the user's language](#35-sequence--first-render-in-the-users-language-p812-adr-0039)
+- [36. Sequence — Hevy first import and incremental sync](#36-sequence--hevy-first-import-and-incremental-sync-p914)
 
 ---
 
@@ -2082,4 +2083,58 @@ sequenceDiagram
     P->>API: via BFF + Bearer token
     API-->>U: settings JSON, the BFF sets lang=en from it
     U->>RSC: router refresh → next render in English
+```
+
+## 36. Sequence — Hevy first import and incremental sync (P9.14)
+
+One user's jobs, as flow 1d of [architecture.md](architecture.md) has them (ADR 0040). Every call
+goes through `HevyAccess` and the Hevy client, behind the budget all users share; no session is
+open while Hevy answers. Each event is applied in its own transaction, the user's connection held
+first, so one user's Hevy writers take turns.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Q as Redis (arq)
+    participant W as Worker
+    participant DB as PostgreSQL
+    participant H as Hevy API (shared budget, breaker)
+
+    Note over Q,W: queued at connect (5b): hevy_backfill, job id hevy-backfill:{user_id}
+    Q->>W: hevy_backfill(user_id)
+    W->>DB: backfill_started_at = now (the first time only), read backfill_cursor
+    loop from the page after the cursor, at most HEVY_BACKFILL_PAGES_PER_JOB pages a run
+        W->>H: GET /v1/workouts/events?since=epoch&page=n (low priority)
+        H-->>W: events newest first, page_count
+        loop each event, oldest first, one transaction each
+            W->>DB: lock my connection (FOR NO KEY UPDATE), then the workout row
+            W->>DB: upsert workout, sets and raw copy where a value differs, or delete
+        end
+        opt a set without a link
+            W->>Q: enqueue hevy_sync_templates (it queues the re-projection that repairs it)
+        end
+        W->>DB: backfill_cursor = {page, page_count}, never back
+    end
+    alt page = page_count
+        W->>DB: backfill_finished_at, events_since = backfill_started_at
+    else page cap reached
+        W->>Q: Retry (1 s) under the same job id, behind the jobs queued meanwhile
+    end
+
+    loop every minute: cron schedule_hevy_sync
+        W->>DB: active connections whose user_id mod HEVY_SYNC_INTERVAL_MINUTES is this slot
+        W->>Q: enqueue hevy_sync(user_id), job id hevy-sync:{user_id}
+    end
+    Q->>W: hevy_sync(user_id)
+    alt first import not finished
+        W->>Q: enqueue hevy_backfill → import_pending, nothing read
+    else
+        loop every page up to page_count
+            W->>H: GET /v1/workouts/events?since=events_since - HEVY_EVENTS_OVERLAP_MINUTES (high priority)
+            H-->>W: events newest first
+        end
+        W->>DB: apply every event read, oldest first, one transaction each (as above)
+        W->>DB: events_since = the start of the run (never back), last_synced_at = now
+    end
+    Note over W,H: 429, budget closed, breaker open → Retry until the window or the breaker opens, outage → Retry after 60 s.<br/>Key refused (401) → connection invalid, the job paused. Worker killed → the job runs again after the stored page.<br/>Any other error ends the job and arq does not try it again: the next sync queues the import again, a sync runs at its next slot.
 ```
