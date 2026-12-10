@@ -1,15 +1,25 @@
 #!/usr/bin/env bash
 # Bring the compose stack up, prove it is healthy and that the OAuth flow stores an athlete with
 # encrypted tokens, then tear it down again (always, even on failure).
+#
+# Host ports: API_HOST_PORT (8000), WEB_HOST_PORT (3000), FAKE_STRAVA_HOST_PORT (8001),
+# FAKE_HEVY_HOST_PORT (8002), WORKER_METRICS_HOST_PORT (9100) and BOT_METRICS_HOST_PORT (9101)
+# default to the stack's usual ports; set them to run beside another stack that holds those.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-API=${API:-http://localhost:8000}
-WEB=${WEB:-http://localhost:3000}
 PROJECT=${COMPOSE_PROJECT_NAME:-trainsync-smoke}
 # The smoke test talks to postgres/redis through `docker compose exec`, so their host ports only
 # need to be free, not standard.
 export POSTGRES_HOST_PORT=${POSTGRES_HOST_PORT:-15432} REDIS_HOST_PORT=${REDIS_HOST_PORT:-16379}
+# docker-compose.yml builds the OAuth redirect and the web's public address from these too.
+export API_HOST_PORT=${API_HOST_PORT:-8000} WEB_HOST_PORT=${WEB_HOST_PORT:-3000}
+export FAKE_STRAVA_HOST_PORT=${FAKE_STRAVA_HOST_PORT:-8001}
+export FAKE_HEVY_HOST_PORT=${FAKE_HEVY_HOST_PORT:-8002}
+export WORKER_METRICS_HOST_PORT=${WORKER_METRICS_HOST_PORT:-9100}
+export BOT_METRICS_HOST_PORT=${BOT_METRICS_HOST_PORT:-9101}
+API=${API:-http://localhost:$API_HOST_PORT}
+WEB=${WEB:-http://localhost:$WEB_HOST_PORT}
 # An empty env file: the run uses the compose dev defaults whatever your .env overrides.
 compose() { docker compose --env-file /dev/null -p "$PROJECT" "$@"; }
 
@@ -64,7 +74,7 @@ printf '%s\n' "$OWNER_PASSWORD" \
 
 echo "smoke: oauth flow"
 authorize=$(curl -sS -o /dev/null -w '%{redirect_url}' -H "X-API-Key: $KEY" "$API/auth/strava/login")
-case "$authorize" in http://localhost:8001/oauth/authorize\?*) ;; *) fail "unexpected login redirect: $authorize";; esac
+case "$authorize" in "http://localhost:$FAKE_STRAVA_HOST_PORT"/oauth/authorize\?*) ;; *) fail "unexpected login redirect: $authorize";; esac
 callback=$(curl -sS -o /dev/null -w '%{redirect_url}' "$authorize")
 case "$callback" in "$API"/auth/strava/callback\?*) ;; *) fail "unexpected authorize redirect: $callback";; esac
 body=$(curl -fsS "$callback") || fail "callback failed"
