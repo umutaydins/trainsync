@@ -310,8 +310,14 @@ class WorkoutRepository:
         return deleted is not None
 
     async def delete_from(self, source: WorkoutSource) -> int:
-        """Every workout of the user from `source` (the disconnect). The rows deleted."""
-        raise NotImplementedError  # P9.14 part 4
+        """Every workout of the user from `source` (the disconnect), and by cascade their sets.
+        The workouts deleted."""
+        deleted = await self._session.execute(
+            delete(Workout)
+            .where(Workout.source == source.value, self._mine())
+            .returning(Workout.id)
+        )
+        return len(deleted.all())
 
     async def skipped_sets(self, workout_ids: Sequence[int]) -> dict[int, dict[str, int]]:
         """`hevy_workouts.skipped` of these workouts of the user's, by workout id; a workout

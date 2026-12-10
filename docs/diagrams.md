@@ -97,7 +97,7 @@ flowchart LR
             purge["purge_user"]
             digest["digest_tick<br/>(cron 5 min)"]
             notifier["Notifier<br/>TelegramNotifier · NullNotifier"]
-            hjobs["hevy_sync_templates · hevy_disconnect · hevy_reproject<br/>schedule_hevy_templates (cron :41)"]
+            hjobs["hevy_backfill · hevy_sync_templates · hevy_disconnect · hevy_reproject<br/>schedule_hevy_templates (cron :41)"]
             haccess["HevyAccess<br/>the user's key, active only"]
         end
 
@@ -145,10 +145,10 @@ flowchart LR
     principal --> hevyr
     hevyr -- "check the key at connect" --> hclient
     hevyr -- "connections, keys, links" --> pg
-    hevyr -- "enqueue template sync, re-projection" --> redis
+    hevyr -- "enqueue first import, template sync, re-projection" --> redis
     hjobs --> haccess
-    haccess -- "exercise templates" --> hclient
-    hjobs -- "links, exercises" --> pg
+    haccess -- "exercise templates, workout events" --> hclient
+    hjobs -- "links, exercises, Hevy workouts" --> pg
     worker -- "upsert" --> pg
     read -- "SELECT" --> pg
     read -- "stats cache (data version key)" --> redis

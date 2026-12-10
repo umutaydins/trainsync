@@ -59,10 +59,14 @@ def job_ctx(
     clock: Clock = lambda: NOW,
     enabled: bool = True,
     access: HevyAccess | None = None,
+    backfill_pages: int = 20,
 ) -> dict[str, Any]:
-    """arq's ctx as the worker's `startup` fills it for the Hevy jobs."""
+    """arq's ctx as the worker's `startup` fills it for the Hevy jobs (`backfill_pages`: the
+    default of `HEVY_BACKFILL_PAGES_PER_JOB`)."""
     access = access or HevyAccess(sessionmaker, cipher, hevy, enabled=enabled)
-    deps = HevyDeps(sessionmaker, access, clock, queue or NoQueue(), enabled)
+    deps = HevyDeps(
+        sessionmaker, access, clock, queue or NoQueue(), enabled, backfill_pages=backfill_pages
+    )
     return {HEVY_CTX_KEY: deps, "job_id": job_id}
 
 

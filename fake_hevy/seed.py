@@ -1,8 +1,9 @@
 """Deterministic fake Hevy accounts and their data, in Hevy's JSON shapes.
 
-Every account gets the built-in templates (one per exercise type, with the ids and titles of
-Hevy's library, so that trainsync's map of built-in templates works against the fake; one id is
-made up, for the type no real template has), one custom template, a year of workouts before the
+Every account gets the built-in templates (with the ids and titles of Hevy's library, so that
+trainsync's map of built-in templates works against the fake, and the types of the real records,
+which are not all the type names Hevy's document gives; one id is made up, for a documented type
+no real template has), one custom template, a year of workouts before the
 fake's clock, one deleted workout, a routine folder with two routines, and body measurements
 every two weeks. The first seeded workout of every account
 holds every kind of set the importer must handle: warm-up, normal, drop and failure sets,
@@ -68,9 +69,9 @@ BUILTIN_TEMPLATES: tuple[FakeTemplate, ...] = (
         "55E6546F", "Bent Over Row (Barbell)", "weight_reps", "upper_back", ("biceps",), "barbell"
     ),
     FakeTemplate("392887AA", "Push Up", "reps_only", "chest", ("triceps",), "none"),
-    FakeTemplate("1B2B1E7C", "Pull Up", "bodyweight_reps", "lats", ("biceps",), "none"),
+    FakeTemplate("1B2B1E7C", "Pull Up", "reps_only", "lats", ("biceps",), "none"),
     FakeTemplate(
-        "2C37EC5E", "Pull Up (Assisted)", "bodyweight_assisted_reps", "lats", ("biceps",), "machine"
+        "2C37EC5E", "Pull Up (Assisted)", "bodyweight_assisted", "lats", ("biceps",), "machine"
     ),
     FakeTemplate("C6C9B8A0", "Plank", "duration", "abdominals", (), "none"),
     # No real template has this type: its id is made up and is no real id.
@@ -319,7 +320,6 @@ def template(template_id: str) -> FakeTemplate:
 
 def showcase(custom: FakeTemplate) -> list[FakeExercise]:
     """Every set type and exercise type, a superset and the custom exercise."""
-    by_type = {t.type: t for t in BUILTIN_TEMPLATES}
     bench = [
         FakeSet(0, "warmup", 40.0, 10),
         FakeSet(1, "normal", 80.0, 5, rpe=8.0),
@@ -327,22 +327,14 @@ def showcase(custom: FakeTemplate) -> list[FakeExercise]:
         FakeSet(3, "failure", 60.0, 6, rpe=10.0),
     ]
     specs: list[tuple[FakeTemplate, list[FakeSet], int | None]] = [
-        (by_type["weight_reps"], bench, None),
-        (by_type["reps_only"], [FakeSet(0, reps=20)], 0),
-        (by_type["bodyweight_reps"], [FakeSet(0, weight_kg=10.0, reps=8)], 0),
-        (by_type["bodyweight_assisted_reps"], [FakeSet(0, weight_kg=25.0, reps=8)], None),
-        (by_type["duration"], [FakeSet(0, duration_seconds=60)], None),
-        (by_type["weight_duration"], [FakeSet(0, weight_kg=20.0, duration_seconds=45)], None),
-        (
-            by_type["distance_duration"],
-            [FakeSet(0, distance_meters=2000.0, duration_seconds=600)],
-            None,
-        ),
-        (
-            by_type["short_distance_weight"],
-            [FakeSet(0, weight_kg=30.0, distance_meters=40.0)],
-            None,
-        ),
+        (template("55E6546F"), bench, None),
+        (template("392887AA"), [FakeSet(0, reps=20)], 0),
+        (template("1B2B1E7C"), [FakeSet(0, weight_kg=10.0, reps=8)], 0),
+        (template("2C37EC5E"), [FakeSet(0, weight_kg=25.0, reps=8)], None),
+        (template("C6C9B8A0"), [FakeSet(0, duration_seconds=60)], None),
+        (template("FA4E0009"), [FakeSet(0, weight_kg=20.0, duration_seconds=45)], None),
+        (template("AC1BB830"), [FakeSet(0, distance_meters=2000.0, duration_seconds=600)], None),
+        (template("50C613D0"), [FakeSet(0, weight_kg=30.0, distance_meters=40.0)], None),
         (custom, [FakeSet(0, weight_kg=30.0, reps=10)], None),
     ]
     return [
@@ -379,8 +371,7 @@ def _random_set(rng: random.Random, exercise_type: str, index: int, kind: str) -
     by_type: dict[str, dict[str, Any]] = {
         "weight_reps": {"weight_kg": weight, "reps": reps},
         "reps_only": {"reps": reps * 2},
-        "bodyweight_reps": {"weight_kg": None, "reps": reps},
-        "bodyweight_assisted_reps": {"weight_kg": round(weight / 3, 1), "reps": reps},
+        "bodyweight_assisted": {"weight_kg": round(weight / 3, 1), "reps": reps},
         "duration": {"duration_seconds": rng.randint(30, 90)},
         "weight_duration": {"weight_kg": weight / 2, "duration_seconds": rng.randint(30, 60)},
         "distance_duration": {

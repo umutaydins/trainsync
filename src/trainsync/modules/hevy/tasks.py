@@ -18,6 +18,8 @@ from trainsync.core.logging import get_logger, job_log_context
 from trainsync.core.metrics import HEVY_SYNC
 from trainsync.integrations.hevy.errors import HevyCircuitOpen, HevyRateLimited, HevyUnavailable
 from trainsync.modules.hevy.access import HevyAccess, HevyPausedError
+from trainsync.modules.hevy.apply import AppliedEvent
+from trainsync.modules.hevy.backfill import BACKFILL, SKIPPED, YIELDED, ImportRun, run_backfill
 from trainsync.modules.hevy.repository import HevyConnectionRepository
 from trainsync.modules.hevy.reproject import REPROJECT, reproject
 from trainsync.modules.hevy.templates import (
@@ -37,6 +39,13 @@ TEMPLATE_SYNC_MAX_TRIES = 5
 RETRY_MARGIN = timedelta(seconds=1)
 # Hevy did not answer after the client's retries.
 UNAVAILABLE_DEFER = timedelta(seconds=60)
+# The first import: its yields and deferrals count as tries (arq `Retry`), as the Strava
+# backfill's (`SYNC_MAX_TRIES`); 20 pages a run is 20,000 pages before the tries run out.
+BACKFILL_MAX_TRIES = 1000
+# A yielding import goes back into the queue for this long, behind the jobs queued meanwhile.
+YIELD_DEFER = timedelta(seconds=1)
+
+DeferredError = HevyRateLimited | HevyCircuitOpen | HevyUnavailable
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,6 +55,8 @@ class HevyDeps:
     clock: Clock
     queue: JobQueue
     enabled: bool
+    # `HEVY_BACKFILL_PAGES_PER_JOB`: events pages one run of the first import applies.
+    backfill_pages: int = 20
 
 
 def hevy_deps(ctx: dict[str, Any]) -> HevyDeps:
@@ -100,12 +111,95 @@ async def hevy_sync_templates(ctx: dict[str, Any], user_id: int) -> str:
         return "synced"
 
 
-def _defer(exc: HevyRateLimited | HevyCircuitOpen | HevyUnavailable, now: datetime) -> timedelta:
+def _defer(exc: DeferredError, now: datetime) -> timedelta:
     """Until the window or the breaker opens again, a second later; a fixed wait after an
     outage."""
     if isinstance(exc, HevyRateLimited | HevyCircuitOpen):
         return max(exc.retry_at - now, timedelta(0)) + RETRY_MARGIN
     return UNAVAILABLE_DEFER
+
+
+def _deferred(deps: HevyDeps, user_id: int, kind: str, exc: DeferredError) -> Retry:
+    """The `Retry` of a workout job that Hevy cannot serve now, logged and counted once."""
+    now = deps.clock()
+    defer = _defer(exc, now)
+    log.info(
+        "hevy_workouts_deferred",
+        user_id=user_id,
+        kind=kind,
+        error=type(exc).__name__,
+        resume_at=(now + defer).isoformat(),
+    )
+    HEVY_SYNC.labels(kind=kind, outcome="deferred").inc()
+    return Retry(defer=defer)
+
+
+def _paused(user_id: int, kind: str, outcome: str) -> str:
+    """A workout job that stops for this user: Hevy is off, the key is refused or the connection
+    is gone. Nothing more is written; a new key queues the job again."""
+    log.info("hevy_workouts_paused", user_id=user_id, kind=kind)
+    HEVY_SYNC.labels(kind=kind, outcome=outcome).inc()
+    return outcome
+
+
+async def hevy_backfill(ctx: dict[str, Any], user_id: int) -> str:
+    """The user's first import (P9.14 spec item 4), queued by `PUT /v1/me/hevy` while it has not
+    finished. Job id `hevy-backfill:{user_id}`: arq keeps one in the queue, deferred or running.
+
+    Outcome: finished / yielded (`HEVY_BACKFILL_PAGES_PER_JOB` pages applied: the job goes back
+    into the queue under its own id) / paused (no call made, or Hevy refused the key) / skipped
+    (no live connection, or the import has finished). A rate limit, the open breaker or an
+    outage defers the job through arq's `Retry`; the pages applied so far stay."""
+    deps = hevy_deps(ctx)
+    with job_log_context(ctx, "hevy_backfill", user_id=user_id):
+        try:
+            run = await run_backfill(
+                deps.sessionmaker,
+                deps.access,
+                deps.queue,
+                deps.clock,
+                user_id,
+                pages_per_job=deps.backfill_pages,
+            )
+        except HevyPausedError:
+            return _paused(user_id, BACKFILL, "paused")
+        except (HevyRateLimited, HevyCircuitOpen, HevyUnavailable) as exc:
+            raise _deferred(deps, user_id, BACKFILL, exc) from None
+        except Exception:
+            # A page the client cannot read (an `error` line from arq); the import stays there.
+            HEVY_SYNC.labels(kind=BACKFILL, outcome="error").inc()
+            raise
+        if run.outcome == SKIPPED:
+            if not run.live:
+                return _paused(user_id, BACKFILL, SKIPPED)
+            HEVY_SYNC.labels(kind=BACKFILL, outcome=SKIPPED).inc()
+            return SKIPPED
+        _log_import(user_id, run)
+        HEVY_SYNC.labels(kind=BACKFILL, outcome=run.outcome).inc()
+        if run.outcome == YIELDED:
+            raise Retry(defer=YIELD_DEFER)
+        return run.outcome
+
+
+def _log_import(user_id: int, run: ImportRun) -> None:
+    log.info(
+        "hevy_backfill_yielded" if run.outcome == YIELDED else "hevy_backfill_finished",
+        user_id=user_id,
+        page=run.page,
+        page_count=run.page_count,
+        pages=run.pages,
+        updated=run.events[AppliedEvent.UPDATED],
+        deleted=run.events[AppliedEvent.DELETED],
+        unchanged=run.events[AppliedEvent.UNCHANGED],
+        stale=run.events[AppliedEvent.STALE],
+    )
+
+
+# No kept result: arq refuses a job id while its result is kept, and a new key must be able to
+# queue the import again at once.
+hevy_backfill_job = func(
+    hevy_backfill, name="hevy_backfill", max_tries=BACKFILL_MAX_TRIES, keep_result=0
+)
 
 
 async def schedule_hevy_templates(ctx: dict[str, Any]) -> int:

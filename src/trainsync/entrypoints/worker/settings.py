@@ -29,6 +29,7 @@ from trainsync.modules.hevy.access import HevyAccess
 from trainsync.modules.hevy.tasks import (
     HEVY_CTX_KEY,
     HevyDeps,
+    hevy_backfill_job,
     hevy_disconnect_job,
     hevy_reproject_job,
     hevy_sync_templates_job,
@@ -143,7 +144,12 @@ async def startup(ctx: dict[str, Any]) -> None:
         sessionmaker, TokenCipher.from_settings(settings), hevy, enabled=settings.hevy_enabled
     )
     ctx[HEVY_CTX_KEY] = HevyDeps(
-        sessionmaker, access, clock, ArqJobQueue(redis), enabled=settings.hevy_enabled
+        sessionmaker,
+        access,
+        clock,
+        ArqJobQueue(redis),
+        enabled=settings.hevy_enabled,
+        backfill_pages=settings.hevy_backfill_pages_per_job,
     )
     log.info(
         "worker_startup",
@@ -183,6 +189,7 @@ class WorkerSettings:
         hevy_disconnect_job,
         hevy_sync_templates_job,
         hevy_reproject_job,
+        hevy_backfill_job,
         *COACH_JOBS,
     ]
     cron_jobs: ClassVar[list[Any]] = [

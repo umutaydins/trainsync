@@ -515,10 +515,12 @@ async def test_the_worker_runs_the_queued_template_sync(
     alice: Account,
 ) -> None:
     """Linux only: arq's `Worker.close` sends SIGUSR1. No job here may defer (a burst worker
-    waits for deferred jobs too)."""
+    waits for deferred jobs too). The connect also queues the first import (P9.14): the account
+    has no workout, so the import resolves no `pending` link and this stays a test of the
+    template sync."""
     async with signed_in(app, alice) as api:
         assert (await api.put("/v1/me/hevy", json={"api_key": KEY_1})).status_code == 201
-    with run_fake_hevy() as url:
+    with run_fake_hevy(seed_workouts=0) as url:
         await _run_worker(hevy_settings.model_copy(update={"hevy_api_base_url": url}))
     assert await _origins(sessionmaker, alice) == EXPECTED
     # No kept result: the daily run or a new key can queue the sync again at once.

@@ -2,12 +2,14 @@
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, delete, exists, literal_column, select, update
+from sqlalchemy import Boolean, Integer, delete, exists, func, literal_column, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from trainsync.modules.hevy.models import HevyApiKey, HevyConnection, HevyStatus
+from trainsync.modules.training.models import WorkoutSource
+from trainsync.modules.training.repository import WorkoutRepository
 
 # The `last_error` of a connection whose stored key Hevy refused: a fixed word, never Hevy's text.
 KEY_REFUSED = "invalid_key"
@@ -119,10 +121,11 @@ class HevyConnectionRepository:
         return found is not None
 
     async def finish_disconnect(self) -> bool:
-        """Delete a `disconnecting` connection, and with it the key and the exercise links
-        (cascade); the exercises the links made stay the user's (ADR 0040, "Leaving"). Later tasks
-        add the user's Hevy rows here. `False` when there is none: removed already, or connected
-        again."""
+        """Delete a `disconnecting` connection, and with it the key, the exercise links and the
+        raw copies of the Hevy workouts (cascade); then the user's Hevy workouts and their sets
+        (P9.14). The exercises the links made stay the user's, and so do the workouts logged here
+        (ADR 0040, "Leaving"). `False` when there is none: removed already, or connected again,
+        and then nothing is deleted."""
         removed = await self._session.scalar(
             delete(HevyConnection)
             .where(
@@ -131,7 +134,52 @@ class HevyConnectionRepository:
             )
             .returning(HevyConnection.user_id)
         )
-        return removed is not None
+        if removed is None:
+            return False
+        # The connection first, as every writer of a Hevy workout locks it first (A7).
+        await WorkoutRepository(self._session, self._user_id).delete_from(WorkoutSource.HEVY)
+        return True
+
+    async def start_import(self, now: datetime) -> HevyConnection | None:
+        """The connection whose first import runs now, with `backfill_started_at` stored the first
+        time only. `None` when there is none, or it is being removed."""
+        await self._session.execute(
+            update(HevyConnection)
+            .where(
+                HevyConnection.user_id == self._user_id,
+                HevyConnection.status != HevyStatus.DISCONNECTING.value,
+                HevyConnection.backfill_started_at.is_(None),
+            )
+            .values(backfill_started_at=now)
+        )
+        connection = await self.get()
+        if connection is None or connection.status == HevyStatus.DISCONNECTING:
+            return None
+        return connection
+
+    async def store_import_page(self, page: int, page_count: int, now: datetime) -> None:
+        """The import has applied events page `page` of `page_count`: the cursor moves to it, never
+        back (two runs at once, or a page read again). The last page finishes the import once:
+        `events_since` becomes its start, from which the incremental sync reads."""
+        stored = func.coalesce(HevyConnection.backfill_cursor["page"].astext.cast(Integer), 0)
+        await self._session.execute(
+            update(HevyConnection)
+            .where(HevyConnection.user_id == self._user_id, stored < page)
+            .values(backfill_cursor={"page": page, "page_count": page_count})
+        )
+        if page >= page_count:
+            await self._session.execute(
+                update(HevyConnection)
+                .where(
+                    HevyConnection.user_id == self._user_id,
+                    HevyConnection.backfill_finished_at.is_(None),
+                )
+                .values(
+                    backfill_finished_at=now,
+                    events_since=HevyConnection.backfill_started_at,
+                    last_synced_at=now,
+                )
+            )
 
     async def active_key(self) -> bytes | None:
         """The stored key while the connection is `active`; `None` otherwise."""

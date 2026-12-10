@@ -1,6 +1,9 @@
 """P9.12, ADR 0040 "Leaving": `DELETE /v1/me/hevy` ends access at once, `hevy_disconnect` removes
-the connection, and nothing of another user is touched."""
+the connection and the user's Hevy workouts (P9.14), and nothing of another user is touched."""
 
+import uuid
+from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 import structlog
@@ -26,6 +29,7 @@ from tests.support.hevy_links import (
     links_of,
     own_exercise,
 )
+from tests.support.hevy_workouts import hevy_workout_json, rows_of, store_hevy_workout
 from trainsync.core.crypto import TokenCipher
 from trainsync.core.jobs import redis_settings
 from trainsync.core.settings import Settings
@@ -33,9 +37,50 @@ from trainsync.entrypoints.worker.settings import WorkerSettings
 from trainsync.integrations.hevy.client import HevyClient
 from trainsync.modules.hevy.models import HevyStatus, LinkOrigin
 from trainsync.modules.hevy.tasks import hevy_disconnect
+from trainsync.modules.training.models import Workout, WorkoutSet
+from trainsync.modules.training.repository import SetValues
 
 PATH = "/v1/me/hevy"
 DISCONNECTING = {"status": "disconnecting", "deleted_at_hevy": False}
+DONE_AT = datetime(2026, 11, 2, 17, 30, tzinfo=UTC)
+
+
+async def _app_workout(
+    sessionmaker: async_sessionmaker[AsyncSession], user_id: int, exercise_id: int
+) -> int:
+    """A finished workout logged here, with one set; returns its id."""
+    async with sessionmaker.begin() as session:
+        workout = Workout(
+            user_id=user_id,
+            client_id=uuid.uuid4(),
+            started_at=DONE_AT,
+            ended_at=DONE_AT,
+            notes="logged here",
+        )
+        session.add(workout)
+        await session.flush()  # no relationship: the workout goes in before its set
+        session.add(
+            WorkoutSet(
+                user_id=user_id,
+                client_id=uuid.uuid4(),
+                workout_id=workout.id,
+                exercise_id=exercise_id,
+                set_index=0,
+                reps=5,
+                weight_kg=Decimal("80.00"),
+                completed_at=DONE_AT,
+            )
+        )
+        return workout.id
+
+
+async def _hevy_workout(
+    sessionmaker: async_sessionmaker[AsyncSession], user_id: int, exercise_id: int
+) -> int:
+    """An imported Hevy workout with one set and its raw row; returns its id."""
+    one_set = SetValues(exercise_id, 0, 8, Decimal("60.00"), DONE_AT)
+    raw = hevy_workout_json(f"0d3c2b1a-0000-4000-8000-{user_id:012d}", sets=1)
+    return await store_hevy_workout(sessionmaker, user_id, raw, sets=[one_set])
 
 
 def _ctx(
@@ -111,9 +156,11 @@ async def test_the_job_removes_only_this_user_s_connection(
         status=HevyStatus.DISCONNECTING,
     )
     await connect_hevy(sessionmaker, cipher, carol.id, hevy_user_id=accounts[2], key="k3")
-    # Each has a link to a built-in and one to an exercise the template sync made (P9.13).
+    # Each has a link to a built-in and one to an exercise the template sync made (P9.13), a
+    # workout logged here and a Hevy workout with a set on the made exercise (P9.14).
     bench = await builtin_id(sessionmaker, "bench-press")
     made = {}
+    app_workouts = {}
     for user in (alice, bob, carol):
         made[user.id] = await own_exercise(sessionmaker, user.id, f"hevy-own-{user.id}", "Made")
         await link_template(
@@ -126,7 +173,19 @@ async def test_the_job_removes_only_this_user_s_connection(
             origin=LinkOrigin.CREATED,
             exercise_id=made[user.id],
         )
+        app_workouts[user.id] = await _app_workout(sessionmaker, user.id, bench)
+        await _hevy_workout(sessionmaker, user.id, made[user.id])
     others = {user.id: await links_of(sessionmaker, user.id) for user in (bob, carol)}
+    other_rows = {user.id: await rows_of(sessionmaker, user.id) for user in (bob, carol)}
+    before = await rows_of(sessionmaker, alice.id)
+    assert [len(rows) for rows in before.values()] == [2, 2, 1]
+    kept = {
+        "workouts": [r for r in before["workouts"] if r["id"] == app_workouts[alice.id]],
+        "workout_sets": [
+            r for r in before["workout_sets"] if r["workout_id"] == app_workouts[alice.id]
+        ],
+        "hevy_workouts": [],
+    }
     async with signed_in(app, alice) as api:
         assert (await api.delete(PATH)).status_code == 202
 
@@ -140,6 +199,9 @@ async def test_the_job_removes_only_this_user_s_connection(
     assert await links_of(sessionmaker, alice.id) == {}
     assert [e["id"] for e in await exercises_of(sessionmaker, alice.id)] == [made[alice.id]]
     assert {user.id: await links_of(sessionmaker, user.id) for user in (bob, carol)} == others
+    # The Hevy workout goes with its set and its raw row; the workout logged here stays.
+    assert await rows_of(sessionmaker, alice.id) == kept
+    assert {user.id: await rows_of(sessionmaker, user.id) for user in (bob, carol)} == other_rows
     others = await connection_of(sessionmaker, carol.id)
     assert others is not None
     assert others.status == "active"

@@ -4,10 +4,13 @@
 Every writer of a Hevy workout takes its locks in one order (A7): the user's connection first
 (`lock_live`, held against a disconnect), the `workouts` row second; what it reads of the stored
 copy it reads while it holds both. Nothing here calls Hevy, queues a job or sends a message: an
-imported history is not news (R6). `apply_updated` is public for P9.15's webhook (A8).
+imported history is not news (R6). `apply_updated` is public for P9.15's webhook (A8);
+`apply_events` applies one read of the events feed, for the first import and the incremental
+sync.
 """
 
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -15,7 +18,7 @@ from enum import StrEnum
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from trainsync.core.metrics import HEVY_SETS_SKIPPED, HEVY_WORKOUTS_APPLIED
-from trainsync.integrations.hevy.models import Workout
+from trainsync.integrations.hevy.models import UpdatedWorkoutEvent, Workout, WorkoutEvent
 from trainsync.modules.hevy.link_repository import HevyExerciseLinkRepository
 from trainsync.modules.hevy.models import SkipReason
 from trainsync.modules.hevy.projection import (
@@ -66,7 +69,41 @@ class Written:
     unlinked: frozenset[str]
 
 
+@dataclass(frozen=True, slots=True)
+class EventsApplied:
+    """What one read of the events feed did."""
+
+    events: Counter[AppliedEvent]  # the applies, by what each did
+    # The templates of the sets skipped as `no_link`, over every event: the caller queues the
+    # template sync once for them (A19).
+    unlinked: frozenset[str]
+
+
 NOT_LIVE = Applied(None)
+
+
+async def apply_events(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    user_id: int,
+    events: Sequence[WorkoutEvent],
+    now: datetime,
+) -> EventsApplied | None:
+    """Apply events as the feed gives them, newest first, in the opposite order: oldest first,
+    so an edit and a later delete of one workout end deleted (A16). Each event in its own
+    transaction. `None` when the connection is gone or being removed: the events after that one
+    are not applied, and the caller stops."""
+    counts: Counter[AppliedEvent] = Counter()
+    unlinked: set[str] = set()
+    for event in reversed(events):
+        if isinstance(event, UpdatedWorkoutEvent):
+            applied = await apply_updated(sessionmaker, user_id, event.workout, now)
+        else:
+            applied = await apply_deleted(sessionmaker, user_id, event.id, event.deleted_at)
+        if applied.event is None:
+            return None
+        counts[applied.event] += 1
+        unlinked |= applied.unlinked
+    return EventsApplied(counts, frozenset(unlinked))
 
 
 async def apply_updated(
