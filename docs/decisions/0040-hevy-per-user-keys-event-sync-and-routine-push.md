@@ -74,7 +74,12 @@ sent to Hevy as routines, and the work is part of Phase 9.
   each list of exercises. `hevy_exercise_links`, like `hevy_api_keys`, references
   `hevy_connections (user_id)` with cascade, not `users` as ADR 0035 words it: a row of these
   tables cannot outlive its connection, and the purge reaches it through `users →
-  hevy_connections`.
+  hevy_connections`. For that reason the link's key to `exercises` is checked at commit
+  (`DEFERRABLE INITIALLY DEFERRED`, still without an action): the purge is one `DELETE FROM
+  users`, PostgreSQL removes the user's exercises at the first cascade level and the links only
+  at the second, and a key checked with the statement would refuse the delete while the links
+  are still there. A linked exercise still cannot be deleted on its own. A later table that
+  hangs on `hevy_connections` and points at another table of the user needs the same.
 - **Webhook**: `POST /webhooks/hevy` finds the user by the SHA-256 of the presented
   `Authorization` value (a per-user secret trainsync issues), stores the event in
   `webhook_events` (new column `source`) and enqueues; the existing retry and dead-letter cron
