@@ -63,7 +63,7 @@ How a checkpoint runs:
 
 The owner may hand the gates to the lead agent for a stated scope. A delegation is written in this section with its date and scope. It ends when the scope is done or when the owner says so, whichever comes first. Without a delegation in force, only the owner approves and accepts.
 
-**In force: the Hevy tasks of Phase 9, from 2026-12-08, by the owner.** Scope: P9.11 to P9.19 in `docs/phases/phase-9-body-and-adaptive-programs.md`, and P9.1 and P9.4, which P9.16 and P9.17 depend on. The owner's instruction was to go by the lead's recommendations, to commit the way the owner commits, and to continue in full auto mode until the phase is finished. That this means the tasks named here is the lead's reading; the lead stated it to the owner on the same day.
+**In force: the Hevy tasks of Phase 9, from 2026-12-08, by the owner.** Scope: P9.11 to P9.19 in `docs/phases/phase-9-body-and-adaptive-programs.md`, and P9.1 and P9.4, which P9.16 and P9.17 depend on. The owner's instruction was to go by the lead's recommendations, to commit the way the owner commits, and to continue in full auto mode until the phase is finished. That this means the tasks named here is the lead's reading; the lead stated it to the owner on the same day. On 2026-12-10 the owner said it again: go on until the tasks are finished, and at the end the owner wants to open a web app that is useful. The second half is what "Checkpoints" asks of P9.18 and P9.19; the lead names it in their briefs.
 
 Under this delegation the lead stands in for the owner as follows.
 
