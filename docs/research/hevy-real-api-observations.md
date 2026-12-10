@@ -68,8 +68,14 @@ body `Workout not found` (17 bytes, not JSON). The owner also pasted a webhook b
   title, but not strictly sorted. Nothing should rely on its order.
 - The public list of 454 ids (E3) is three longer than this one. Which three was not checked.
 - Values seen, built-in templates only:
-  - `type`: `weight_reps`, `reps_only`, `bodyweight_weighted`, `bodyweight_assisted`, `duration`,
-    `distance_duration`, `short_distance_weight`, `floors_duration`, `steps_duration`.
+  - `type`, with the number of built-in templates: `weight_reps` 287, `reps_only` 104, `duration`
+    24, `distance_duration` 13, `bodyweight_weighted` 10, `short_distance_weight` 6,
+    `bodyweight_assisted` 5, `floors_duration` 1, `steps_duration` 1. These are not the eight
+    values of `ExerciseType` in `src/trainsync/integrations/hevy/models.py`, which P9.11 took
+    from Hevy's OpenAPI document. Five names are in both. The document's `bodyweight_reps`,
+    `bodyweight_assisted_reps` and `weight_duration` were not seen on any template, and the list
+    has `bodyweight_weighted`, `bodyweight_assisted`, `floors_duration` and `steps_duration`,
+    which the document does not name. Added on 2026-12-10 from the same answers.
   - `equipment`: `barbell`, `dumbbell`, `kettlebell`, `machine`, `plate`, `resistance_band`,
     `suspension`, `none`, `other`.
   - `primary_muscle_group`: `abdominals`, `abductors`, `adductors`, `biceps`, `calves`, `cardio`,
@@ -118,6 +124,13 @@ logged in the app, or created through the API, which cannot delete them again.
 6. P9.16: the order of body measurements is still open and stays an owner check.
 7. ADR 0040, last bullet of "Consequences", for P9.19: "built-in template ids are the same on
    every account" is now supported by a fifth account. The other three points are open.
+8. P9.13, P9.14, P9.17 (added on 2026-12-10): the `type` of a template is free text for
+   trainsync. `hevy_exercise_links.hevy_type` gets no check against the documented names, and
+   P9.14 must not decide which sets it projects by the documented names alone: 15 built-in
+   templates carry `bodyweight_weighted` or `bodyweight_assisted`, which the document does not
+   have. `fake_hevy/seed.py` seeds its templates with the documented names; whether it should
+   send the names the real API sends is for the briefs of P9.13 and P9.14. Which names
+   `POST /v1/exercise_templates` accepts is not known (P9.17).
 
 ### Product
 
