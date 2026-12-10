@@ -80,6 +80,21 @@ sent to Hevy as routines, and the work is part of Phase 9.
   at the second, and a key checked with the statement would refuse the delete while the links
   are still there. A linked exercise still cannot be deleted on its own. A later table that
   hangs on `hevy_connections` and points at another table of the user needs the same.
+- **Workout import, in detail** (decided on 2026-12-10, while planning P9.14, by the lead under
+  the Hevy delegation; the owner reviews it at the Hevy checkpoint): `hevy_workouts` hangs on
+  `hevy_connections` like the links, and its key to `workouts` is a cascade, so it needs no
+  deferral. Every Hevy workout gets a `workouts` row, also when none of its sets can be
+  projected (a cardio session): the history shows it with its skip counts, and it counts as a
+  session. A set that is not projected is counted under one of seven fixed reasons (`no_link`,
+  `unknown_type`, `not_projected_type`, `no_reps`, `reps_out_of_range`, `weight_out_of_range`,
+  `untracked`), and it keeps its slot in the spacing of `completed_at`, so a later re-link
+  moves no other set. The projection reads the type names Hevy's document gives and the ones
+  its API really sends (`docs/research/hevy-real-api-observations.md`). The events of one read
+  are applied oldest first, so an edit followed by a delete ends deleted. A set whose template
+  has no link yet is repaired by the template sync, which queues a re-projection once the link
+  exists. The downgrade of the migration deletes the imported workouts and resets the import
+  state: Hevy can give them back, and the older code could not tell them from workouts logged
+  here.
 - **Webhook**: `POST /webhooks/hevy` finds the user by the SHA-256 of the presented
   `Authorization` value (a per-user secret trainsync issues), stores the event in
   `webhook_events` (new column `source`) and enqueues; the existing retry and dead-letter cron
