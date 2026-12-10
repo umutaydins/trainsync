@@ -88,8 +88,9 @@ async def store_templates(
     templates: list[ExerciseTemplate],
     now: datetime,
 ) -> StoredLinks | None:
-    """Write the links in one transaction, while the connection is held against a disconnect.
-    `None` when there is no connection or it is being removed: nothing is written."""
+    """Write the links in one transaction, while the connection is held exclusively, first: the
+    user's other Hevy writers and a disconnect wait for it (A39). `None` when there is no
+    connection or it is being removed: nothing is written."""
     async with sessionmaker.begin() as session:
         if not await HevyConnectionRepository(session, user_id).lock_live():
             return None

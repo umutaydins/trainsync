@@ -491,7 +491,9 @@ async def test_sets_without_a_link_queue_one_reprojection_once_their_link_exists
 
 
 async def _run_worker(settings: Settings) -> None:
-    """A burst worker as production builds it: the registered functions and `startup`."""
+    """A burst worker as production builds it: the registered functions and `startup`. No job try
+    may fail: arq tries a job that raised again only after a `Retry`, so a failed try is a lost
+    job (P9.14 part 6)."""
     worker = Worker(
         functions=WorkerSettings.functions,
         on_startup=WorkerSettings.on_startup,
@@ -506,6 +508,7 @@ async def _run_worker(settings: Settings) -> None:
         await worker.async_run()
     finally:
         await worker.close()
+    assert worker.jobs_failed == 0
 
 
 async def test_the_worker_runs_the_queued_template_sync(

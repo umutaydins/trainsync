@@ -1,9 +1,10 @@
 """Apply one Hevy workout event to the user's rows (P9.14; ADR 0040, "Raw plus projection",
 "Workout import, in detail"): the raw copy, the workout and its sets, one transaction per workout.
 
-Every writer of a Hevy workout takes its locks in one order (A7): the user's connection first
-(`lock_live`, held against a disconnect), the `workouts` row second; what it reads of the stored
-copy it reads while it holds both. Nothing here calls Hevy, queues a job or sends a message: an
+Every writer of a Hevy workout takes its locks in one order: the user's connection first, held
+exclusively (`lock_live`), so one user's Hevy writers take turns and a disconnect waits (A39);
+the `workouts` row second (A7); what it reads of the stored copy it reads while it holds both.
+Nothing here calls Hevy, queues a job or sends a message: an
 imported history is not news (R6). `apply_updated` is public for P9.15's webhook (A8);
 `apply_events` applies one read of the events feed, for the first import and the incremental
 sync.

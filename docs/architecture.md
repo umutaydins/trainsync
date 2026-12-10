@@ -386,17 +386,17 @@ exercise a template stands for.
    no session open (at most 20 pages of 100). `HevyPausedError` → `paused`, nothing written; a
    rate limit or the open breaker → arq `Retry` until the window or the breaker opens again, an
    outage → `Retry` after 60 s, at most 5 tries.
-3. One transaction holds the connection `FOR SHARE` while it is not `disconnecting` (else
-   `skipped`, nothing written) and writes one link for each template without one: in the
-   committed map (`modules/hevy/builtin_map.json`, 65 of Hevy's built-in templates, keyed by
+3. One transaction holds the connection exclusively, first (flow 1d, step 2), while it is not
+   `disconnecting` (else `skipped`, nothing written) and writes one link for each template
+   without one: in the committed map (`modules/hevy/builtin_map.json`, 65 of Hevy's built-in
+   templates, keyed by
    template id) → `builtin`, on the built-in exercise; a primary muscle group without a
    counterpart (`cardio`, `neck`, `full_body`, `other`) → `untracked`; the user's own template →
    `created`, with a custom exercise made at once (`hevy-<template id>` as slug, the Hevy title
    as name, muscles and equipment through `modules/hevy/mapping.py`); any other built-in template
    → `pending`. A link that exists only gets Hevy's title, type, muscles and equipment refreshed,
    and only when they changed; never its `origin` or its exercise. A template gone from the list
-   keeps its link. Two runs at once end in the same rows (the primary key and
-   `uq_exercises_user_slug` decide).
+   keeps its link. Two runs at once take turns at the connection and end in the same rows.
 4. `GET /v1/me/hevy/exercises?state=all|created|untracked|pending` lists the caller's links,
    keyset-paginated by template id; `GET /v1/me/hevy` counts them (`exercise_links`).
 5. `PUT /v1/me/hevy/exercises/{template_id} {exercise_id | null}`: a built-in exercise or one of
@@ -426,7 +426,13 @@ import.
    `untracked`). `completed_at` is spread evenly from start to end over every set of the
    workout, skipped ones included, so a later re-link moves no other set.
 2. Apply (`modules/hevy/apply.py`), one transaction per workout. An `updated` workout: the
-   connection is held `FOR SHARE` while it is not `disconnecting` (else nothing is written), the
+   connection is held exclusively (`FOR NO KEY UPDATE`, `lock_live`) while it is not
+   `disconnecting` (else nothing is written). Every transaction that writes a user's links, Hevy
+   workouts, their sets or an exercise made for a link takes it first, before any other row, and
+   holds it until its end: the apply, the re-projection (step 4), the template sync's write (flow
+   1c, step 3) and the re-link (flow 1c, step 5). So one user's Hevy writers take turns, a
+   disconnect waits for the writer, and another user's writer never waits (A39; two writers that
+   held it side by side deadlocked on the user's statistics version row). Then the
    workout row is inserted if new and held `FOR UPDATE`, then the stored copy is read; an
    `updated_at` older than the stored one changes nothing (`stale`). Otherwise the exercise of a
    `pending` link is made (`resolve`) only for a template with a set to store, and the workout,
@@ -759,4 +765,5 @@ The bot stays an API client (read and write, its service key acting as the linke
 | Telegram down when a new activity arrives | notification claim released, job retried with backoff, exactly one message once Telegram is back | [`tests/fault/test_telegram_down.py`](../tests/fault/test_telegram_down.py) |
 | Hevy rate limit, open breaker or outage during the first import (P9.14) | the import defers through arq `Retry` until the window or the breaker opens again (60 s after an outage); the pages applied stay, the cursor never moves back; at low priority it stops at 80 % of the shared budget | no fault test yet; integration: [`tests/integration/modules/hevy/test_hevy_backfill.py`](../tests/integration/modules/hevy/test_hevy_backfill.py) |
 | Worker killed mid-import (Hevy) | the job runs again after the stored page; the page in flight is read twice and changes nothing the second time | no fault test yet; integration: [`tests/integration/modules/hevy/test_hevy_backfill.py`](../tests/integration/modules/hevy/test_hevy_backfill.py) (each run goes on after the stored page; importing again changes no row) |
+| Two Hevy jobs of one user write at once (the import, a re-projection, the template sync, a re-link; P9.14) | each holds the user's connection exclusively from its first statement to its commit, so they take turns instead of deadlocking on the user's statistics version row; a disconnect waits for the writer; another user's writers do not wait | no fault test; integration: [`tests/integration/modules/hevy/test_hevy_writers_take_turns.py`](../tests/integration/modules/hevy/test_hevy_writers_take_turns.py), and the burst-worker tests of `tests/integration/modules/hevy/` fail on any failed job try |
 | A Hevy workout without `end_time` (never seen; A2 of `docs/log/P9.14-brief.md`) | the client refuses its whole events page (`HevyBadResponse`); the import job fails there and the import stays on that page | none: an owner check at the Hevy checkpoint (P9.19) |

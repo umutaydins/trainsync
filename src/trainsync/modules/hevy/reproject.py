@@ -2,10 +2,10 @@
 rebuilt from their raw copies, without a call to Hevy, after a re-link or once a template that had
 no link has one (A19).
 
-One transaction per workout, with the locks every writer of a Hevy workout takes (A7): the
-connection first, the `workouts` row second, and the raw copy read while both are held, so a
-re-projection beside an apply of a newer copy projects the newer one. It queues nothing (A19) and
-sends nothing (R6).
+One transaction per workout, with the locks every writer of a Hevy workout takes: the connection
+first, held exclusively, so it takes turns with the user's other Hevy writers (A39); the
+`workouts` row second (A7); and the raw copy read while both are held, so a re-projection beside
+an apply of a newer copy projects the newer one. It queues nothing (A19) and sends nothing (R6).
 """
 
 from dataclasses import dataclass

@@ -747,7 +747,8 @@ async def test_the_metrics(
 
 async def _run_worker(settings: Settings) -> HevyDeps:
     """A burst worker as production builds it: the registered functions and `startup`. Returns
-    what `startup` gave the Hevy jobs."""
+    what `startup` gave the Hevy jobs. No job try may fail: arq tries a job that raised again only
+    after a `Retry`, so a failed try is a lost job (P9.14 part 6)."""
     worker = Worker(
         functions=WorkerSettings.functions,
         on_startup=WorkerSettings.on_startup,
@@ -762,6 +763,7 @@ async def _run_worker(settings: Settings) -> HevyDeps:
         await worker.async_run()
     finally:
         await worker.close()
+    assert worker.jobs_failed == 0
     return hevy_deps(worker.ctx)
 
 

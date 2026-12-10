@@ -457,19 +457,19 @@ async def test_the_connection_is_locked_before_the_workout(
     cipher: TokenCipher,
     alice: Account,
 ) -> None:
-    """A7: the connection (`FOR SHARE`) first, the `workouts` row second, and the stored copy
-    read while both are held: an updated and a deleted event alike."""
+    """A7 and A39: the connection (`FOR NO KEY UPDATE`) first, the `workouts` row second, and the
+    stored copy read while both are held: an updated and a deleted event alike."""
     await _connected(sessionmaker, cipher, alice)
     with _statements(engine) as seen:
         await apply_updated(sessionmaker, alice.id, _first_version(), NOW)
-    connection = _first(seen, "FROM hevy_connections", "FOR SHARE")
+    connection = _first(seen, "FROM hevy_connections", "FOR NO KEY UPDATE")
     assert connection < _first(seen, "INSERT INTO workouts")
     assert connection < _first(seen, "FROM workouts", "FOR UPDATE")
     assert _first(seen, "FROM workouts", "FOR UPDATE") < _first(seen, "FROM hevy_workouts")
 
     with _statements(engine) as seen:
         await apply_deleted(sessionmaker, alice.id, W1, None)
-    connection = _first(seen, "FROM hevy_connections", "FOR SHARE")
+    connection = _first(seen, "FROM hevy_connections", "FOR NO KEY UPDATE")
     held = _first(seen, "FROM workouts", "FOR UPDATE")
     assert connection < held < _first(seen, "DELETE FROM workouts")
     stored = [i for i, s in enumerate(seen) if "FROM hevy_workouts" in s]

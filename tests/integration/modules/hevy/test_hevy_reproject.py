@@ -279,8 +279,8 @@ async def test_a_reprojection_beside_an_apply_of_a_newer_copy_ends_in_the_newer_
     hevy_client: HevyClient,
     alice: Account,
 ) -> None:
-    """The apply holds the workout; the re-projection waits for it and then reads the raw copy
-    the apply wrote (A7), so it does not write the older one back."""
+    """The apply holds the connection and the workout; the re-projection waits for it (A39) and
+    then reads the raw copy the apply wrote (A7), so it does not write the older one back."""
     await _connected(sessionmaker, cipher, alice, KEY_1)
     await apply_updated(sessionmaker, alice.id, _wb(), NOW)
     newer = _wb(bench_weight=70, updated_at="2026-11-03T08:00:00Z")
@@ -297,7 +297,7 @@ async def test_a_reprojection_beside_an_apply_of_a_newer_copy_ends_in_the_newer_
             await asyncio.sleep(0.01)
         else:
             running.cancel()
-            pytest.fail("the re-projection never waited for the workout")
+            pytest.fail("the re-projection never waited for the apply")
 
     assert await running == "reprojected"
     (raw,) = (await rows_of(sessionmaker, alice.id))["hevy_workouts"]
@@ -331,12 +331,13 @@ async def test_the_connection_is_locked_first_and_the_raw_copy_read_last(
     hevy_client: HevyClient,
     alice: Account,
 ) -> None:
-    """A7: the connection (`FOR SHARE`), then the workout (`FOR UPDATE`), then the raw copy."""
+    """A7 and A39: the connection (`FOR NO KEY UPDATE`), then the workout (`FOR UPDATE`), then
+    the raw copy."""
     await _connected(sessionmaker, cipher, alice, KEY_1)
     await apply_updated(sessionmaker, alice.id, _wb(), NOW)
     with _statements(engine) as seen:
         await hevy_reproject(_ctx(sessionmaker, cipher, hevy_client, alice), alice.id, None)
-    connection = _first(seen, "FROM hevy_connections", "FOR SHARE")
+    connection = _first(seen, "FROM hevy_connections", "FOR NO KEY UPDATE")
     held = _first(seen, "FROM workouts", "FOR UPDATE")
     assert connection < held < _first(seen, "SELECT hevy_workouts.raw")
 
@@ -419,7 +420,9 @@ async def test_the_lists_are_the_caller_s(
 
 
 async def _run_worker(settings: Settings) -> None:
-    """A burst worker as production builds it: the registered functions and `startup`."""
+    """A burst worker as production builds it: the registered functions and `startup`. No job try
+    may fail: arq tries a job that raised again only after a `Retry`, so a failed try is a lost
+    job (P9.14 part 6)."""
     worker = Worker(
         functions=WorkerSettings.functions,
         on_startup=WorkerSettings.on_startup,
@@ -434,6 +437,7 @@ async def _run_worker(settings: Settings) -> None:
         await worker.async_run()
     finally:
         await worker.close()
+    assert worker.jobs_failed == 0
 
 
 async def test_the_worker_runs_the_reprojection_a_relink_queued(

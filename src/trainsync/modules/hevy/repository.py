@@ -107,16 +107,23 @@ class HevyConnectionRepository:
         return True
 
     async def lock_live(self) -> bool:
-        """Hold the user's connection against a disconnect until the transaction ends
-        (`FOR SHARE`), while it is not `disconnecting`. `False` when there is none, or it is being
-        removed: then nothing of the user's may be written."""
+        """Hold the user's connection exclusively until the transaction ends (`FOR NO KEY
+        UPDATE`), while it is not `disconnecting`: one user's Hevy writers take turns, and a
+        disconnect waits for the writer (A39). Every transaction that writes the user's links,
+        Hevy workouts, their sets or an exercise made for a link calls this first, before it
+        holds any other row. `False` when there is none, or it is being removed: then nothing of
+        the user's may be written."""
         found = await self._session.scalar(
             select(HevyConnection.user_id)
             .where(
                 HevyConnection.user_id == self._user_id,
                 HevyConnection.status != HevyStatus.DISCONNECTING.value,
             )
-            .with_for_update(read=True)
+            # The weakest row lock that conflicts with itself: `FOR SHARE` let two writers of one
+            # user hold it side by side, and they deadlocked on the user's `user_data_versions`
+            # row (migration 0018) against an exercise made for a link. It also conflicts with
+            # the `UPDATE` and the `DELETE` of a disconnect.
+            .with_for_update(key_share=True)
         )
         return found is not None
 
@@ -136,7 +143,7 @@ class HevyConnectionRepository:
         )
         if removed is None:
             return False
-        # The connection first, as every writer of a Hevy workout locks it first (A7).
+        # The connection first, as every Hevy writer of the user takes it first (A39).
         await WorkoutRepository(self._session, self._user_id).delete_from(WorkoutSource.HEVY)
         return True
 
