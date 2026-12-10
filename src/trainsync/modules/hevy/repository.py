@@ -104,9 +104,25 @@ class HevyConnectionRepository:
         await self._session.execute(delete(HevyApiKey).where(HevyApiKey.user_id == self._user_id))
         return True
 
+    async def lock_live(self) -> bool:
+        """Hold the user's connection against a disconnect until the transaction ends
+        (`FOR SHARE`), while it is not `disconnecting`. `False` when there is none, or it is being
+        removed: then nothing of the user's may be written."""
+        found = await self._session.scalar(
+            select(HevyConnection.user_id)
+            .where(
+                HevyConnection.user_id == self._user_id,
+                HevyConnection.status != HevyStatus.DISCONNECTING.value,
+            )
+            .with_for_update(read=True)
+        )
+        return found is not None
+
     async def finish_disconnect(self) -> bool:
-        """Delete a `disconnecting` connection, and with it the key (cascade). Later tasks add the
-        user's Hevy rows here. `False` when there is none: removed already, or connected again."""
+        """Delete a `disconnecting` connection, and with it the key and the exercise links
+        (cascade); the exercises the links made stay the user's (ADR 0040, "Leaving"). Later tasks
+        add the user's Hevy rows here. `False` when there is none: removed already, or connected
+        again."""
         removed = await self._session.scalar(
             delete(HevyConnection)
             .where(

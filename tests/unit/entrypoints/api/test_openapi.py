@@ -114,6 +114,8 @@ def test_every_endpoint_is_documented(spec: dict[str, Any]) -> None:
         "GET /v1/me/hevy",
         "PUT /v1/me/hevy",
         "DELETE /v1/me/hevy",
+        "GET /v1/me/hevy/exercises",
+        "PUT /v1/me/hevy/exercises/{template_id}",
         "GET /v1/me/telegram",
         "POST /v1/me/telegram/code",
         "DELETE /v1/me/telegram",

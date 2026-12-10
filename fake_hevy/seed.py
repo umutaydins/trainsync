@@ -1,8 +1,10 @@
 """Deterministic fake Hevy accounts and their data, in Hevy's JSON shapes.
 
-Every account gets the built-in templates (one per exercise type, ids made up here), one custom
-template, a year of workouts before the fake's clock, one deleted workout, a routine folder with
-two routines, and body measurements every two weeks. The first seeded workout of every account
+Every account gets the built-in templates (one per exercise type, with the ids and titles of
+Hevy's library, so that trainsync's map of built-in templates works against the fake; one id is
+made up, for the type no real template has), one custom template, a year of workouts before the
+fake's clock, one deleted workout, a routine folder with two routines, and body measurements
+every two weeks. The first seeded workout of every account
 holds every kind of set the importer must handle: warm-up, normal, drop and failure sets,
 bodyweight, assisted, duration and distance sets, a superset and the custom exercise.
 """
@@ -49,13 +51,13 @@ class FakeTemplate:
 
 BUILTIN_TEMPLATES: tuple[FakeTemplate, ...] = (
     FakeTemplate(
-        "FA4E0001", "Bench Press (Barbell)", "weight_reps", "chest", ("triceps",), "barbell"
+        "79D0BB3A", "Bench Press (Barbell)", "weight_reps", "chest", ("triceps",), "barbell"
     ),
     FakeTemplate(
-        "FA4E0002", "Squat (Barbell)", "weight_reps", "quadriceps", ("glutes",), "barbell"
+        "D04AC939", "Squat (Barbell)", "weight_reps", "quadriceps", ("glutes",), "barbell"
     ),
     FakeTemplate(
-        "FA4E0003",
+        "C6272009",
         "Deadlift (Barbell)",
         "weight_reps",
         "hamstrings",
@@ -63,18 +65,19 @@ BUILTIN_TEMPLATES: tuple[FakeTemplate, ...] = (
         "barbell",
     ),
     FakeTemplate(
-        "FA4E0004", "Bent Over Row (Barbell)", "weight_reps", "upper_back", ("biceps",), "barbell"
+        "55E6546F", "Bent Over Row (Barbell)", "weight_reps", "upper_back", ("biceps",), "barbell"
     ),
-    FakeTemplate("FA4E0005", "Push Up", "reps_only", "chest", ("triceps",), "none"),
-    FakeTemplate("FA4E0006", "Pull Up", "bodyweight_reps", "lats", ("biceps",), "none"),
+    FakeTemplate("392887AA", "Push Up", "reps_only", "chest", ("triceps",), "none"),
+    FakeTemplate("1B2B1E7C", "Pull Up", "bodyweight_reps", "lats", ("biceps",), "none"),
     FakeTemplate(
-        "FA4E0007", "Assisted Pull Up", "bodyweight_assisted_reps", "lats", ("biceps",), "machine"
+        "2C37EC5E", "Pull Up (Assisted)", "bodyweight_assisted_reps", "lats", ("biceps",), "machine"
     ),
-    FakeTemplate("FA4E0008", "Plank", "duration", "abdominals", (), "none"),
+    FakeTemplate("C6C9B8A0", "Plank", "duration", "abdominals", (), "none"),
+    # No real template has this type: its id is made up and is no real id.
     FakeTemplate("FA4E0009", "Weighted Plank", "weight_duration", "abdominals", (), "plate"),
-    FakeTemplate("FA4E000A", "Running", "distance_duration", "cardio", (), "none"),
+    FakeTemplate("AC1BB830", "Running", "distance_duration", "cardio", (), "none"),
     FakeTemplate(
-        "FA4E000B", "Farmers Walk", "short_distance_weight", "forearms", ("traps",), "dumbbell"
+        "50C613D0", "Farmers Walk", "short_distance_weight", "forearms", ("traps",), "dumbbell"
     ),
 )
 
@@ -393,7 +396,7 @@ def _seed_routines(account: FakeAccount, rng: random.Random, index: int, end: da
     created = end - SEED_WINDOW
     folder = FakeFolder(FIRST_FOLDER_ID + index * 100, 0, "Push Pull", created)
     account.folders[folder.id] = folder
-    for title, ids in (("Push", ("FA4E0001", "FA4E0005")), ("Pull", ("FA4E0004", "FA4E0006"))):
+    for title, ids in (("Push", ("79D0BB3A", "392887AA")), ("Pull", ("55E6546F", "1B2B1E7C"))):
         routine = FakeRoutine(
             id=new_uuid(rng),
             title=title,

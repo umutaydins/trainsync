@@ -22,13 +22,16 @@ from tests.conftest import TEST_FERNET_KEY
 from tests.support.accounts import Account, create_user, signed_in
 from tests.support.factories import create_athlete, strava_activity
 from tests.support.hevy_connections import connect_hevy, connection_of, key_of
+from tests.support.hevy_links import link_template, links_of
 from trainsync.core.crypto import TokenCipher
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.api.app import create_app
 from trainsync.modules.activities.repository import ActivityRepository
+from trainsync.modules.hevy.models import LinkOrigin
 
 CIPHER = TokenCipher(SecretStr(TEST_FERNET_KEY))
 ALICE_HEVY_KEY = "alice-hevy-key"
+HEVY_TEMPLATE = "79D0BB3A"  # Bench Press (Barbell), in the built-in map
 DAY = "2026-10-18"
 STARTED = datetime(2026, 10, 18, 17, 0, tzinfo=UTC)
 PROFILE = {
@@ -158,6 +161,9 @@ async def _create_everything(
     async with sessionmaker.begin() as session:
         await ActivityRepository(session).upsert_many(athlete, [strava_activity(777)])
     await connect_hevy(sessionmaker, CIPHER, alice.id, hevy_user_id="hevy-of-a", key=ALICE_HEVY_KEY)
+    await link_template(
+        sessionmaker, alice.id, HEVY_TEMPLATE, origin=LinkOrigin.BUILTIN, exercise_id=bench_id
+    )
     sessions = await _ok(await api.get("/v1/me/sessions"))
     return Owned(
         program_id=program["id"],
@@ -186,6 +192,7 @@ def _path_values(owned: Owned, method: str, path: str) -> dict[str, object]:
         "strava_activity_id": owned.activity_id,
         "session_id": owned.session_id,
         "day": DAY,
+        "template_id": HEVY_TEMPLATE,
     }
 
 
@@ -214,6 +221,8 @@ def _body(method: str, path: str, owned: Owned) -> dict[str, Any] | None:
         return {"date": DAY, "meal": "lunch", "food_id": owned.food_id, "grams": 10}
     if path == "/v1/training/workouts/{workout_id}/finish":
         return {"ended_at": STARTED.isoformat()}
+    if path == "/v1/me/hevy/exercises/{template_id}":  # B has no connection: 404
+        return {"exercise_id": owned.bench_id}
     return {"name": "stolen"} if method == "PATCH" else {}
 
 
@@ -255,6 +264,8 @@ async def test_user_b_gets_404_on_every_one_of_user_a_s_ids(
         food = await _ok(await as_alice.get("/v1/nutrition/foods", params={"q": "granola"}))
         assert [f["name"] for f in food["items"]] == ["Alice's granola"]
         assert (await as_alice.get("/v1/me")).status_code == 200  # B could not end A's session
+    link = (await links_of(sessionmaker, alice.id))[HEVY_TEMPLATE]
+    assert (link["origin"], link["exercise_id"]) == ("builtin", owned.bench_id)
 
 
 async def test_lists_never_show_another_user_s_rows(
@@ -327,12 +338,16 @@ async def test_user_b_cannot_see_or_remove_user_a_s_hevy_connection(
         await _create_everything(as_alice, sessionmaker, alice)
     stored = await key_of(sessionmaker, alice.id)
     async with signed_in(app, bob) as as_bob:
-        for method in ("GET", "DELETE"):
-            response = await as_bob.request(method, "/v1/me/hevy")
+        for method, path in (
+            ("GET", "/v1/me/hevy"),
+            ("DELETE", "/v1/me/hevy"),
+            ("GET", "/v1/me/hevy/exercises"),  # P9.13: no path parameter either
+        ):
+            response = await as_bob.request(method, path)
             assert (response.status_code, response.json()) == (
                 404,
                 {"detail": "hevy_not_connected"},
-            ), method
+            ), (method, path)
     connection = await connection_of(sessionmaker, alice.id)
     assert connection is not None
     assert connection.status == "active"

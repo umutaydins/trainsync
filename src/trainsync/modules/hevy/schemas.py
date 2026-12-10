@@ -9,7 +9,8 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-from trainsync.modules.hevy.models import HevyConnection, HevyStatus
+from trainsync.modules.hevy.link_repository import LinkCounts, LinkView
+from trainsync.modules.hevy.models import HevyConnection, HevyStatus, LinkOrigin
 
 # The `detail` of every error of `/v1/me/hevy`: fixed codes, which the web maps to its messages.
 INVALID_KEY = "invalid_key"
@@ -19,7 +20,10 @@ ACCOUNT_TAKEN = "hevy_account_taken"
 ACCOUNT_DIFFERS = "hevy_account_differs"
 DISCONNECTING = "hevy_disconnecting"
 UNAVAILABLE = "hevy_unavailable"
+LINK_NOT_FOUND = "hevy_link_not_found"
+EXERCISE_NOT_FOUND = "exercise_not_found"
 
+LINK_COUNTS_EXAMPLE: dict[str, Any] = {"total": 452, "created": 1, "untracked": 74, "pending": 312}
 # FastAPI leaves null values out of the API document, so the example shows the timestamps.
 CONNECTION_EXAMPLE: dict[str, Any] = {
     "username": "lifter_1",
@@ -30,6 +34,25 @@ CONNECTION_EXAMPLE: dict[str, Any] = {
     "last_error": None,
     "backfill_started_at": "2026-12-09T08:00:02Z",
     "backfill_finished_at": "2026-12-09T08:04:30Z",
+    "exercise_links": LINK_COUNTS_EXAMPLE,
+}
+LINK_EXAMPLE: dict[str, Any] = {
+    "hevy_template_id": "79D0BB3A",
+    "hevy_title": "Bench Press (Barbell)",
+    "hevy_type": "weight_reps",
+    "origin": "builtin",
+    "exercise_id": 20,
+    "exercise_name": "Bench Press",
+    "updated_at": "2026-12-10T08:00:05Z",
+}
+UNTRACKED_LINK_EXAMPLE: dict[str, Any] = {
+    "hevy_template_id": "AC1BB830",
+    "hevy_title": "Running",
+    "hevy_type": "distance_duration",
+    "origin": "untracked",
+    "exercise_id": None,
+    "exercise_name": None,
+    "updated_at": "2026-12-10T08:00:05Z",
 }
 
 
@@ -46,6 +69,35 @@ class HevyKeyIn(BaseModel):
             "Stored encrypted and never shown again."
         )
     )
+
+
+class HevyLinkCounts(BaseModel):
+    """How your Hevy exercise templates are linked. `GET /v1/me/hevy/exercises` lists them."""
+
+    model_config = ConfigDict(json_schema_extra={"examples": [LINK_COUNTS_EXAMPLE]})
+
+    total: int = Field(description="Every Hevy exercise template of yours that has a link")
+    created: int = Field(
+        description="Linked to an exercise the sync made for you (`origin` `created`)"
+    )
+    untracked: int = Field(
+        description=(
+            "Not tracked: no trainsync exercise and none to come, because the muscle group has "
+            'no counterpart here or you chose "not tracked"'
+        )
+    )
+    pending: int = Field(
+        description="Built-in templates whose exercise is made when a workout first uses them"
+    )
+
+    @classmethod
+    def of(cls, counts: LinkCounts) -> Self:
+        return cls(
+            total=counts.total,
+            created=counts.created,
+            untracked=counts.untracked,
+            pending=counts.pending,
+        )
 
 
 class HevyConnectionOut(BaseModel):
@@ -66,9 +118,12 @@ class HevyConnectionOut(BaseModel):
     last_error: str | None = Field(description="A fixed code, such as `invalid_key`")
     backfill_started_at: datetime | None = Field(description="When the first import started")
     backfill_finished_at: datetime | None = Field(description="When the first import finished")
+    exercise_links: HevyLinkCounts = Field(
+        description="Your exercise links; all zero until the first template sync has run"
+    )
 
     @classmethod
-    def of(cls, connection: HevyConnection) -> Self:
+    def of(cls, connection: HevyConnection, links: LinkCounts) -> Self:
         return cls(
             username=connection.username,
             status=HevyStatus(connection.status),
@@ -78,7 +133,74 @@ class HevyConnectionOut(BaseModel):
             last_error=connection.last_error,
             backfill_started_at=connection.backfill_started_at,
             backfill_finished_at=connection.backfill_finished_at,
+            exercise_links=HevyLinkCounts.of(links),
         )
+
+
+class HevyExerciseLinkIn(BaseModel):
+    """The trainsync exercise a Hevy template stands for."""
+
+    model_config = ConfigDict(
+        json_schema_extra={"examples": [{"exercise_id": 20}, {"exercise_id": None}]}
+    )
+
+    exercise_id: int | None = Field(
+        description=(
+            'A built-in exercise or one of your own; `null` for "not tracked". Required: '
+            "send `null` explicitly"
+        )
+    )
+
+
+class HevyExerciseLinkOut(BaseModel):
+    """One Hevy exercise template of yours and the trainsync exercise it stands for."""
+
+    model_config = ConfigDict(
+        json_schema_extra={"examples": [LINK_EXAMPLE, UNTRACKED_LINK_EXAMPLE]}
+    )
+
+    hevy_template_id: str = Field(
+        description="Hevy's template id: 8 characters for a built-in template, a UUID for yours"
+    )
+    hevy_title: str = Field(description="The title as your Hevy template list has it")
+    hevy_type: str = Field(description="How Hevy counts it, as Hevy sends it, e.g. `weight_reps`")
+    origin: LinkOrigin = Field(
+        description=(
+            "Who decided: `builtin` (trainsync's map of Hevy's library), `created` (the sync made "
+            "an exercise for your own template), `untracked` (no counterpart here), `pending` "
+            "(the exercise is made when a workout first uses the template), `manual` (you)"
+        )
+    )
+    exercise_id: int | None = Field(description="`null`: no trainsync exercise")
+    exercise_name: str | None = Field(description="The exercise's name; `null` without one")
+    updated_at: datetime = Field(description="When the link or Hevy's values last changed")
+
+    @classmethod
+    def of(cls, link: LinkView) -> Self:
+        return cls(
+            hevy_template_id=link.hevy_template_id,
+            hevy_title=link.hevy_title,
+            hevy_type=link.hevy_type,
+            origin=link.origin,
+            exercise_id=link.exercise_id,
+            exercise_name=link.exercise_name,
+            updated_at=link.updated_at,
+        )
+
+
+class HevyExerciseLinkPage(BaseModel):
+    """One page of your exercise links, ordered by `hevy_template_id`."""
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [{"items": [LINK_EXAMPLE, UNTRACKED_LINK_EXAMPLE], "next_cursor": None}]
+        }
+    )
+
+    items: list[HevyExerciseLinkOut]
+    next_cursor: str | None = Field(
+        description="Pass as `cursor` for the next page; `null` on the last page"
+    )
 
 
 class HevyDisconnectOut(BaseModel):

@@ -16,6 +16,7 @@ from trainsync.core.clock import Clock, Sleep, real_sleep, utc_now
 from trainsync.core.crypto import TokenCipher
 from trainsync.core.db import create_engine, create_sessionmaker
 from trainsync.core.http import build_http_client
+from trainsync.core.jobs import ArqJobQueue
 from trainsync.core.logging import configure_logging, get_logger, warn_dev_secrets
 from trainsync.core.settings import Settings, get_settings
 from trainsync.integrations.hevy.client import build_hevy_client
@@ -25,7 +26,13 @@ from trainsync.integrations.strava.client import StravaClient
 from trainsync.modules.coach.packs import messages_for
 from trainsync.modules.coach.voice import build_voice
 from trainsync.modules.hevy.access import HevyAccess
-from trainsync.modules.hevy.tasks import HEVY_CTX_KEY, HevyDeps, hevy_disconnect_job
+from trainsync.modules.hevy.tasks import (
+    HEVY_CTX_KEY,
+    HevyDeps,
+    hevy_disconnect_job,
+    hevy_sync_templates_job,
+    hevy_templates_cron,
+)
 from trainsync.modules.notifications.alerts import ALERTS_CTX_KEY, alerts_cron, build_alert_deps
 from trainsync.modules.notifications.checkin import (
     CHECKIN_CTX_KEY,
@@ -134,7 +141,9 @@ async def startup(ctx: dict[str, Any]) -> None:
     access = HevyAccess(
         sessionmaker, TokenCipher.from_settings(settings), hevy, enabled=settings.hevy_enabled
     )
-    ctx[HEVY_CTX_KEY] = HevyDeps(sessionmaker, access)
+    ctx[HEVY_CTX_KEY] = HevyDeps(
+        sessionmaker, access, clock, ArqJobQueue(redis), enabled=settings.hevy_enabled
+    )
     log.info(
         "worker_startup",
         env=settings.env,
@@ -171,6 +180,7 @@ class WorkerSettings:
         strava_disconnect_job,
         purge_user_job,
         hevy_disconnect_job,
+        hevy_sync_templates_job,
         *COACH_JOBS,
     ]
     cron_jobs: ClassVar[list[Any]] = [
@@ -180,6 +190,7 @@ class WorkerSettings:
         alerts_cron,
         coach_cron,
         digest_cron,
+        hevy_templates_cron,
     ]
     on_startup = startup
     on_shutdown = shutdown

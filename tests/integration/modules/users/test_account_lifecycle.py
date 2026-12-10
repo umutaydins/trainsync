@@ -11,18 +11,27 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.support.accounts import API_KEY, PASSWORD, Account, client, create_user, signed_in
 from tests.support.factories import create_athlete, strava_activity
 from tests.support.hevy_connections import connect_hevy, connection_of, hevy_rows
+from tests.support.hevy_links import builtin_id, link_template
 from tests.support.linked import link_chat
 from trainsync.core.crypto import TokenCipher
 from trainsync.core.jobs import ArqJobQueue
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.api.app import create_app
 from trainsync.modules.activities.repository import ActivityRepository
+from trainsync.modules.hevy.models import LinkOrigin
+from trainsync.modules.training.models import Equipment, Muscle
+from trainsync.modules.training.repository import ExerciseRepository
 from trainsync.modules.users.export import SECRET_COLUMNS, owned_tables
 from trainsync.modules.users.lifecycle import purge
 
 
 def hevy_key(user_id: int) -> str:
     return f"hevy-key-of-user-{user_id}"
+
+
+def own_template(user_id: int) -> str:
+    """The id of a Hevy template the user made (a UUID at Hevy; any text here)."""
+    return f"4b2e8f10-0000-4000-8000-{user_id:012d}"
 
 
 class Strava:
@@ -65,13 +74,30 @@ async def _seed(
     async with sessionmaker.begin() as session:
         await ActivityRepository(session).upsert_many(athlete, [strava_activity(9000 + user_id)])
     await link_chat(sessionmaker, 8000 + user_id, user_id)
-    return await connect_hevy(
+    stored = await connect_hevy(
         sessionmaker,
         TokenCipher.from_settings(app.state.settings),
         user_id,
         hevy_user_id=f"hevy-account-{user_id}",
         key=hevy_key(user_id),
     )
+    # P9.13: a link to a built-in, and one to an exercise the template sync made.
+    async with sessionmaker.begin() as session:
+        made = await ExerciseRepository(session, user_id).ensure_custom(
+            f"hevy-{own_template(user_id)}",
+            name="Landmine Press",
+            primary_muscle=Muscle.SHOULDERS,
+            secondary_muscles=[Muscle.TRICEPS],
+            equipment=Equipment.MACHINE,
+        )
+    bench = await builtin_id(sessionmaker, "bench-press")
+    await link_template(
+        sessionmaker, user_id, "79D0BB3A", origin=LinkOrigin.BUILTIN, exercise_id=bench
+    )
+    await link_template(
+        sessionmaker, user_id, own_template(user_id), origin=LinkOrigin.CREATED, exercise_id=made
+    )
+    return stored
 
 
 async def test_export_has_every_row_of_mine_and_no_secret(
@@ -103,6 +129,12 @@ async def test_export_has_every_row_of_mine_and_no_secret(
         f"hevy-account-{alice.id}"
     ]
     assert "hevy_api_keys" not in document["tables"]
+    # P9.13: the exercise links are the user's data too.
+    links = {
+        (row["hevy_template_id"], row["origin"])
+        for row in document["tables"]["hevy_exercise_links"]
+    }
+    assert links == {("79D0BB3A", "builtin"), (own_template(alice.id), "created")}
     assert hevy_key(alice.id) not in response.text
     assert alice_hevy.decode() not in response.text
 

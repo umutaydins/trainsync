@@ -18,14 +18,21 @@ from tests.support.hevy_connections import (
     hevy_rows,
     queued,
 )
+from tests.support.hevy_links import (
+    builtin_id,
+    exercises_of,
+    job_ctx,
+    link_template,
+    links_of,
+    own_exercise,
+)
 from trainsync.core.crypto import TokenCipher
 from trainsync.core.jobs import redis_settings
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.worker.settings import WorkerSettings
 from trainsync.integrations.hevy.client import HevyClient
-from trainsync.modules.hevy.access import HevyAccess
-from trainsync.modules.hevy.models import HevyStatus
-from trainsync.modules.hevy.tasks import HEVY_CTX_KEY, HevyDeps, hevy_disconnect
+from trainsync.modules.hevy.models import HevyStatus, LinkOrigin
+from trainsync.modules.hevy.tasks import hevy_disconnect
 
 PATH = "/v1/me/hevy"
 DISCONNECTING = {"status": "disconnecting", "deleted_at_hevy": False}
@@ -39,8 +46,7 @@ def _ctx(
     *,
     enabled: bool = True,
 ) -> dict[str, Any]:
-    access = HevyAccess(sessionmaker, cipher, hevy, enabled=enabled)
-    return {HEVY_CTX_KEY: HevyDeps(sessionmaker, access), "job_id": f"hevy-disconnect:{user_id}"}
+    return job_ctx(sessionmaker, cipher, hevy, f"hevy-disconnect:{user_id}", enabled=enabled)
 
 
 async def _run_worker(settings: Settings) -> None:
@@ -105,6 +111,22 @@ async def test_the_job_removes_only_this_user_s_connection(
         status=HevyStatus.DISCONNECTING,
     )
     await connect_hevy(sessionmaker, cipher, carol.id, hevy_user_id=accounts[2], key="k3")
+    # Each has a link to a built-in and one to an exercise the template sync made (P9.13).
+    bench = await builtin_id(sessionmaker, "bench-press")
+    made = {}
+    for user in (alice, bob, carol):
+        made[user.id] = await own_exercise(sessionmaker, user.id, f"hevy-own-{user.id}", "Made")
+        await link_template(
+            sessionmaker, user.id, "79D0BB3A", origin=LinkOrigin.BUILTIN, exercise_id=bench
+        )
+        await link_template(
+            sessionmaker,
+            user.id,
+            f"own-{user.id}",
+            origin=LinkOrigin.CREATED,
+            exercise_id=made[user.id],
+        )
+    others = {user.id: await links_of(sessionmaker, user.id) for user in (bob, carol)}
     async with signed_in(app, alice) as api:
         assert (await api.delete(PATH)).status_code == 202
 
@@ -114,6 +136,10 @@ async def test_the_job_removes_only_this_user_s_connection(
     assert await hevy_rows(sessionmaker, alice.id) == (0, 0)
     assert await hevy_rows(sessionmaker, bob.id) == (1, 0)  # its own job will remove it
     assert await hevy_rows(sessionmaker, carol.id) == (1, 1)
+    # The links go with the connection; the exercise the sync made stays the user's (A7).
+    assert await links_of(sessionmaker, alice.id) == {}
+    assert [e["id"] for e in await exercises_of(sessionmaker, alice.id)] == [made[alice.id]]
+    assert {user.id: await links_of(sessionmaker, user.id) for user in (bob, carol)} == others
     others = await connection_of(sessionmaker, carol.id)
     assert others is not None
     assert others.status == "active"

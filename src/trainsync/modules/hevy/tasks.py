@@ -5,29 +5,127 @@ import `modules/sync`, where the Strava jobs' context lives.
 """
 
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from arq import Retry, cron
 from arq.worker import func
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from trainsync.core.clock import Clock
+from trainsync.core.jobs import JobQueue
 from trainsync.core.logging import get_logger, job_log_context
-from trainsync.modules.hevy.access import HevyAccess
+from trainsync.integrations.hevy.errors import HevyCircuitOpen, HevyRateLimited, HevyUnavailable
+from trainsync.modules.hevy.access import HevyAccess, HevyPausedError
 from trainsync.modules.hevy.repository import HevyConnectionRepository
+from trainsync.modules.hevy.templates import connections_due, read_templates, store_templates
 
 log = get_logger(__name__)
 
 HEVY_CTX_KEY = "trainsync_hevy"
+# Deferrals count as tries (arq `Retry`); a job that keeps being deferred ends, and the daily run
+# tries again.
+TEMPLATE_SYNC_MAX_TRIES = 5
+# A second after the rate-limit window or the breaker opens again.
+RETRY_MARGIN = timedelta(seconds=1)
+# Hevy did not answer after the client's retries.
+UNAVAILABLE_DEFER = timedelta(seconds=60)
 
 
 @dataclass(frozen=True, slots=True)
 class HevyDeps:
     sessionmaker: async_sessionmaker[AsyncSession]
     access: HevyAccess
+    clock: Clock
+    queue: JobQueue
+    enabled: bool
 
 
 def hevy_deps(ctx: dict[str, Any]) -> HevyDeps:
     deps: HevyDeps = ctx[HEVY_CTX_KEY]
     return deps
+
+
+async def hevy_sync_templates(ctx: dict[str, Any], user_id: int) -> str:
+    """Link the user's Hevy exercise templates (P9.13; ADR 0040, "Exercise links, in detail"),
+    queued by `PUT /v1/me/hevy` and by the daily run.
+
+    Outcome: synced / paused (no call made, or Hevy refused the key: nothing is written and the
+    next `PUT /v1/me/hevy` queues it again) / skipped (the user disconnected before the write).
+    A rate limit, the open breaker or an outage defers the job through arq's `Retry`, bounded by
+    `max_tries`, as the Strava syncs do."""
+    deps = hevy_deps(ctx)
+    with job_log_context(ctx, "hevy_sync_templates", user_id=user_id):
+        try:
+            found = await read_templates(deps.access, user_id)
+        except HevyPausedError:
+            log.info("hevy_templates_paused", user_id=user_id)
+            return "paused"
+        except (HevyRateLimited, HevyCircuitOpen, HevyUnavailable) as exc:
+            now = deps.clock()
+            defer = _defer(exc, now)
+            log.info(
+                "hevy_templates_deferred",
+                user_id=user_id,
+                error=type(exc).__name__,
+                resume_at=(now + defer).isoformat(),
+            )
+            raise Retry(defer=defer) from None
+        stored = await store_templates(deps.sessionmaker, user_id, found.templates, deps.clock())
+        if stored is None:
+            log.info("hevy_templates_skipped", user_id=user_id)
+            return "skipped"
+        log.info(
+            "hevy_templates_synced",
+            user_id=user_id,
+            pages=found.pages,
+            templates=len(found.templates),
+            added=stored.added,
+            refreshed=stored.refreshed,
+            created=stored.created,
+            untracked=stored.untracked,
+            pending=stored.pending,
+        )
+        return "synced"
+
+
+def _defer(exc: HevyRateLimited | HevyCircuitOpen | HevyUnavailable, now: datetime) -> timedelta:
+    """Until the window or the breaker opens again, a second later; a fixed wait after an
+    outage."""
+    if isinstance(exc, HevyRateLimited | HevyCircuitOpen):
+        return max(exc.retry_at - now, timedelta(0)) + RETRY_MARGIN
+    return UNAVAILABLE_DEFER
+
+
+async def schedule_hevy_templates(ctx: dict[str, Any]) -> int:
+    """Hourly at minute 41: queue the template sync for the `active` connections of this hour's
+    bucket (`user_id % 24`, UTC), so each connected user is synced once a day, spread over the
+    day (P9.13, Q9). Nothing while Hevy is off. Answers how many jobs were queued; a user whose
+    job is still queued counts as none."""
+    deps = hevy_deps(ctx)
+    if not deps.enabled:
+        return 0
+    with job_log_context(ctx, "schedule_hevy_templates"):
+        hour = deps.clock().astimezone(UTC).hour
+        queued = 0
+        for user_id in await connections_due(deps.sessionmaker, hour):
+            queued += await deps.queue.enqueue_hevy_sync_templates(user_id)
+        log.info("hevy_templates_scheduled", hour=hour, users=queued)
+        return queued
+
+
+# No kept result: arq refuses a job id while its result is kept, and a new key or the next day's
+# run must be able to queue the sync again at once.
+hevy_sync_templates_job = func(
+    hevy_sync_templates,
+    name="hevy_sync_templates",
+    max_tries=TEMPLATE_SYNC_MAX_TRIES,
+    keep_result=0,
+)
+# Minute 41 is no multiple of five, so it never fires with the five-minute crons.
+hevy_templates_cron = cron(
+    schedule_hevy_templates, name="schedule_hevy_templates", minute={41}, run_at_startup=False
+)
 
 
 async def hevy_disconnect(ctx: dict[str, Any], user_id: int) -> str:

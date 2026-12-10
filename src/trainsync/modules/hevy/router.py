@@ -1,4 +1,5 @@
-"""`/v1/me/hevy`: connect Hevy with a personal API key, read the connection, disconnect (ADR 0040).
+"""`/v1/me/hevy`: connect Hevy with a personal API key, read the connection, disconnect, and
+list and change the exercise links (ADR 0040).
 
 The routes are registered whether Hevy is on or off, so the API document always lists them;
 while `HEVY_ENABLED` is false each answers 404, as if it did not exist.
@@ -7,8 +8,9 @@ while `HEVY_ENABLED` is false each answers 404, as if it did not exist.
 import math
 from collections.abc import Callable, Coroutine
 from datetime import datetime
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
@@ -32,6 +34,11 @@ from trainsync.integrations.hevy.errors import (
 )
 from trainsync.modules.auth.dependencies import CurrentUser
 from trainsync.modules.hevy.dependencies import HevyDep
+from trainsync.modules.hevy.link_repository import (
+    ExerciseNotFoundError,
+    HevyExerciseLinkRepository,
+    LinkState,
+)
 from trainsync.modules.hevy.models import HevyStatus
 from trainsync.modules.hevy.repository import (
     HevyAccountDiffersError,
@@ -43,18 +50,29 @@ from trainsync.modules.hevy.schemas import (
     ACCOUNT_DIFFERS,
     ACCOUNT_TAKEN,
     DISCONNECTING,
+    EXERCISE_NOT_FOUND,
     INVALID_KEY,
     INVALID_REQUEST,
+    LINK_NOT_FOUND,
     NOT_CONNECTED,
     UNAVAILABLE,
     HevyConnectionOut,
     HevyDisconnectOut,
+    HevyExerciseLinkIn,
+    HevyExerciseLinkOut,
+    HevyExerciseLinkPage,
     HevyKeyIn,
 )
 
 log = get_logger(__name__)
 
 KEY_MAX_LENGTH = 256
+# A page of exercise links: several hundred per user (Hevy's library has 451 built-in templates).
+LINKS_PAGE_DEFAULT = 100
+LINKS_PAGE_MAX = 500
+# Longer than any Hevy template id (8 characters, or a 36-character UUID); also the cursor's cap,
+# since the cursor is the last template id of the page before.
+TEMPLATE_ID_MAX_LENGTH = 64
 # Hevy is out of reach for a while (the client's `hevy_call` line or the breaker has said why):
 # `info` here. Any other failure is a permanent one that nobody else reports: `error`.
 _PASSING = (HevyUnavailable, HevyRateLimited, HevyCircuitOpen)
@@ -117,9 +135,10 @@ router = APIRouter(
     "",
     summary="Connect Hevy with my API key",
     description=(
-        "Checks the key with Hevy (`GET /v1/user/info`), then stores it encrypted and queues the "
-        "first import of your workouts unless it has finished. Saving a new key for the same "
-        "Hevy account keeps your data and sync state, and an `invalid` connection is `active` "
+        "Checks the key with Hevy (`GET /v1/user/info`), then stores it encrypted, queues the "
+        "first import of your workouts unless it has finished, and queues a sync of your Hevy "
+        "exercise templates into exercise links. Saving a new key for the same Hevy account "
+        "keeps your data, your links and the sync state, and an `invalid` connection is `active` "
         "again. `201` for a new connection, `200` for a new key of the existing one."
     ),
     response_model=HevyConnectionOut,
@@ -184,6 +203,7 @@ async def connect(
             saved, created = await HevyConnectionRepository(session, user_id).connect(
                 account.id, account.username, cipher.encrypt(key.get_secret_value()), clock()
             )
+            links = await HevyExerciseLinkRepository(session, user_id).counts()
     except HevyAccountTakenError:
         raise _refused(user_id, status.HTTP_409_CONFLICT, ACCOUNT_TAKEN) from None
     except HevyAccountDiffersError:
@@ -192,23 +212,35 @@ async def connect(
         raise _refused(user_id, status.HTTP_409_CONFLICT, DISCONNECTING) from None
     # The first import until it has finished (P9.14); its job id keeps one in the queue.
     enqueued = saved.backfill_finished_at is None and await queue.enqueue_hevy_backfill(user_id)
-    log.info("hevy_connected", user_id=user_id, created=created, backfill_enqueued=enqueued)
+    # The template sync every time: a sync that paused on a refused key resumes (P9.13, A13).
+    templates = await queue.enqueue_hevy_sync_templates(user_id)
+    log.info(
+        "hevy_connected",
+        user_id=user_id,
+        created=created,
+        backfill_enqueued=enqueued,
+        templates_enqueued=templates,
+    )
     response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
-    return HevyConnectionOut.of(saved)
+    return HevyConnectionOut.of(saved, links)
 
 
 @router.get(
     "",
     summary="My Hevy connection",
-    description="The connection's status, the last sync and the import progress; never the key.",
+    description=(
+        "The connection's status, the last sync, the import progress and how your Hevy exercise "
+        "templates are linked; never the key."
+    ),
     response_model=HevyConnectionOut,
 )
 async def connection(principal: CurrentUser, sessionmaker: SessionmakerDep) -> HevyConnectionOut:
     async with sessionmaker() as session:
         found = await HevyConnectionRepository(session, principal.user_id).get()
-    if found is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, NOT_CONNECTED)
-    return HevyConnectionOut.of(found)
+        if found is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, NOT_CONNECTED)
+        links = await HevyExerciseLinkRepository(session, principal.user_id).counts()
+    return HevyConnectionOut.of(found, links)
 
 
 @router.delete(
@@ -234,6 +266,131 @@ async def disconnect(
     enqueued = await queue.enqueue_hevy_disconnect(user_id)
     log.info("hevy_disconnect_requested", user_id=user_id, disconnect_enqueued=enqueued)
     return HevyDisconnectOut(status="disconnecting", deleted_at_hevy=False)
+
+
+@router.get(
+    "/exercises",
+    summary="My Hevy exercise links",
+    description=(
+        "Each of your Hevy exercise templates and the trainsync exercise it stands for, ordered "
+        "by Hevy's template id and keyset-paginated: pass `next_cursor` back as `cursor`. "
+        "`state`: `all`; `created`, the exercises the sync made for your own templates; "
+        "`untracked`, no trainsync exercise and none to come; `pending`, made when a workout "
+        "first uses the template. Answers while the connection is `disconnecting` too, until the "
+        "worker has removed the links."
+    ),
+    response_model=HevyExerciseLinkPage,
+    responses={
+        422: error(
+            "`state` is not one of `all`, `created`, `untracked`, `pending`, `limit` is not 1 to "
+            "500, or `cursor` is longer than 64 characters (`invalid_request`)",
+            INVALID_REQUEST,
+        ),
+    },
+)
+async def exercise_links(
+    principal: CurrentUser,
+    sessionmaker: SessionmakerDep,
+    state: Annotated[LinkState, Query(description="Which links to list")] = "all",
+    limit: Annotated[int, Query(ge=1, le=LINKS_PAGE_MAX)] = LINKS_PAGE_DEFAULT,
+    cursor: Annotated[
+        str | None,
+        Query(max_length=TEMPLATE_ID_MAX_LENGTH, description="`next_cursor` of the previous page"),
+    ] = None,
+) -> HevyExerciseLinkPage:
+    async with sessionmaker() as session:
+        if await HevyConnectionRepository(session, principal.user_id).get() is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, NOT_CONNECTED)
+        items, next_cursor = await HevyExerciseLinkRepository(session, principal.user_id).page(
+            state, limit, cursor
+        )
+    return HevyExerciseLinkPage(
+        items=[HevyExerciseLinkOut.of(item) for item in items], next_cursor=next_cursor
+    )
+
+
+@router.put(
+    "/exercises/{template_id}",
+    summary="Link a Hevy exercise to a trainsync exercise",
+    description=(
+        "Links one of your Hevy exercise templates to a built-in exercise or one of your own, or "
+        'marks it "not tracked" with `null`. The link\'s `origin` becomes `manual`, and later '
+        "syncs keep your choice. Your Hevy workouts with this template are then projected again "
+        "in the background. Sending the same exercise again answers the same."
+    ),
+    response_model=HevyExerciseLinkOut,
+    responses={
+        200: {"description": "The link as it is now"},
+        400: error(
+            "The exercise is neither a built-in exercise nor one of yours (`exercise_not_found`)",
+            EXERCISE_NOT_FOUND,
+        ),
+        404: error(
+            "Hevy is off on this server (`Not Found`), you have no Hevy connection "
+            "(`hevy_not_connected`), or you have no link for this template id "
+            "(`hevy_link_not_found`)",
+            LINK_NOT_FOUND,
+        ),
+        409: error(
+            "Your connection is being removed (`hevy_disconnecting`)",
+            DISCONNECTING,
+        ),
+        422: error(
+            'The body is not `{"exercise_id": <integer or null>}`, or the template id is longer '
+            "than 64 characters (`invalid_request`); the answer never repeats what was sent",
+            INVALID_REQUEST,
+        ),
+    },
+)
+async def relink_exercise(
+    template_id: Annotated[
+        str,
+        Path(
+            max_length=TEMPLATE_ID_MAX_LENGTH,
+            description="Hevy's template id, as the link list has it",
+            examples=["79D0BB3A"],
+        ),
+    ],
+    body: HevyExerciseLinkIn,
+    principal: CurrentUser,
+    sessionmaker: SessionmakerDep,
+    queue: JobQueueDep,
+    clock: ClockDep,
+) -> HevyExerciseLinkOut:
+    user_id = principal.user_id
+    async with sessionmaker.begin() as session:
+        connections = HevyConnectionRepository(session, user_id)
+        # Held until the commit, so a disconnect cannot remove the link while it changes.
+        if not await connections.lock_live():
+            if await connections.get() is None:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, NOT_CONNECTED)
+            raise _relink_refused(user_id, status.HTTP_409_CONFLICT, DISCONNECTING)
+        links = HevyExerciseLinkRepository(session, user_id)
+        try:
+            link = await links.relink(template_id, body.exercise_id, clock())
+        except ExerciseNotFoundError:
+            raise _relink_refused(
+                user_id, status.HTTP_400_BAD_REQUEST, EXERCISE_NOT_FOUND
+            ) from None
+        if link is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, LINK_NOT_FOUND)
+    # After the commit, so the re-projection reads the new link (P9.14). Every change has its own
+    # job: the link's new `updated_at` is in the job id.
+    enqueued = await queue.enqueue_hevy_reproject(user_id, template_id, link.updated_at)
+    log.info(
+        "hevy_exercise_relinked",
+        user_id=user_id,
+        hevy_template_id=template_id,
+        exercise_id=link.exercise_id,
+        reproject_enqueued=enqueued,
+    )
+    return HevyExerciseLinkOut.of(link)
+
+
+def _relink_refused(user_id: int, status_code: int, outcome: str) -> HTTPException:
+    """A refused re-link: the caller's request cannot be done (an `info` line)."""
+    log.info("hevy_exercise_relink_refused", user_id=user_id, status=status_code, outcome=outcome)
+    return HTTPException(status_code, outcome)
 
 
 def _refused(user_id: int, status_code: int, outcome: str) -> HTTPException:

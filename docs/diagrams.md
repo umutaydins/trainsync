@@ -83,6 +83,7 @@ flowchart LR
             principal["CurrentUser<br/>Bearer · API key · service key + X-Acting-User"]
             hooks["webhooks router<br/>/webhooks/strava"]
             read["read API<br/>/v1/* · /v1/stats progress (ADR 0038)"]
+            hevyr["hevy router<br/>/v1/me/hevy · /v1/me/hevy/exercises"]
             ops["health + /metrics"]
         end
 
@@ -96,6 +97,8 @@ flowchart LR
             purge["purge_user"]
             digest["digest_tick<br/>(cron 5 min)"]
             notifier["Notifier<br/>TelegramNotifier · NullNotifier"]
+            hjobs["hevy_sync_templates · hevy_disconnect<br/>schedule_hevy_templates (cron :41)"]
+            haccess["HevyAccess<br/>the user's key, active only"]
         end
 
         subgraph sc["strava package"]
@@ -105,7 +108,7 @@ flowchart LR
             breaker["CircuitBreaker"]
         end
 
-        subgraph hc["hevy package (P9.11; no caller before P9.12)"]
+        subgraph hc["hevy package (P9.11)"]
             hclient["HevyClient<br/>API key per call"]
             hbudget["HevyBudget<br/>5-minute window"]
             hbreaker["CircuitBreaker (hevy)"]
@@ -139,6 +142,13 @@ flowchart LR
     hbudget -- "usage, closed window" --> redis
     hbreaker -- "state (hevy:breaker:)" --> redis
     hclient -- "HTTPS (httpx), api-key" --> hevyapi
+    principal --> hevyr
+    hevyr -- "check the key at connect" --> hclient
+    hevyr -- "connections, keys, links" --> pg
+    hevyr -- "enqueue template sync, re-projection" --> redis
+    hjobs --> haccess
+    haccess -- "exercise templates" --> hclient
+    hjobs -- "links, exercises" --> pg
     worker -- "upsert" --> pg
     read -- "SELECT" --> pg
     read -- "stats cache (data version key)" --> redis
@@ -589,9 +599,14 @@ erDiagram
 erDiagram
     users ||--o| hevy_connections : "connects (P9.12)"
     hevy_connections ||--o| hevy_api_keys : "holds the key"
+    hevy_connections ||--o{ hevy_exercise_links : "links templates (P9.13)"
+    exercises |o--o{ hevy_exercise_links : "stands for"
 
     users {
         bigint id PK
+    }
+    exercises {
+        int id PK
     }
     hevy_connections {
         bigint user_id PK, FK
@@ -613,10 +628,25 @@ erDiagram
         bytea api_key_enc "Fernet"
         bytea webhook_secret_hash UK "nullable, P9.15"
     }
+    hevy_exercise_links {
+        bigint user_id PK, FK "to hevy_connections, cascade"
+        text hevy_template_id PK "8 characters or a UUID"
+        int exercise_id FK "nullable, checked at commit"
+        text hevy_title
+        text hevy_type "as Hevy sends it"
+        text hevy_primary_muscle "nullable"
+        text_array hevy_secondary_muscles
+        text hevy_equipment "nullable"
+        varchar origin "builtin | created | untracked | pending | manual"
+        timestamptz updated_at
+    }
 ```
 
 `hevy_api_keys` is a secret table: never exported or logged. `DELETE /v1/me/hevy` and account
 deletion delete its row at once; `hevy_disconnect` or the purge's cascade removes the connection.
+`hevy_exercise_links` go with the connection; the exercises they made stay the user's. The key to
+`exercises` is checked at commit, so the purge's one `DELETE FROM users` passes although it
+removes the user's exercises a cascade level before the links (ADR 0040).
 
 ## 4. Class diagram — core modules
 
@@ -982,6 +1012,7 @@ sequenceDiagram
         API-->>U: 409 hevy_account_taken / hevy_account_differs, rolled back
     end
     API->>Q: enqueue hevy_backfill while the first import has not finished (job id hevy-backfill:{user_id})
+    API->>Q: enqueue hevy_sync_templates every time (job id hevy-templates:{user_id}, P9.13)
     API-->>U: 201 new / 200 new key, the connection without the key
 ```
 
@@ -1767,6 +1798,7 @@ flowchart TB
     sync --> strava
     strava --> auth
     hevy --> auth
+    hevy --> training
   end
   subgraph I["integrations"]
     direction LR

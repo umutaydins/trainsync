@@ -56,8 +56,8 @@ periods with the ones before, in their own time zone (ADR 0038).
   Hevy. Each call takes the user's API key; the client keeps none. Shared 5-minute request budget
   in Redis, retries and its own circuit breaker, both shared with the Strava client through
   `integrations/resilience/`. The API checks a key with it at connect (P9.12). The worker builds
-  it too; its Hevy jobs, from P9.13 on, are to call it only through `HevyAccess`
-  (`modules/hevy/access.py`, built in P9.12).
+  it too; its Hevy jobs call it only through `HevyAccess` (`modules/hevy/access.py`, P9.12),
+  from P9.13 on the template sync (flow 1c).
 - **fake_strava**: a small FastAPI app that mimics the endpoints we use, with configurable
   latency, error rate and rate-limit headers. Used for local dev, integration tests and load tests.
 - **fake_hevy**: the same for the Hevy endpoints the client uses: accounts by API key, an events
@@ -88,6 +88,7 @@ flowchart TB
     activities -.tables.-> strava
     strava --> auth
     hevy --> auth
+    hevy --> training
   end
   subgraph integrations["integrations/ — outbound clients only"]
     stravaClient["strava"]
@@ -116,7 +117,7 @@ flowchart TB
 | `modules/strava/` | OAuth routes bound to the signed-in user, athletes, encrypted tokens, `TokenManager`, `/v1/me/strava` | `auth`, `core`, `integrations` |
 | `modules/activities/` | activity upserts, reads, `/v1/activities` | `strava` tables |
 | `modules/sync/` | backfill, incremental, webhook intake/processing/retry, deauthorization, `/v1/sync/status` | `activities`, `strava` |
-| `modules/hevy/` | the Hevy connection per user (ADR 0040): connection and encrypted key, `/v1/me/hevy`, the `hevy_disconnect` job, `HevyAccess` (the one way a job calls Hevy for a user) (P9.12) | `auth`, `core`, `integrations`; by its layer `training`, `activities`, `strava`; never `sync` |
+| `modules/hevy/` | the Hevy connection per user (ADR 0040): connection and encrypted key, `/v1/me/hevy`, the `hevy_disconnect` job, `HevyAccess` (the one way a job calls Hevy for a user) (P9.12); the exercise links (`/v1/me/hevy/exercises`), the committed map of Hevy's built-in templates (`builtin_map.json`), the muscle and equipment tables (`mapping.py`), the `hevy_sync_templates` job and its daily cron, `template_for` and `resolve` (P9.13) | `auth`, `core`, `integrations`; by its layer `training` (exercises: `ExerciseRepository.ensure_custom`), `activities`, `strava`; never `sync` |
 | `modules/training/` | exercises, programs, workouts, sets, generator, progression, plates, `/v1/training` | `activities` |
 | `modules/checkin/` | daily check-ins, streaks, `/v1/checkins` | `training` |
 | `modules/nutrition/` | foods, logs, energy balance, free sugar, `/v1/nutrition` | `training`, `activities` |
@@ -234,12 +235,13 @@ Strava and sync:
 Indexes: `activities (athlete_id, start_date desc)`, `activities (athlete_id, sport_type, start_date)`,
 `activities (user_id, start_date desc)`, `webhook_events (status, received_at)`.
 
-Hevy (Phase 9, ADR 0040, migration 0020; P9.12):
+Hevy (Phase 9, ADR 0040, migration 0020; P9.12; migration 0021: P9.13):
 
 | Table | Key columns | Notes |
 |---|---|---|
 | `hevy_connections` | `user_id` (PK, FK `users` cascade), `hevy_user_id` (text, unique), `username`, `status` (`active` / `invalid` / `disconnecting`), `push_routines` (default false), `connected_at`, `backfill_started_at`, `backfill_cursor` (jsonb), `backfill_finished_at`, `events_since`, `last_synced_at`, `last_webhook_at`, `last_error` | one connection per user and one user per Hevy account; `invalid` after Hevy refused the stored key (`last_error` a fixed code such as `invalid_key`), `disconnecting` while `hevy_disconnect` runs; exported with the user's data. The sync columns and `push_routines` are written by P9.14 and P9.17 |
 | `hevy_api_keys` | `user_id` (PK, FK `hevy_connections` cascade), `api_key_enc` (Fernet, `TokenCipher`), `webhook_secret_hash` (SHA-256, unique, nullable; P9.15) | a secret table: never exported, never logged; deleted at once by `DELETE /v1/me/hevy` and by account deletion |
+| `hevy_exercise_links` | PK (`user_id`, `hevy_template_id`); `user_id` FK `hevy_connections` cascade; `exercise_id` (nullable, FK `exercises`, no action, `DEFERRABLE INITIALLY DEFERRED`), `hevy_title`, `hevy_type` (text, as Hevy sends it, no check), `hevy_primary_muscle`, `hevy_secondary_muscles` (text[]), `hevy_equipment`, `origin` (`builtin` / `created` / `untracked` / `pending` / `manual`), `updated_at`; index (`user_id`, `exercise_id`) | one per user and Hevy template (flow 1c); a check ties `origin` to `exercise_id` (`builtin` and `created` have one, `untracked` and `pending` none, `manual` either). It hangs on the connection, not on `users` (ADR 0040), so it goes with the connection, and the purge reaches it through `users → hevy_connections`. A linked exercise cannot be deleted, but that key is checked at commit: the purge's one `DELETE FROM users` removes the user's exercises a cascade level before the links, and a key checked with the statement would refuse it. Exported with the user's data |
 
 Training (Phase 6, per user since Phase 8, no `athlete_id`; every table below has `user_id`):
 
@@ -353,17 +355,56 @@ body FastAPI refuses is answered `422 invalid_request` without the refused value
    hevy_account_taken` (the unique index decides two requests at once); another Hevy account of
    the same user → `409 hevy_account_differs`: disconnect first. `201` new, `200` new key.
 3. After the commit, `hevy_backfill` (P9.14) is queued while the first import has not finished;
-   its job id `hevy-backfill:{user_id}` keeps one in the queue.
+   its job id `hevy-backfill:{user_id}` keeps one in the queue. The template sync
+   `hevy_sync_templates` (flow 1c) is queued after every `201` and `200`, so a sync that paused on
+   a refused key resumes with the new one.
 4. `DELETE /v1/me/hevy`: one transaction sets `disconnecting` and deletes the key, so no call can
    be made any more; then `hevy_disconnect` is queued (`202`, again while `disconnecting`). The
-   job deletes the connection (and, from P9.13 on, the user's Hevy rows); it calls nothing at
-   Hevy, runs also while Hevy is off, and keeps no result, so a later disconnect can be queued at
-   once. Nothing is deleted in the Hevy account. Account deletion (`DELETE /v1/me`) does step 4's
-   transaction without the job; the purge's cascade removes the rows.
+   job deletes the connection, and with it the exercise links (cascade); the exercises the links
+   made stay the user's (ADR 0040, "Leaving"). Later tasks add the user's other Hevy rows. It
+   calls nothing at Hevy, runs also while Hevy is off, and keeps no result, so a later disconnect
+   can be queued at once. Nothing is deleted in the Hevy account. Account deletion
+   (`DELETE /v1/me`) does step 4's transaction without the job; the purge's cascade removes the
+   rows.
 5. Jobs call Hevy for a user only through `HevyAccess.call` (`modules/hevy/access.py`): no call
    while Hevy is off or the connection is not `active`; Hevy 401 → `status=invalid`,
    `last_error=invalid_key` (unless a new key was saved meanwhile) and `HevyPausedError`, which
    pauses only that user. Saving a new key makes the connection `active` again.
+
+### 1c. Hevy exercise links (P9.13, ADR 0040, "Exercise links, in detail")
+Hevy names an exercise by template id; each user's `hevy_exercise_links` say which trainsync
+exercise a template stands for.
+1. `hevy_sync_templates(user_id)` runs after every `PUT /v1/me/hevy` and once a day: the cron
+   `schedule_hevy_templates` runs hourly at minute 41 and queues the `active` connections with
+   `user_id % 24` equal to the hour (UTC). Nothing while Hevy is off. Job id
+   `hevy-templates:{user_id}`, no kept result.
+2. The job reads every page of `GET /v1/exercise_templates` through `HevyAccess`, at low priority,
+   no session open (at most 20 pages of 100). `HevyPausedError` → `paused`, nothing written; a
+   rate limit or the open breaker → arq `Retry` until the window or the breaker opens again, an
+   outage → `Retry` after 60 s, at most 5 tries.
+3. One transaction holds the connection `FOR SHARE` while it is not `disconnecting` (else
+   `skipped`, nothing written) and writes one link for each template without one: in the
+   committed map (`modules/hevy/builtin_map.json`, 65 of Hevy's built-in templates, keyed by
+   template id) → `builtin`, on the built-in exercise; a primary muscle group without a
+   counterpart (`cardio`, `neck`, `full_body`, `other`) → `untracked`; the user's own template →
+   `created`, with a custom exercise made at once (`hevy-<template id>` as slug, the Hevy title
+   as name, muscles and equipment through `modules/hevy/mapping.py`); any other built-in template
+   → `pending`. A link that exists only gets Hevy's title, type, muscles and equipment refreshed,
+   and only when they changed; never its `origin` or its exercise. A template gone from the list
+   keeps its link. Two runs at once end in the same rows (the primary key and
+   `uq_exercises_user_slug` decide).
+4. `GET /v1/me/hevy/exercises?state=all|created|untracked|pending` lists the caller's links,
+   keyset-paginated by template id; `GET /v1/me/hevy` counts them (`exercise_links`).
+5. `PUT /v1/me/hevy/exercises/{template_id} {exercise_id | null}`: a built-in exercise or one of
+   the caller's, or "not tracked"; another user's answers like a missing one (`400
+   exercise_not_found`). The link becomes `manual`; after the commit `hevy_reproject(user_id,
+   template_id)` (P9.14) is queued with the link's new `updated_at` in its job id, so every
+   change gets its own run.
+6. `HevyExerciseLinkRepository.resolve` (for P9.14) makes the exercise of a `pending` link when a
+   workout first uses its template and turns it `created`; a re-link made meanwhile wins.
+   `template_for(exercise_id)` (for P9.17) answers the user's link (`manual`, then `builtin`,
+   then `created`), else the map's template of a built-in exercise unless the user linked that
+   template elsewhere, else none.
 
 ### 2. Token refresh
 - Before each Strava call: if `expires_at - 5 min < now`, refresh.

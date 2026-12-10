@@ -30,6 +30,7 @@ from tests.support.hevy_connections import (
     key_of,
     queued,
 )
+from tests.support.hevy_links import job_ctx
 from trainsync.core.crypto import TokenCipher
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.api.app import create_app
@@ -38,7 +39,7 @@ from trainsync.integrations.hevy.client import HevyClient
 from trainsync.modules.hevy.access import HevyAccess, HevyPausedError
 from trainsync.modules.hevy.dependencies import get_hevy_client
 from trainsync.modules.hevy.models import HevyConnection, HevyStatus
-from trainsync.modules.hevy.tasks import HEVY_CTX_KEY, HevyDeps, hevy_disconnect
+from trainsync.modules.hevy.tasks import hevy_disconnect
 
 PATH = "/v1/me/hevy"
 NOW = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
@@ -51,13 +52,26 @@ CONNECTION_FIELDS = {
     "last_error",
     "backfill_started_at",
     "backfill_finished_at",
+    "exercise_links",
 }
+NO_LINKS = {"total": 0, "created": 0, "untracked": 0, "pending": 0}
 # A value no answer and no log line may ever show.
 SECRET = "hevy-key-that-must-never-come-back"
 
 
 def _key(value: object) -> dict[str, object]:
     return {"api_key": value}
+
+
+def _connect_jobs(
+    user_id: int, *, backfill: bool = True
+) -> list[tuple[str, tuple[object, ...], str]]:
+    """What `PUT /v1/me/hevy` queues: the first import until it has finished, and the template
+    sync every time (P9.13, A13); sorted, as `sorted(await queued(app))` compares them."""
+    jobs = [("hevy_sync_templates", (user_id,), f"hevy-templates:{user_id}")]
+    if backfill:
+        jobs.append(("hevy_backfill", (user_id,), f"hevy-backfill:{user_id}"))
+    return sorted(jobs)
 
 
 async def _hevy_down(fake_hevy_client: httpx.AsyncClient, down: bool = True) -> None:
@@ -88,11 +102,12 @@ async def test_a_valid_key_connects_stores_both_rows_and_queues_one_import(
     )
     assert body["backfill_started_at"] is None
     assert body["backfill_finished_at"] is None
+    assert body["exercise_links"] == NO_LINKS
     assert await hevy_rows(sessionmaker, alice.id) == (1, 1)
     connection = await connection_of(sessionmaker, alice.id)
     assert connection is not None
     assert connection.hevy_user_id == account.id
-    assert await queued(app) == [("hevy_backfill", (alice.id,), f"hevy-backfill:{alice.id}")]
+    assert sorted(await queued(app)) == _connect_jobs(alice.id)
 
 
 async def test_a_second_put_keeps_the_state_and_queues_no_second_import(
@@ -135,7 +150,7 @@ async def test_a_second_put_keeps_the_state_and_queues_no_second_import(
     assert stored is not None
     assert stored != first_key
     assert cipher.decrypt(stored) == KEY_1
-    assert await queued(app) == [("hevy_backfill", (alice.id,), f"hevy-backfill:{alice.id}")]
+    assert sorted(await queued(app)) == _connect_jobs(alice.id)
 
 
 async def test_no_import_is_queued_once_the_first_import_has_finished(
@@ -152,7 +167,8 @@ async def test_no_import_is_queued_once_the_first_import_has_finished(
         await redis.flushdb()  # the import ran and is gone from Redis
         again = await api.put(PATH, json=_key(KEY_1))
     assert again.status_code == 200, again.text
-    assert await queued(app) == []
+    # A new key always queues the template sync again (A13): a paused one resumes.
+    assert await queued(app) == _connect_jobs(alice.id, backfill=False)
 
 
 async def test_a_key_hevy_refuses_is_422_invalid_key_and_stores_nothing(
@@ -208,7 +224,7 @@ async def test_an_account_connected_by_another_user_is_409_and_stores_nothing(
     connection = await connection_of(sessionmaker, alice.id)
     assert connection is not None
     assert connection.status == "active"
-    assert await queued(app) == [("hevy_backfill", (alice.id,), f"hevy-backfill:{alice.id}")]
+    assert sorted(await queued(app)) == _connect_jobs(alice.id)
 
 
 async def test_two_users_connecting_one_account_at_once_one_wins(
@@ -226,7 +242,7 @@ async def test_two_users_connecting_one_account_at_once_one_wins(
     loser = bob if winner is alice else alice
     assert await hevy_rows(sessionmaker, winner.id) == (1, 1)
     assert await hevy_rows(sessionmaker, loser.id) == (0, 0)
-    assert [job[1] for job in await queued(app)] == [(winner.id,)]
+    assert sorted(await queued(app)) == _connect_jobs(winner.id)
 
 
 async def test_one_user_connecting_twice_at_once_keeps_one_row_and_one_import(
@@ -238,7 +254,7 @@ async def test_one_user_connecting_twice_at_once_keeps_one_row_and_one_import(
         )
     assert sorted(a.status_code for a in answers) == [200, 201], [a.text for a in answers]
     assert await hevy_rows(sessionmaker, alice.id) == (1, 1)
-    assert await queued(app) == [("hevy_backfill", (alice.id,), f"hevy-backfill:{alice.id}")]
+    assert sorted(await queued(app)) == _connect_jobs(alice.id)
 
 
 async def test_each_user_sees_only_their_own_connection(
@@ -549,7 +565,7 @@ async def test_no_log_line_holds_the_key(
     fake_hevy_client: httpx.AsyncClient,
 ) -> None:
     access = HevyAccess(sessionmaker, cipher, hevy_client, enabled=True)
-    ctx = {HEVY_CTX_KEY: HevyDeps(sessionmaker, access), "job_id": f"hevy-disconnect:{alice.id}"}
+    ctx = job_ctx(sessionmaker, cipher, hevy_client, f"hevy-disconnect:{alice.id}", access=access)
     with structlog.testing.capture_logs() as entries:
         async with signed_in(app, alice) as as_alice, signed_in(app, bob) as as_bob:
             assert (await as_alice.put(PATH, json=_key(KEY_1))).status_code == 201
@@ -574,7 +590,14 @@ async def test_no_log_line_holds_the_key(
     def at(level: str, event: str, **fields: object) -> None:
         assert _line(entries, event, **fields)["log_level"] == level
 
-    at("info", "hevy_connected", user_id=alice.id, created=True, backfill_enqueued=True)
+    at(
+        "info",
+        "hevy_connected",
+        user_id=alice.id,
+        created=True,
+        backfill_enqueued=True,
+        templates_enqueued=True,
+    )
     at("info", "hevy_connect_refused", user_id=alice.id, status=422, outcome="invalid_key")
     at("info", "hevy_connect_refused", user_id=bob.id, status=409, outcome="hevy_account_taken")
     # Hevy's own failure is the `hevy_call` warning of the client; this line only says what

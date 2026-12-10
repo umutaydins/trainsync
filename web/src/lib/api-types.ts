@@ -416,12 +416,12 @@ export interface paths {
         };
         /**
          * My Hevy connection
-         * @description The connection's status, the last sync and the import progress; never the key.
+         * @description The connection's status, the last sync, the import progress and how your Hevy exercise templates are linked; never the key.
          */
         get: operations["connection_v1_me_hevy_get"];
         /**
          * Connect Hevy with my API key
-         * @description Checks the key with Hevy (`GET /v1/user/info`), then stores it encrypted and queues the first import of your workouts unless it has finished. Saving a new key for the same Hevy account keeps your data and sync state, and an `invalid` connection is `active` again. `201` for a new connection, `200` for a new key of the existing one.
+         * @description Checks the key with Hevy (`GET /v1/user/info`), then stores it encrypted, queues the first import of your workouts unless it has finished, and queues a sync of your Hevy exercise templates into exercise links. Saving a new key for the same Hevy account keeps your data, your links and the sync state, and an `invalid` connection is `active` again. `201` for a new connection, `200` for a new key of the existing one.
          */
         put: operations["connect_v1_me_hevy_put"];
         post?: never;
@@ -430,6 +430,46 @@ export interface paths {
          * @description Deletes the key at once and marks the connection `disconnecting`; the worker then deletes your Hevy data here and the connection. Nothing is deleted in your Hevy account. Asking again while the connection is `disconnecting` answers the same.
          */
         delete: operations["disconnect_v1_me_hevy_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/hevy/exercises": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My Hevy exercise links
+         * @description Each of your Hevy exercise templates and the trainsync exercise it stands for, ordered by Hevy's template id and keyset-paginated: pass `next_cursor` back as `cursor`. `state`: `all`; `created`, the exercises the sync made for your own templates; `untracked`, no trainsync exercise and none to come; `pending`, made when a workout first uses the template. Answers while the connection is `disconnecting` too, until the worker has removed the links.
+         */
+        get: operations["exercise_links_v1_me_hevy_exercises_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/hevy/exercises/{template_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Link a Hevy exercise to a trainsync exercise
+         * @description Links one of your Hevy exercise templates to a built-in exercise or one of your own, or marks it "not tracked" with `null`. The link's `origin` becomes `manual`, and later syncs keep your choice. Your Hevy workouts with this template are then projected again in the background. Sending the same exercise again answers the same.
+         */
+        put: operations["relink_exercise_v1_me_hevy_exercises__template_id__put"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2821,6 +2861,12 @@ export interface components {
          *       "backfill_finished_at": "2026-12-09T08:04:30Z",
          *       "backfill_started_at": "2026-12-09T08:00:02Z",
          *       "connected_at": "2026-12-09T08:00:00Z",
+         *       "exercise_links": {
+         *         "created": 1,
+         *         "pending": 312,
+         *         "total": 452,
+         *         "untracked": 74
+         *       },
          *       "last_synced_at": "2026-12-09T08:15:00Z",
          *       "status": "active",
          *       "username": "lifter_1"
@@ -2842,6 +2888,8 @@ export interface components {
              * Format: date-time
              */
             connected_at: string;
+            /** @description Your exercise links; all zero until the first template sync has run */
+            exercise_links: components["schemas"]["HevyLinkCounts"];
             /**
              * Last Error
              * @description A fixed code, such as `invalid_key`
@@ -2882,6 +2930,109 @@ export interface components {
             status: "disconnecting";
         };
         /**
+         * HevyExerciseLinkIn
+         * @description The trainsync exercise a Hevy template stands for.
+         * @example {
+         *       "exercise_id": 20
+         *     }
+         * @example {}
+         */
+        HevyExerciseLinkIn: {
+            /**
+             * Exercise Id
+             * @description A built-in exercise or one of your own; `null` for "not tracked". Required: send `null` explicitly
+             */
+            exercise_id: number | null;
+        };
+        /**
+         * HevyExerciseLinkOut
+         * @description One Hevy exercise template of yours and the trainsync exercise it stands for.
+         * @example {
+         *       "exercise_id": 20,
+         *       "exercise_name": "Bench Press",
+         *       "hevy_template_id": "79D0BB3A",
+         *       "hevy_title": "Bench Press (Barbell)",
+         *       "hevy_type": "weight_reps",
+         *       "origin": "builtin",
+         *       "updated_at": "2026-12-10T08:00:05Z"
+         *     }
+         * @example {
+         *       "hevy_template_id": "AC1BB830",
+         *       "hevy_title": "Running",
+         *       "hevy_type": "distance_duration",
+         *       "origin": "untracked",
+         *       "updated_at": "2026-12-10T08:00:05Z"
+         *     }
+         */
+        HevyExerciseLinkOut: {
+            /**
+             * Exercise Id
+             * @description `null`: no trainsync exercise
+             */
+            exercise_id: number | null;
+            /**
+             * Exercise Name
+             * @description The exercise's name; `null` without one
+             */
+            exercise_name: string | null;
+            /**
+             * Hevy Template Id
+             * @description Hevy's template id: 8 characters for a built-in template, a UUID for yours
+             */
+            hevy_template_id: string;
+            /**
+             * Hevy Title
+             * @description The title as your Hevy template list has it
+             */
+            hevy_title: string;
+            /**
+             * Hevy Type
+             * @description How Hevy counts it, as Hevy sends it, e.g. `weight_reps`
+             */
+            hevy_type: string;
+            /** @description Who decided: `builtin` (trainsync's map of Hevy's library), `created` (the sync made an exercise for your own template), `untracked` (no counterpart here), `pending` (the exercise is made when a workout first uses the template), `manual` (you) */
+            origin: components["schemas"]["LinkOrigin"];
+            /**
+             * Updated At
+             * Format: date-time
+             * @description When the link or Hevy's values last changed
+             */
+            updated_at: string;
+        };
+        /**
+         * HevyExerciseLinkPage
+         * @description One page of your exercise links, ordered by `hevy_template_id`.
+         * @example {
+         *       "items": [
+         *         {
+         *           "exercise_id": 20,
+         *           "exercise_name": "Bench Press",
+         *           "hevy_template_id": "79D0BB3A",
+         *           "hevy_title": "Bench Press (Barbell)",
+         *           "hevy_type": "weight_reps",
+         *           "origin": "builtin",
+         *           "updated_at": "2026-12-10T08:00:05Z"
+         *         },
+         *         {
+         *           "hevy_template_id": "AC1BB830",
+         *           "hevy_title": "Running",
+         *           "hevy_type": "distance_duration",
+         *           "origin": "untracked",
+         *           "updated_at": "2026-12-10T08:00:05Z"
+         *         }
+         *       ]
+         *     }
+         */
+        HevyExerciseLinkPage: {
+            /** Items */
+            items: components["schemas"]["HevyExerciseLinkOut"][];
+            /**
+             * Next Cursor
+             * @description Pass as `cursor` for the next page; `null` on the last page
+             */
+            next_cursor: string | null;
+        };
+        /**
          * HevyKeyIn
          * @description Your Hevy API key.
          * @example {
@@ -2895,6 +3046,38 @@ export interface components {
              * @description Your personal Hevy API key (needs Hevy Pro). Surrounding white space is ignored. Stored encrypted and never shown again.
              */
             api_key: string;
+        };
+        /**
+         * HevyLinkCounts
+         * @description How your Hevy exercise templates are linked. `GET /v1/me/hevy/exercises` lists them.
+         * @example {
+         *       "created": 1,
+         *       "pending": 312,
+         *       "total": 452,
+         *       "untracked": 74
+         *     }
+         */
+        HevyLinkCounts: {
+            /**
+             * Created
+             * @description Linked to an exercise the sync made for you (`origin` `created`)
+             */
+            created: number;
+            /**
+             * Pending
+             * @description Built-in templates whose exercise is made when a workout first uses them
+             */
+            pending: number;
+            /**
+             * Total
+             * @description Every Hevy exercise template of yours that has a link
+             */
+            total: number;
+            /**
+             * Untracked
+             * @description Not tracked: no trainsync exercise and none to come, because the muscle group has no counterpart here or you chose "not tracked"
+             */
+            untracked: number;
         };
         /**
          * HevyStatus
@@ -3057,6 +3240,12 @@ export interface components {
             /** Code */
             code: string;
         };
+        /**
+         * LinkOrigin
+         * @description Who decided a link (ADR 0040, "Exercise links, in detail").
+         * @enum {string}
+         */
+        LinkOrigin: "builtin" | "created" | "untracked" | "pending" | "manual";
         /**
          * LinkStatus
          * @example {
@@ -7295,6 +7484,171 @@ export interface operations {
                 };
             };
             /** @description The request could not be read (`invalid_request`); the answer never repeats what was sent */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "invalid_request"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    exercise_links_v1_me_hevy_exercises_get: {
+        parameters: {
+            query?: {
+                /** @description Which links to list */
+                state?: "all" | "created" | "untracked" | "pending";
+                limit?: number;
+                /** @description `next_cursor` of the previous page */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HevyExerciseLinkPage"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Hevy is off on this server (`Not Found`), or you have no Hevy connection (`hevy_not_connected`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "hevy_not_connected"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description `state` is not one of `all`, `created`, `untracked`, `pending`, `limit` is not 1 to 500, or `cursor` is longer than 64 characters (`invalid_request`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "invalid_request"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    relink_exercise_v1_me_hevy_exercises__template_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Hevy's template id, as the link list has it */
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HevyExerciseLinkIn"];
+            };
+        };
+        responses: {
+            /** @description The link as it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HevyExerciseLinkOut"];
+                };
+            };
+            /** @description The exercise is neither a built-in exercise nor one of yours (`exercise_not_found`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "exercise_not_found"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Hevy is off on this server (`Not Found`), you have no Hevy connection (`hevy_not_connected`), or you have no link for this template id (`hevy_link_not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "hevy_link_not_found"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Your connection is being removed (`hevy_disconnecting`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "hevy_disconnecting"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description The body is not `{"exercise_id": <integer or null>}`, or the template id is longer than 64 characters (`invalid_request`); the answer never repeats what was sent */
             422: {
                 headers: {
                     [name: string]: unknown;

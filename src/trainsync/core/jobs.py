@@ -1,5 +1,6 @@
 """Enqueueing background jobs (arq). Job ids make repeated enqueues no-ops."""
 
+from datetime import UTC, datetime
 from typing import Protocol
 
 from arq.connections import ArqRedis, RedisSettings
@@ -19,6 +20,12 @@ class JobQueue(Protocol):
     async def enqueue_hevy_backfill(self, user_id: int) -> bool: ...
 
     async def enqueue_hevy_disconnect(self, user_id: int) -> bool: ...
+
+    async def enqueue_hevy_sync_templates(self, user_id: int) -> bool: ...
+
+    async def enqueue_hevy_reproject(
+        self, user_id: int, template_id: str | None, changed_at: datetime
+    ) -> bool: ...
 
 
 class CoachEvents(Protocol):
@@ -50,6 +57,17 @@ def hevy_backfill_job_id(user_id: int) -> str:
 
 def hevy_disconnect_job_id(user_id: int) -> str:
     return f"hevy-disconnect:{user_id}"
+
+
+def hevy_templates_job_id(user_id: int) -> str:
+    return f"hevy-templates:{user_id}"  # one id for the sync at connect and the daily run
+
+
+def hevy_reproject_job_id(user_id: int, template_id: str | None, changed_at: datetime) -> str:
+    """One id per change: arq refuses an id while that job is queued or running, so a fixed id
+    would drop a change made while the re-projection of the one before runs."""
+    stamp = changed_at.astimezone(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    return f"hevy-reproject:{user_id}:{template_id or '*'}:{stamp}"
 
 
 async def enqueue_new_activity_notification(pool: ArqRedis, strava_activity_id: int) -> bool:
@@ -103,6 +121,27 @@ class ArqJobQueue:
         one is already queued or running."""
         job = await self.pool.enqueue_job(
             "hevy_disconnect", user_id, _job_id=hevy_disconnect_job_id(user_id)
+        )
+        return job is not None
+
+    async def enqueue_hevy_sync_templates(self, user_id: int) -> bool:
+        """Link the user's Hevy exercise templates (P9.13). `False` while one is queued or
+        running."""
+        job = await self.pool.enqueue_job(
+            "hevy_sync_templates", user_id, _job_id=hevy_templates_job_id(user_id)
+        )
+        return job is not None
+
+    async def enqueue_hevy_reproject(
+        self, user_id: int, template_id: str | None, changed_at: datetime
+    ) -> bool:
+        """Rebuild the user's Hevy workouts with this template (all of them with `None`) from
+        what Hevy sent (P9.14), after a change at `changed_at`."""
+        job = await self.pool.enqueue_job(
+            "hevy_reproject",
+            user_id,
+            template_id,
+            _job_id=hevy_reproject_job_id(user_id, template_id, changed_at),
         )
         return job is not None
 
