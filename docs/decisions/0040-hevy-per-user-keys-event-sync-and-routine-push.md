@@ -95,6 +95,23 @@ sent to Hevy as routines, and the work is part of Phase 9.
   exists. The downgrade of the migration deletes the imported workouts and resets the import
   state: Hevy can give them back, and the older code could not tell them from workouts logged
   here.
+- **One user's Hevy writers take turns** (decided on 2026-12-10, found while implementing P9.14,
+  by the lead under the Hevy delegation; the owner reviews it at the Hevy checkpoint): every
+  transaction that writes a user's exercise links, Hevy workouts, their sets or an exercise made
+  for a link first takes the user's row of `hevy_connections` `FOR NO KEY UPDATE` and holds it to
+  its end: the apply of an event, the re-projection, the template sync's write and the re-link.
+  The `workouts` row comes second. The first rule, the connection `FOR SHARE` and the workout
+  second, let two writers of one user run side by side, and the first import and the re-projection
+  that the template sync queues deadlocked in half the runs of one worker test. Both insert the
+  exercise of the same `pending` template: one holds the user's row of `user_data_versions`, which
+  the trigger of ADR 0038 updates on the first write and holds to the commit, and waits for the
+  other's uncommitted exercise; the other waits for that version row. PostgreSQL ended the
+  re-projection, and arq does not try a job again after such an error, so its sets stayed
+  unrepaired. `FOR NO KEY UPDATE` is the weakest row lock that conflicts with itself; a disconnect
+  waits for it too, and the foreign-key checks of other transactions do not. A writer of another
+  user never waits. Not chosen: trying the deadlocked job again (the error would come at nearly
+  every connect), and queuing the re-projection only after the import (a sync beside a
+  re-projection after a re-link would still meet it).
 - **Webhook**: `POST /webhooks/hevy` finds the user by the SHA-256 of the presented
   `Authorization` value (a per-user secret trainsync issues), stores the event in
   `webhook_events` (new column `source`) and enqueues; the existing retry and dead-letter cron
