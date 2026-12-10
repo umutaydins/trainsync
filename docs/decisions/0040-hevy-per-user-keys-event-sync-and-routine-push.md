@@ -63,6 +63,18 @@ sent to Hevy as routines, and the work is part of Phase 9.
 - **Exercise links**: `hevy_exercise_links` maps a Hevy template to a trainsync exercise per
   user: a committed map for the built-in library, an auto-created custom exercise otherwise, and
   the user can re-link.
+- **Exercise links, in detail** (decided on 2026-12-10, while planning P9.13, by the lead under
+  the Hevy delegation of `docs/conventions/agent-workflow.md`; the owner reviews it at the Hevy
+  checkpoint): the template sync writes a link for every template in the user's list, but it
+  creates a trainsync exercise at once only for a template the user made (`is_custom`). A
+  built-in template outside the map gets a link with the origin `pending`, and its exercise is
+  created when a workout first uses the template (P9.14). A template whose muscle group has no
+  counterpart is `untracked`. Hevy's library has 451 built-in templates and the map covers 65,
+  so creating every exercise at connect would put 312 exercises the user never logged into
+  each list of exercises. `hevy_exercise_links`, like `hevy_api_keys`, references
+  `hevy_connections (user_id)` with cascade, not `users` as ADR 0035 words it: a row of these
+  tables cannot outlive its connection, and the purge reaches it through `users →
+  hevy_connections`.
 - **Webhook**: `POST /webhooks/hevy` finds the user by the SHA-256 of the presented
   `Authorization` value (a per-user secret trainsync issues), stores the event in
   `webhook_events` (new column `source`) and enqueues; the existing retry and dead-letter cron
@@ -80,7 +92,9 @@ sent to Hevy as routines, and the work is part of Phase 9.
   row from another source.
 - **Leaving**: `DELETE /v1/me/hevy` deletes the key at once and a job deletes every Hevy-sourced
   row of the user (as Strava in ADR 0037). Routines already sent stay in Hevy: its API has no
-  delete.
+  delete. The trainsync exercises that the links created also stay (decided on 2026-12-10 with
+  "Exercise links, in detail"): from then on they are the user's own exercises and may be in a
+  program, and a reconnect finds them again by their slug.
 
 ## Alternatives considered
 - An OAuth app — the right tool once many people connect, and no user would need Hevy Pro, but it
@@ -100,6 +114,11 @@ sent to Hevy as routines, and the work is part of Phase 9.
   `raw` keeps the data until a feature needs it.
 - Editing Hevy workouts from trainsync (`PUT /v1/workouts/{id}`) — conflict handling for little
   gain.
+- A trainsync exercise for every Hevy template at connect (P9.13 as first specified) — 312
+  unused custom exercises for each user in the exercise list, the picker and the bot's name
+  lookup, and they would stay after a disconnect.
+- Links only for mapped templates and the user's own, the rest not tracked until the user links
+  them by hand — no automatic exercise for most of what a user logs.
 
 - **The Hevy client imports the breaker from `integrations/strava/`**: one unit test keeps
   every httpx client outside that package from importing it, so that only the Strava client
