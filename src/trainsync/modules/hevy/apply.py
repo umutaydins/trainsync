@@ -4,11 +4,12 @@
 Every writer of a Hevy workout takes its locks in one order: the user's connection first, held
 exclusively (`lock_live`), so one user's Hevy writers take turns and a disconnect waits (A39);
 the `workouts` row second (A7); what it reads of the stored copy it reads while it holds both.
-Nothing here calls Hevy, queues a job or sends a message: an
-imported history is not news (R6). `apply_updated` is public for P9.15's webhook (A8), and it
-names the workout it inserted, whose summary the webhook and the incremental sync queue (P9.15,
-R5); `apply_events` applies one read of the events feed, for the first import and the
-incremental sync.
+Last in its transaction the apply links the workout to its Strava strength twin, or drops a link
+that no longer holds (P9.15, `match.relink`). Nothing here calls Hevy, queues a job or sends a
+message: an imported history is not news (R6). `apply_updated` is public for P9.15's webhook
+(A8), and it names the workout it inserted, whose summary the webhook and the incremental sync
+queue (P9.15, R5); `apply_events` applies one read of the events feed, for the first import and
+the incremental sync.
 """
 
 from collections import Counter
@@ -22,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from trainsync.core.metrics import HEVY_SETS_SKIPPED, HEVY_WORKOUTS_APPLIED
 from trainsync.integrations.hevy.models import UpdatedWorkoutEvent, Workout, WorkoutEvent
 from trainsync.modules.hevy.link_repository import HevyExerciseLinkRepository
+from trainsync.modules.hevy.match import STRAVA_MATCH_WINDOW, relink
 from trainsync.modules.hevy.models import SkipReason
 from trainsync.modules.hevy.projection import (
     TemplateLink,
@@ -109,6 +111,8 @@ async def apply_events(
     user_id: int,
     events: Sequence[WorkoutEvent],
     now: datetime,
+    *,
+    match_window: timedelta,
 ) -> EventsApplied | None:
     """Apply events as the feed gives them, newest first, in the opposite order: oldest first,
     so an edit and a later delete of one workout end deleted (A16). Each event in its own
@@ -119,7 +123,9 @@ async def apply_events(
     inserted: dict[str, NewWorkout] = {}  # by Hevy's workout id
     for event in reversed(events):
         if isinstance(event, UpdatedWorkoutEvent):
-            applied = await apply_updated(sessionmaker, user_id, event.workout, now)
+            applied = await apply_updated(
+                sessionmaker, user_id, event.workout, now, match_window=match_window
+            )
         else:
             applied = await apply_deleted(sessionmaker, user_id, event.id, event.deleted_at)
         if applied.event is None:
@@ -135,12 +141,19 @@ async def apply_events(
 
 
 async def apply_updated(
-    sessionmaker: async_sessionmaker[AsyncSession], user_id: int, workout: Workout, now: datetime
+    sessionmaker: async_sessionmaker[AsyncSession],
+    user_id: int,
+    workout: Workout,
+    now: datetime,
+    *,
+    match_window: timedelta = STRAVA_MATCH_WINDOW,
 ) -> Applied:
     """An `updated` event (or a workout P9.15's webhook fetched): the raw copy, the workout and
-    exactly its projected sets. An `updated_at` older than the stored copy's changes nothing; the
-    same workout again writes nothing."""
+    exactly its projected sets, then its link to a Strava twin within `match_window`. An
+    `updated_at` older than the stored copy's changes nothing; the same workout again writes
+    nothing."""
     written: Written | None = None
+    linked = False
     row = imported_workout(workout)
     async with sessionmaker.begin() as session:
         if not await HevyConnectionRepository(session, user_id).lock_live():
@@ -149,15 +162,17 @@ async def apply_updated(
         stored = await HevyWorkoutRepository(session, user_id).stored(workout.id)
         if stored is None or workout.updated_at >= stored.hevy_updated_at:
             written = await write_projection(session, user_id, held.id, workout, workout.raw(), now)
+            # Last, with the start just written (P9.15, "One session once").
+            linked = await relink(session, user_id, [held.id], match_window) > 0
     if written is None:
         return counted(Applied(AppliedEvent.STALE))
-    changed = inserted or written.changed
+    projected = inserted or written.changed
     applied = Applied(
-        AppliedEvent.UPDATED if changed else AppliedEvent.UNCHANGED,
+        AppliedEvent.UPDATED if projected or linked else AppliedEvent.UNCHANGED,
         written.unlinked,
         NewWorkout(held.id, row.ended_at) if inserted else None,
     )
-    return counted(applied, written.skipped if changed else None)
+    return counted(applied, written.skipped if projected else None)
 
 
 async def apply_deleted(

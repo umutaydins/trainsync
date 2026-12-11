@@ -34,6 +34,7 @@ from trainsync.modules.hevy.tasks import (
     HevyDeps,
     hevy_backfill_job,
     hevy_disconnect_job,
+    hevy_match_activities_job,
     hevy_reproject_job,
     hevy_sync_cron,
     hevy_sync_job,
@@ -136,6 +137,7 @@ async def startup(ctx: dict[str, Any]) -> None:
         sync_interval_minutes=settings.hevy_sync_interval_minutes,
         events_overlap=timedelta(minutes=settings.hevy_events_overlap_minutes),
         summary_max_age=timedelta(minutes=settings.hevy_summary_max_age_minutes),
+        strava_match=timedelta(minutes=settings.hevy_strava_match_minutes),
     )
     ctx[HEVY_CTX_KEY] = hevy_deps
     ctx[CTX_KEY] = WorkerContext(
@@ -208,6 +210,7 @@ class WorkerSettings:
         hevy_reproject_job,
         hevy_backfill_job,
         hevy_sync_job,
+        hevy_match_activities_job,
         *COACH_JOBS,
     ]
     cron_jobs: ClassVar[list[Any]] = [

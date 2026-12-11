@@ -27,6 +27,7 @@ from trainsync.modules.hevy.incremental import (
     sync_slot,
     syncs_due,
 )
+from trainsync.modules.hevy.match import STRAVA_MATCH_WINDOW, match_activities
 from trainsync.modules.hevy.repository import HevyConnectionRepository
 from trainsync.modules.hevy.reproject import REPROJECT, reproject
 from trainsync.modules.hevy.templates import (
@@ -74,6 +75,9 @@ class HevyDeps:
     # `HEVY_SUMMARY_MAX_AGE_MINUTES`: a workout the incremental sync inserts gets its summary
     # only if it ended less than this before the run (P9.15).
     summary_max_age: timedelta = timedelta(minutes=90)
+    # `HEVY_STRAVA_MATCH_MINUTES`: a Hevy workout and a Strava strength activity that start at
+    # most this far apart are one session (P9.15).
+    strava_match: timedelta = STRAVA_MATCH_WINDOW
 
 
 def hevy_deps(ctx: dict[str, Any]) -> HevyDeps:
@@ -177,6 +181,7 @@ async def hevy_backfill(ctx: dict[str, Any], user_id: int) -> str:
                 deps.clock,
                 user_id,
                 pages_per_job=deps.backfill_pages,
+                match_window=deps.strava_match,
             )
         except HevyPausedError:
             return _paused(user_id, BACKFILL, "paused")
@@ -239,6 +244,7 @@ async def hevy_sync(ctx: dict[str, Any], user_id: int) -> str:
                 user_id,
                 overlap=deps.events_overlap,
                 summary_max_age=deps.summary_max_age,
+                match_window=deps.strava_match,
             )
         except HevyPausedError:
             return _paused(user_id, INCREMENTAL, "paused")
@@ -358,6 +364,30 @@ async def hevy_reproject(ctx: dict[str, Any], user_id: int, template_id: str | N
 # is not tried again: arq repeats a job only after a `Retry` or a cancellation (A44 of
 # docs/log/P9.14-brief.md); a re-projection twice writes nothing the second time.
 hevy_reproject_job = func(hevy_reproject, name="hevy_reproject", max_tries=3, keep_result=0)
+
+
+async def hevy_match_activities(
+    ctx: dict[str, Any], user_id: int, strava_activity_ids: list[int]
+) -> str:
+    """Link the user's Hevy workouts to these Strava strength activities, which `sync` has just
+    upserted and committed (P9.15 spec item 7; ADR 0040, "One session once"); queued by name.
+
+    It calls nothing at Hevy, so it runs also while `HEVY_ENABLED` is false. Outcome: matched /
+    skipped (no live connection: a user without Hevy, or one being removed)."""
+    deps = hevy_deps(ctx)
+    with job_log_context(ctx, "hevy_match_activities", user_id=user_id):
+        changed = await match_activities(
+            deps.sessionmaker, user_id, strava_activity_ids, deps.strava_match
+        )
+        return "skipped" if changed is None else "matched"
+
+
+# No fixed job id and no kept result: each upsert queues its own job, which must run after that
+# upsert's commit. A try that raises is not tried again (arq repeats only after `Retry`); the next
+# upsert of the activity, or the next apply of the workout, decides the link again.
+hevy_match_activities_job = func(
+    hevy_match_activities, name="hevy_match_activities", max_tries=3, keep_result=0
+)
 
 
 async def hevy_disconnect(ctx: dict[str, Any], user_id: int) -> str:

@@ -19,7 +19,7 @@ between the pages while they were read is read again there.
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -70,6 +70,7 @@ async def run_backfill(
     user_id: int,
     *,
     pages_per_job: int,
+    match_window: timedelta,
 ) -> ImportRun:
     """One run of the user's first import, up to `pages_per_job` pages.
 
@@ -89,7 +90,9 @@ async def run_backfill(
         # No session is open while Hevy answers.
         answer = await access.call(user_id, events_page(page + 1))
         now = clock()
-        applied = await apply_events(sessionmaker, user_id, answer.events, now)
+        applied = await apply_events(
+            sessionmaker, user_id, answer.events, now, match_window=match_window
+        )
         if applied is None:
             return ImportRun(SKIPPED, live=False, page=page, pages=pages, events=events)
         if applied.unlinked:

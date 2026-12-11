@@ -78,6 +78,7 @@ async def run_sync(
     *,
     overlap: timedelta,
     summary_max_age: timedelta,
+    match_window: timedelta,
 ) -> SyncRun:
     """One run of the user's incremental sync.
 
@@ -101,7 +102,7 @@ async def run_sync(
         page_count = page.page_count
         events.extend(page.events)
     # Every page read before anything is applied: oldest first over the whole read (A16).
-    applied = await apply_events(sessionmaker, user_id, events, clock())
+    applied = await apply_events(sessionmaker, user_id, events, clock(), match_window=match_window)
     if applied is None:
         return SyncRun(SKIPPED, live=False, pages=number, events=len(events))
     for workout in applied.inserted:

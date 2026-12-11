@@ -252,6 +252,23 @@ class WorkoutRepository:
         )
         return changed is not None
 
+    async def link_strava_activity(self, workout_id: int, strava_activity_id: int | None) -> bool:
+        """The workout's link to its Strava twin (`None`: none), only where it differs, so an
+        equal link bumps no statistics version (ADR 0038). Only `modules/hevy/match.py` writes it,
+        for Hevy workouts (P9.15). `True` when the row changed."""
+        changed = await self._session.scalar(
+            update(Workout)
+            .where(
+                Workout.id == workout_id,
+                self._mine(),
+                Workout.strava_activity_id.is_distinct_from(strava_activity_id),
+            )
+            .values(strava_activity_id=strava_activity_id)
+            .returning(Workout.id)
+            .execution_options(synchronize_session=False)
+        )
+        return changed is not None
+
     async def replace_imported_sets(
         self, workout_id: int, sets: Sequence[tuple[uuid.UUID, SetValues]]
     ) -> int:

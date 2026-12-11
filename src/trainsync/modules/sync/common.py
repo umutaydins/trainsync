@@ -20,8 +20,9 @@ from trainsync.integrations.strava.errors import (
     StravaUnavailable,
 )
 from trainsync.integrations.strava.models import StravaActivity
+from trainsync.modules.activities.models import STRENGTH_SPORT_TYPES
 from trainsync.modules.activities.repository import ActivityRepository
-from trainsync.modules.strava.repository import AthleteRepository
+from trainsync.modules.strava.repository import AthleteRepository, athlete_user_id
 from trainsync.modules.sync.context import SyncDeps
 from trainsync.modules.sync.models import SyncStatus
 from trainsync.modules.sync.repository import SyncRunRepository
@@ -93,7 +94,11 @@ class RunWriter:
         self, athlete_id: int, page: list[StravaActivity], cursor: dict[str, Any]
     ) -> None:
         """Upsert the page and advance the cursor in one transaction (unless the athlete was
-        deauthorized meanwhile: then nothing is written)."""
+        deauthorized meanwhile: then nothing is written). After the commit, the page's strength
+        activities go to `on_strength_upserted` (P9.15)."""
+        strength = [activity.id for activity in page if activity.sport_type in STRENGTH_SPORT_TYPES]
+        notify = self.deps.on_strength_upserted if strength else None
+        user_id = None
         async with self.deps.sessionmaker.begin() as session:
             if not await AthleteRepository(session).is_active_locked(athlete_id):
                 raise AthleteInactiveError
@@ -101,6 +106,10 @@ class RunWriter:
             await SyncRunRepository(session).checkpoint(
                 self.run_id, cursor, upserted, self.deps.clock()
             )
+            if notify is not None:
+                user_id = await athlete_user_id(session, athlete_id)
+        if notify is not None and user_id is not None:
+            await notify(user_id, strength)
 
 
 async def run_guarded(

@@ -20,16 +20,22 @@ from arq.worker import func
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from trainsync.core.clock import Clock
-from trainsync.core.jobs import enqueue_new_activity_notification
+from trainsync.core.jobs import enqueue_hevy_activity_match, enqueue_new_activity_notification
 from trainsync.core.logging import get_logger
 from trainsync.core.metrics import HEVY_WEBHOOK_ASPECT, WEBHOOK_EVENTS, webhook_aspect
 from trainsync.integrations.strava.budget import Priority
 from trainsync.integrations.strava.errors import CircuitOpen, RateLimited, StravaNotFound
 from trainsync.integrations.strava.models import StravaActivity
+from trainsync.modules.activities.models import STRENGTH_SPORT_TYPES
 from trainsync.modules.activities.repository import ActivityRepository
 from trainsync.modules.strava.repository import AthleteRepository
 from trainsync.modules.sync.common import SYNC_MAX_TRIES, retry_after
-from trainsync.modules.sync.context import SourceHandler, job_log_context, worker_context
+from trainsync.modules.sync.context import (
+    SourceHandler,
+    StrengthUpserted,
+    job_log_context,
+    worker_context,
+)
 from trainsync.modules.sync.deauthorization import deauthorize
 from trainsync.modules.sync.models import WebhookSource, WebhookStatus
 from trainsync.modules.sync.webhook_repository import WebhookEventRepository
@@ -57,6 +63,8 @@ class WebhookDeps:
     # Called with the Strava id after an `activity create` was upserted (P5.6: enqueues the
     # new-activity notification). Only live create events: history imports never call it.
     on_new_activity: Callable[[int], Awaitable[object]] | None = None
+    # Called after an upsert of a strength activity, create or update (P9.15).
+    on_strength_upserted: StrengthUpserted | None = None
     # By `webhook_events.source`: the handler of each source other than Strava (P9.15).
     handlers: Mapping[str, SourceHandler] = field(default_factory=dict)
 
@@ -161,6 +169,8 @@ async def _apply(deps: WebhookDeps, payload: dict[str, Any]) -> str:
         await ActivityRepository(session).upsert_many(athlete.id, [activity])
     if aspect == "create" and deps.on_new_activity is not None:
         await deps.on_new_activity(activity_id)
+    if activity.sport_type in STRENGTH_SPORT_TYPES and deps.on_strength_upserted is not None:
+        await deps.on_strength_upserted(athlete.user_id, [activity_id])
     return "upserted"
 
 
@@ -199,6 +209,7 @@ async def process_webhook_event(ctx: dict[str, Any], event_id: int) -> str:
             wc.strava,
             wc.clock,
             on_new_activity=notify,
+            on_strength_upserted=partial(enqueue_hevy_activity_match, wc.redis),
             handlers=wc.webhook_handlers,
         )
         outcome = await process_event(deps, event_id)

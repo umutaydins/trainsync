@@ -12,8 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fake_strava.config import FakeStravaConfig
 from fake_strava.state import FakeStravaState
-from tests.support.factories import create_athlete
+from tests.support.accounts import OWNER_ID
+from tests.support.factories import create_athlete, strava_activity
 from tests.support.strava import fake_backed_client
+from trainsync.core.jobs import create_arq_redis
 from trainsync.core.settings import Settings
 from trainsync.integrations.strava.budget import Allowance, Priority, UnlimitedBudget
 from trainsync.integrations.strava.errors import RateLimited, StravaAuthError, StravaUnavailable
@@ -21,7 +23,7 @@ from trainsync.integrations.strava.models import StravaActivity
 from trainsync.modules.activities.models import Activity
 from trainsync.modules.sync.backfill import STALE_AFTER, backfill, run_backfill
 from trainsync.modules.sync.common import UNAVAILABLE_DEFER
-from trainsync.modules.sync.context import CTX_KEY, ActivitySource, SyncDeps
+from trainsync.modules.sync.context import CTX_KEY, ActivitySource, SyncDeps, WorkerContext
 from trainsync.modules.sync.deauthorization import deauthorize
 from trainsync.modules.sync.models import SyncRun
 
@@ -326,3 +328,73 @@ async def test_deauthorization_mid_backfill_writes_nothing_back(
     assert await _count(sessionmaker) == 0
     (run,) = await _runs(sessionmaker)
     assert (run.status, run.pages, run.error) == ("failed", 0, "athlete deauthorized during sync")
+
+
+@dataclass
+class _OnePage:
+    """One page of these activities, then none."""
+
+    page: list[StravaActivity]
+    calls: int = 0
+
+    async def list_activities(self, athlete_id: int, **kwargs: Any) -> list[StravaActivity]:
+        self.calls += 1
+        return self.page if self.calls == 1 else []
+
+
+async def test_a_page_s_strength_activities_go_to_the_hevy_match_after_its_commit(
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    """P9.15 spec item 7 (A11): after a page commits, `on_strength_upserted` gets the user and
+    the Strava ids of its `WeightTraining`, `Workout` and `Crossfit` activities; a page without
+    one calls nothing. The incremental sync stores its pages through the same `store_page`."""
+    athlete_id = await create_athlete(sessionmaker)
+    other = await create_athlete(sessionmaker, 1002)
+    page = [
+        strava_activity(1, sport_type="WeightTraining"),
+        strava_activity(2),
+        strava_activity(3, sport_type="Crossfit"),
+        strava_activity(4, sport_type="Workout"),
+    ]
+    seen: list[tuple[int, list[int], set[int]]] = []
+
+    async def record(user_id: int, ids: Any) -> None:
+        async with sessionmaker() as session:  # another session sees only what was committed
+            stored = set(await session.scalars(select(Activity.strava_activity_id)))
+        seen.append((user_id, list(ids), stored))
+
+    for athlete, activities in ((athlete_id, page), (other, [strava_activity(5)])):
+        sync = SyncDeps(
+            sessionmaker, _OnePage(activities), UnlimitedBudget(), lambda: NOW, None, record
+        )
+        assert (await run_backfill(sync, athlete)).status == "succeeded"
+
+    assert seen == [(OWNER_ID, [1, 3, 4], {1, 2, 3, 4})]
+
+
+async def test_the_worker_s_sync_queues_the_hevy_match_by_name(
+    sessionmaker: async_sessionmaker[AsyncSession], integration_settings: Settings
+) -> None:
+    """`WorkerContext.sync_deps()` wires the callback to `hevy_match_activities`, queued by name
+    with the user and the ids, and no fixed job id: `sync` imports nothing of `hevy`."""
+    athlete_id = await create_athlete(sessionmaker)
+    pool = create_arq_redis(integration_settings)
+    context = WorkerContext(
+        settings=integration_settings,
+        engine=None,  # type: ignore[arg-type]
+        sessionmaker=sessionmaker,
+        redis=pool,
+        strava=_OnePage([strava_activity(7, sport_type="WeightTraining")]),  # type: ignore[arg-type]
+        tokens=None,  # type: ignore[arg-type]
+        budget=UnlimitedBudget(),
+        clock=lambda: NOW,
+        sleep=None,  # type: ignore[arg-type]
+        exit_stack=None,  # type: ignore[arg-type]
+    )
+    try:
+        assert await backfill({CTX_KEY: context}, athlete_id) == "succeeded"
+        jobs = [(j.function, tuple(j.args)) for j in await pool.queued_jobs()]
+    finally:
+        await pool.aclose()
+
+    assert jobs == [("hevy_match_activities", (OWNER_ID, [7]))]

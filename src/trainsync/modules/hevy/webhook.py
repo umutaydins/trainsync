@@ -76,7 +76,9 @@ async def handle_webhook_event(
         return DEFERRED, exc.retry_at
     # The connection first, held exclusively, then the workout (ADR 0040, "One user's Hevy
     # writers take turns").
-    applied = await apply_updated(deps.sessionmaker, user_id, workout, deps.clock())
+    applied = await apply_updated(
+        deps.sessionmaker, user_id, workout, deps.clock(), match_window=deps.strava_match
+    )
     if applied.event is None:
         return IGNORED, None  # the connection is being removed: nothing was written
     if applied.inserted is not None:

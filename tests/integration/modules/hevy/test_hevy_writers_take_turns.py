@@ -8,30 +8,47 @@ wait. A disconnect waits for a writer too.
 Two writers of one user that ran side by side deadlocked: the import's apply held the user's
 `user_data_versions` row (bumped by a trigger of migration 0018) and waited for the exercise a
 re-projection was making for a `pending` link, which waited for that version row
-(`docs/log/P9.14.md`, part 6)."""
+(`docs/log/P9.14.md`, part 6). P9.15 adds the job that links a Hevy workout to its Strava twin
+(`hevy_match_activities`, A23 of docs/log/P9.15-brief.md)."""
 
 import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
+from arq.worker import Worker
 from fastapi import FastAPI
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from tests.support.accounts import Account, signed_in
+from tests.support.factories import create_athlete
+from tests.support.fake_server import run_fake_hevy
 from tests.support.hevy import NOW
 from tests.support.hevy_connections import KEY_1, KEY_2, connect_hevy
 from tests.support.hevy_links import builtin_id, link_template
 from tests.support.hevy_workouts import hevy_set, hevy_workout_with
 from trainsync.core.crypto import TokenCipher
+from trainsync.core.jobs import (
+    ArqJobQueue,
+    create_arq_redis,
+    enqueue_hevy_activity_match,
+    redis_settings,
+)
+from trainsync.core.settings import Settings
+from trainsync.entrypoints.worker.settings import WorkerSettings
 from trainsync.integrations.hevy.models import ExerciseTemplate, Workout
+from trainsync.modules.activities.models import Activity
 from trainsync.modules.hevy.apply import AppliedEvent, apply_deleted, apply_updated
+from trainsync.modules.hevy.match import STRAVA_MATCH_WINDOW, match_activities
 from trainsync.modules.hevy.models import LinkOrigin
 from trainsync.modules.hevy.repository import HevyConnectionRepository
 from trainsync.modules.hevy.reproject import Reprojected, reproject
+from trainsync.modules.hevy.tasks import HEVY_CTX_KEY, HevyDeps
 from trainsync.modules.hevy.templates import store_templates
+from trainsync.modules.training.models import Workout as WorkoutRow
 
 BENCH = "79D0BB3A"  # the built-in bench press
 W1 = "0d3c2b1a-0000-4000-8000-0000000000a1"  # imported before the test
@@ -91,6 +108,9 @@ def _writers(
     async def disconnect(user_id: int) -> object:
         return (await apis[user_id].delete("/v1/me/hevy")).status_code
 
+    async def match(user_id: int) -> object:
+        return await match_activities(sessionmaker, user_id, [1], STRAVA_MATCH_WINDOW)
+
     return {
         "apply updated": (apply_new, AppliedEvent.UPDATED),
         "apply deleted": (apply_delete, AppliedEvent.DELETED),
@@ -98,6 +118,7 @@ def _writers(
         "template sync": (template_sync, (1, 1)),
         "re-link route": (relink, 200),
         "disconnect route": (disconnect, 202),
+        "match job": (match, 0),
     }
 
 
@@ -153,6 +174,7 @@ async def _held_besides_the_connection(engine: AsyncEngine, pid: int) -> list[st
         "template sync",
         "re-link route",
         "disconnect route",
+        "match job",
     ],
 )
 async def test_a_second_writer_of_the_user_waits_for_the_first_and_another_user_s_does_not(
@@ -187,3 +209,81 @@ async def test_a_second_writer_of_the_user_waits_for_the_first_and_another_user_
             assert await _held_besides_the_connection(engine, pid) == []
 
         assert await second == answer
+
+
+async def _run_worker(settings: Settings) -> HevyDeps:
+    """A burst worker as production builds it: the registered functions and `startup`. No job try
+    may fail (a failed try is a lost job, P9.14 part 6). The Hevy jobs' deps it built."""
+    worker = Worker(
+        functions=WorkerSettings.functions,
+        on_startup=WorkerSettings.on_startup,
+        on_shutdown=WorkerSettings.on_shutdown,
+        redis_settings=redis_settings(settings),
+        ctx={"settings": settings},
+        burst=True,
+        poll_delay=0.01,
+        handle_signals=False,
+    )
+    try:
+        await worker.async_run()
+    finally:
+        await worker.close()
+    assert worker.jobs_failed == 0
+    deps: HevyDeps = worker.ctx[HEVY_CTX_KEY]
+    return deps
+
+
+async def test_the_sync_s_apply_and_the_match_job_of_one_user_side_by_side(
+    app: FastAPI,
+    hevy_settings: Settings,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    alice: Account,
+) -> None:
+    """Linux only: arq's `Worker.close` sends SIGUSR1. A23: alice's incremental sync, whose apply
+    links a new Hevy workout to its Strava twin, and `hevy_match_activities` for that twin (as
+    `sync` queues it) run side by side in one burst worker. They take turns at her connection, no
+    try fails, and the workout ends with the one link. `HEVY_STRAVA_MATCH_MINUTES` is 25 and the
+    twin starts 22 minutes after the workout: the worker passes the setting. The connect's
+    template sync and import of an empty history run first, so nothing is queued late."""
+    start = datetime(2026, 11, 3, 7, 0, tzinfo=UTC)
+    athlete = await create_athlete(sessionmaker, 9001, user_id=alice.id)
+    async with sessionmaker.begin() as session:
+        session.add(
+            Activity(
+                user_id=alice.id,
+                strava_activity_id=940_001,
+                athlete_id=athlete,
+                name="Gym",
+                sport_type="WeightTraining",
+                start_date=start + timedelta(minutes=22),
+                distance_m=0.0,
+                moving_time_s=3000,
+                elapsed_time_s=3000,
+                elevation_gain_m=0.0,
+                raw={"id": 940_001},
+            )
+        )
+    async with signed_in(app, alice) as api:
+        assert (await api.put("/v1/me/hevy", json={"api_key": KEY_1})).status_code == 201
+    with run_fake_hevy(seed_workouts=0) as url:
+        changes = {"hevy_api_base_url": url, "hevy_strava_match_minutes": 25}
+        settings = hevy_settings.model_copy(update=changes)
+        await _run_worker(settings)
+        async with httpx.AsyncClient(base_url=url) as fake:
+            body = {"action": "add", "id": W2, "start_time": start.isoformat()}
+            added = await fake.post("/_control/workouts", json=body)
+            assert added.status_code == 200, added.text
+        pool = create_arq_redis(settings)
+        try:
+            assert await ArqJobQueue(pool).enqueue_hevy_sync(alice.id)
+            assert await enqueue_hevy_activity_match(pool, alice.id, [940_001])
+        finally:
+            await pool.aclose()
+        deps = await _run_worker(settings)
+
+    async with sessionmaker() as session:
+        links = await session.scalars(
+            select(WorkoutRow.strava_activity_id).where(WorkoutRow.user_id == alice.id)
+        )
+        assert list(links) == [940_001]
+    assert deps.strava_match == timedelta(minutes=25)
