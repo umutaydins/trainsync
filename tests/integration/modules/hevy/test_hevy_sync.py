@@ -23,7 +23,7 @@ from pydantic import SecretStr
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fake_hevy.seed import FakeExercise, FakeSet, FakeWorkout, template
+from fake_hevy.seed import FakeExercise, FakeSet, FakeTemplate, FakeWorkout, template
 from fake_hevy.state import FakeHevyState
 from fake_strava.clock import FakeClock
 from tests.conftest import FAKE_HEVY_BASE_URL
@@ -40,6 +40,7 @@ from tests.support.hevy_connections import (
 from tests.support.hevy_links import builtin_id, job_ctx
 from tests.support.hevy_workouts import hevy_workout_json, rows_of
 from trainsync.core.crypto import TokenCipher
+from trainsync.core.jobs import ArqJobQueue, hevy_templates_job_id
 from trainsync.core.settings import Settings
 from trainsync.integrations.hevy.budget import Allowance, Priority
 from trainsync.integrations.hevy.client import HevyClient
@@ -845,14 +846,72 @@ def _runs(outcome: str) -> float:
 
 
 class _Queue:
-    """Records the imports queued; any other job fails the test."""
+    """Records the imports and the template syncs queued; any other job fails the test."""
 
     def __init__(self) -> None:
         self.imports: list[int] = []
+        self.templates: list[tuple[int, timedelta | None]] = []
 
     async def enqueue_hevy_backfill(self, user_id: int) -> bool:
         self.imports.append(user_id)
         return True
+
+    async def enqueue_hevy_sync_templates(
+        self, user_id: int, *, defer: timedelta | None = None
+    ) -> bool:
+        self.templates.append((user_id, defer))
+        return True
+
+
+async def test_sets_without_a_link_queue_the_template_sync_a_quarter_hour_later(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: TokenCipher,
+    hevy_client: HevyClient,
+    alice: Account,
+    fake_hevy: FakeHevyState,
+) -> None:
+    """A15 (P9.14 QA finding 4): a set whose template never gets a link stays in the reads of
+    every sync for the overlap; each run queues the template sync 15 minutes late under its one
+    job id, so the events paths cause one template sync per user per quarter hour at most."""
+    await _connect(sessionmaker, cipher, fake_hevy, alice, 1)
+    await _finished(sessionmaker, alice.id)
+    gone = FakeTemplate("T-GONE", "Gone", "weight_reps", "chest", (), "barbell")
+    account = fake_hevy.account_number(1)
+    account.workouts = {
+        NEW: _workout(NEW, 17, [FakeExercise(0, gone, [FakeSet(0, "normal", 60, 8)])])
+    }
+    account.deleted.clear()
+    queue = _Queue()
+
+    assert await hevy_sync(
+        _ctx(sessionmaker, cipher, hevy_client, alice, queue=queue), alice.id
+    ) == ("synced")
+    assert queue.templates == [(alice.id, timedelta(minutes=15))]
+
+
+async def test_a_template_sync_queued_late_holds_its_job_id_while_it_waits(
+    app: FastAPI, alice: Account, bob: Account
+) -> None:
+    """A15 against arq: while the late template sync waits, every other enqueue of the user's
+    template sync is a no-op, the one `PUT /v1/me/hevy` makes included; another user's is not."""
+    queue: ArqJobQueue = app.state.job_queue
+    late = timedelta(minutes=15)
+    before = datetime.now(UTC)
+
+    assert await queue.enqueue_hevy_sync_templates(alice.id, defer=late) is True
+    assert await queue.enqueue_hevy_sync_templates(alice.id, defer=late) is False
+    assert await queue.enqueue_hevy_sync_templates(alice.id) is False
+    assert await queue.enqueue_hevy_sync_templates(bob.id) is True
+
+    score = await queue.pool.zscore("arq:queue", hevy_templates_job_id(alice.id))
+    assert score is not None
+    assert score >= (before + late).timestamp() * 1000
+    assert sorted(await queued(app)) == sorted(
+        [
+            ("hevy_sync_templates", (alice.id,), hevy_templates_job_id(alice.id)),
+            ("hevy_sync_templates", (bob.id,), hevy_templates_job_id(bob.id)),
+        ]
+    )
 
 
 async def test_the_metrics(

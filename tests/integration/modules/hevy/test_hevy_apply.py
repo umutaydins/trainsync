@@ -23,7 +23,13 @@ from tests.support.hevy_links import builtin_id, link_template, links_of
 from tests.support.hevy_workouts import hevy_set, hevy_workout_with, rows_of
 from trainsync.core.crypto import TokenCipher
 from trainsync.integrations.hevy.models import Workout
-from trainsync.modules.hevy.apply import Applied, AppliedEvent, apply_deleted, apply_updated
+from trainsync.modules.hevy.apply import (
+    Applied,
+    AppliedEvent,
+    NewWorkout,
+    apply_deleted,
+    apply_updated,
+)
 from trainsync.modules.hevy.models import HevyStatus, LinkOrigin
 from trainsync.modules.hevy.projection import imported_workout, workout_client_id
 from trainsync.modules.hevy.workout_repository import HevyWorkoutRepository
@@ -155,9 +161,9 @@ async def test_a_new_workout_is_written_with_its_sets_and_its_raw_copy(
 
     applied = await apply_updated(sessionmaker, alice.id, workout, NOW)
 
-    assert applied == Applied(AppliedEvent.UPDATED)
     rows = await rows_of(sessionmaker, alice.id)
     (row,) = rows["workouts"]
+    assert applied == Applied(AppliedEvent.UPDATED, inserted=NewWorkout(row["id"], row["ended_at"]))
     assert (
         row["client_id"],
         row["source"],
@@ -323,9 +329,39 @@ async def test_sets_without_a_link_are_named_for_the_template_sync(
 
     applied = await apply_updated(sessionmaker, alice.id, workout, NOW)
 
-    assert applied == Applied(AppliedEvent.UPDATED, frozenset({"T-NEW"}))
     (raw,) = (await rows_of(sessionmaker, alice.id))["hevy_workouts"]
+    inserted = NewWorkout(raw["workout_id"], datetime(2026, 11, 2, 18, 0, tzinfo=UTC))
+    assert applied == Applied(AppliedEvent.UPDATED, frozenset({"T-NEW"}), inserted)
     assert raw["skipped"] == {"no_link": 2}
+
+
+async def test_the_apply_names_the_workout_it_inserted(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: TokenCipher,
+    alice: Account,
+    bob: Account,
+) -> None:
+    """P9.15 (R5): the webhook and the incremental sync queue a summary for a workout the apply
+    inserted, so the apply names its `workouts` row and its end. The same workout again, an edit
+    and an older copy insert nothing; bob's apply of one Hevy id inserts his own row."""
+    await _connected(sessionmaker, cipher, alice)
+    await _connected(sessionmaker, cipher, bob, KEY_2)
+    first = await apply_updated(sessionmaker, alice.id, _first_version(), NOW)
+    (row,) = (await rows_of(sessionmaker, alice.id))["workouts"]
+    # The end, not the start (17:00): the summary's age counts from it.
+    assert first.inserted == NewWorkout(row["id"], datetime(2026, 11, 2, 18, 0, tzinfo=UTC))
+    assert row["ended_at"] == datetime(2026, 11, 2, 18, 0, tzinfo=UTC)
+    again = (_first_version(), _edited(), _first_version(updated_at="2026-11-01T00:00:00Z"))
+    answers = [await apply_updated(sessionmaker, alice.id, w, LATER) for w in again]
+    assert [(a.event, a.inserted) for a in answers] == [
+        (AppliedEvent.UNCHANGED, None),
+        (AppliedEvent.UPDATED, None),
+        (AppliedEvent.STALE, None),
+    ]
+    bob_s = await apply_updated(sessionmaker, bob.id, _first_version(), NOW)
+    (bob_row,) = (await rows_of(sessionmaker, bob.id))["workouts"]
+    assert bob_row["id"] != row["id"]
+    assert bob_s.inserted == NewWorkout(bob_row["id"], datetime(2026, 11, 2, 18, 0, tzinfo=UTC))
 
 
 # ---------------------------------------------------------------- a deleted event

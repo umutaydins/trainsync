@@ -2,12 +2,14 @@
 
 Shared resources (DB engine, Redis, the one httpx client, TokenManager, StravaClient) are created
 in `startup` and closed in `shutdown`; jobs reach them through the typed `WorkerContext`. The Hevy
-jobs reach theirs through `HevyDeps` (ADR 0040).
+jobs reach theirs through `HevyDeps` (ADR 0040), and so does the Hevy webhook handler, which
+`process_webhook_event` finds in `WorkerContext.webhook_handlers` (P9.15).
 """
 
 import os
 from contextlib import AsyncExitStack
 from datetime import timedelta
+from functools import partial
 from typing import Any, ClassVar
 
 from arq.connections import ArqRedis, RedisSettings
@@ -38,6 +40,7 @@ from trainsync.modules.hevy.tasks import (
     hevy_sync_templates_job,
     hevy_templates_cron,
 )
+from trainsync.modules.hevy.webhook import handle_webhook_event
 from trainsync.modules.notifications.alerts import ALERTS_CTX_KEY, alerts_cron, build_alert_deps
 from trainsync.modules.notifications.checkin import (
     CHECKIN_CTX_KEY,
@@ -67,6 +70,7 @@ from trainsync.modules.sync.backfill import backfill_job
 from trainsync.modules.sync.context import CTX_KEY, WorkerContext
 from trainsync.modules.sync.disconnect import strava_disconnect_job
 from trainsync.modules.sync.incremental import incremental_cron, incremental_job
+from trainsync.modules.sync.models import WebhookSource
 from trainsync.modules.sync.webhook_retry import retry_webhooks_cron
 from trainsync.modules.sync.webhooks import process_webhook_event_job
 from trainsync.modules.users.lifecycle import purge_user_job
@@ -113,6 +117,24 @@ async def startup(ctx: dict[str, Any]) -> None:
         sleep=sleep,
     )
     strava.with_token_provider(tokens)
+    # Built whether Hevy is on or off; `HevyAccess` refuses every call while it is off.
+    hevy = build_hevy_client(
+        http, settings, redis, process_name("worker"), clock=clock, sleep=sleep
+    )
+    access = HevyAccess(
+        sessionmaker, TokenCipher.from_settings(settings), hevy, enabled=settings.hevy_enabled
+    )
+    hevy_deps = HevyDeps(
+        sessionmaker,
+        access,
+        clock,
+        ArqJobQueue(redis),
+        enabled=settings.hevy_enabled,
+        backfill_pages=settings.hevy_backfill_pages_per_job,
+        sync_interval_minutes=settings.hevy_sync_interval_minutes,
+        events_overlap=timedelta(minutes=settings.hevy_events_overlap_minutes),
+    )
+    ctx[HEVY_CTX_KEY] = hevy_deps
     ctx[CTX_KEY] = WorkerContext(
         settings=settings,
         engine=engine,
@@ -124,6 +146,7 @@ async def startup(ctx: dict[str, Any]) -> None:
         clock=clock,
         sleep=sleep,
         exit_stack=stack,
+        webhook_handlers={WebhookSource.HEVY: partial(handle_webhook_event, hevy_deps)},
     )
     notifier, chat_ref = build_notifier(settings, http, sleep)
     msg = messages_for(settings)
@@ -138,23 +161,6 @@ async def startup(ctx: dict[str, Any]) -> None:
     )
     ctx[COACH_CTX_KEY] = build_coach_deps(
         settings, sessionmaker, http, redis, clock, sleep, messages_for(settings)
-    )
-    # Built whether Hevy is on or off; `HevyAccess` refuses every call while it is off.
-    hevy = build_hevy_client(
-        http, settings, redis, process_name("worker"), clock=clock, sleep=sleep
-    )
-    access = HevyAccess(
-        sessionmaker, TokenCipher.from_settings(settings), hevy, enabled=settings.hevy_enabled
-    )
-    ctx[HEVY_CTX_KEY] = HevyDeps(
-        sessionmaker,
-        access,
-        clock,
-        ArqJobQueue(redis),
-        enabled=settings.hevy_enabled,
-        backfill_pages=settings.hevy_backfill_pages_per_job,
-        sync_interval_minutes=settings.hevy_sync_interval_minutes,
-        events_overlap=timedelta(minutes=settings.hevy_events_overlap_minutes),
     )
     log.info(
         "worker_startup",

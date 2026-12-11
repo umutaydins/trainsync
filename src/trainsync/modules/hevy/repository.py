@@ -206,6 +206,22 @@ class HevyConnectionRepository:
         )
         return stored is not None
 
+    async def store_webhook_received(self, received_at: datetime) -> bool:
+        """Hevy reached trainsync with a delivery the intake stored at `received_at` (P9.15): the
+        worker stores it in `last_webhook_at`, which never moves back. `False` when there is no
+        connection or it is being removed: then nothing is written."""
+        stored = await self._session.scalar(
+            update(HevyConnection)
+            .where(
+                HevyConnection.user_id == self._user_id,
+                HevyConnection.status != HevyStatus.DISCONNECTING.value,
+            )
+            # GREATEST skips a NULL: the first delivery's time is stored as it is.
+            .values(last_webhook_at=func.greatest(HevyConnection.last_webhook_at, received_at))
+            .returning(HevyConnection.user_id)
+        )
+        return stored is not None
+
     async def active_key(self) -> bytes | None:
         """The stored key while the connection is `active`; `None` otherwise."""
         found: bytes | None = await self._session.scalar(

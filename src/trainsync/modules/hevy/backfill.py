@@ -29,7 +29,7 @@ from trainsync.core.jobs import JobQueue
 from trainsync.integrations.hevy.client import HevyClient
 from trainsync.integrations.hevy.models import WorkoutEventsPage
 from trainsync.modules.hevy.access import HevyAccess
-from trainsync.modules.hevy.apply import AppliedEvent, apply_events
+from trainsync.modules.hevy.apply import TEMPLATE_SYNC_DEFER, AppliedEvent, apply_events
 from trainsync.modules.hevy.repository import HevyConnectionRepository
 
 # `since` of every events call of the import: the whole history.
@@ -94,7 +94,7 @@ async def run_backfill(
             return ImportRun(SKIPPED, live=False, page=page, pages=pages, events=events)
         if applied.unlinked:
             # Before the cursor moves: a page read again queues it again (R10, A19).
-            await queue.enqueue_hevy_sync_templates(user_id)
+            await queue.enqueue_hevy_sync_templates(user_id, defer=TEMPLATE_SYNC_DEFER)
         page += 1
         async with sessionmaker.begin() as session:
             await HevyConnectionRepository(session, user_id).store_import_page(

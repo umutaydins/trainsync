@@ -5,15 +5,16 @@ Every writer of a Hevy workout takes its locks in one order: the user's connecti
 exclusively (`lock_live`), so one user's Hevy writers take turns and a disconnect waits (A39);
 the `workouts` row second (A7); what it reads of the stored copy it reads while it holds both.
 Nothing here calls Hevy, queues a job or sends a message: an
-imported history is not news (R6). `apply_updated` is public for P9.15's webhook (A8);
-`apply_events` applies one read of the events feed, for the first import and the incremental
-sync.
+imported history is not news (R6). `apply_updated` is public for P9.15's webhook (A8), and it
+names the workout it inserted, whose summary the webhook and the incremental sync queue (P9.15,
+R5); `apply_events` applies one read of the events feed, for the first import and the
+incremental sync.
 """
 
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -34,6 +35,12 @@ from trainsync.modules.hevy.workout_repository import HevyWorkoutRepository, Raw
 from trainsync.modules.training.models import WorkoutSource
 from trainsync.modules.training.repository import WorkoutRepository
 
+# The events paths (the first import, the incremental sync, the webhook) queue the template sync
+# for sets without a link this late, under its one job id: while it waits arq refuses that id, so
+# they cause one template sync per user per quarter hour at most (A15 of P9.15, P9.14 QA finding
+# 4). `PUT /v1/me/hevy` and the daily run queue it at once.
+TEMPLATE_SYNC_DEFER = timedelta(minutes=15)
+
 
 class AppliedEvent(StrEnum):
     """What an apply did: the `event` label of `hevy_workouts_applied_total`."""
@@ -51,6 +58,14 @@ class AppliedEvent(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class NewWorkout:
+    """A Hevy workout an apply inserted: its `workouts` row and when it ended (P9.15, R5)."""
+
+    workout_id: int
+    ended_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class Applied:
     """What one apply did. `event` is None when the user's connection is gone or being removed:
     nothing was written, and the caller stops."""
@@ -59,6 +74,9 @@ class Applied:
     # The templates of the sets skipped as `no_link`: the events path queues the template sync
     # for them (A19).
     unlinked: frozenset[str] = frozenset()
+    # The workout when this apply inserted its row; None for an edit, a copy seen before and a
+    # re-projection. The webhook and the incremental sync queue its summary (P9.15).
+    inserted: NewWorkout | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,19 +132,22 @@ async def apply_updated(
     exactly its projected sets. An `updated_at` older than the stored copy's changes nothing; the
     same workout again writes nothing."""
     written: Written | None = None
+    row = imported_workout(workout)
     async with sessionmaker.begin() as session:
         if not await HevyConnectionRepository(session, user_id).lock_live():
             return NOT_LIVE
-        held, inserted = await WorkoutRepository(session, user_id).lock_imported(
-            imported_workout(workout)
-        )
+        held, inserted = await WorkoutRepository(session, user_id).lock_imported(row)
         stored = await HevyWorkoutRepository(session, user_id).stored(workout.id)
         if stored is None or workout.updated_at >= stored.hevy_updated_at:
             written = await write_projection(session, user_id, held.id, workout, workout.raw(), now)
     if written is None:
         return counted(Applied(AppliedEvent.STALE))
     changed = inserted or written.changed
-    applied = Applied(AppliedEvent.UPDATED if changed else AppliedEvent.UNCHANGED, written.unlinked)
+    applied = Applied(
+        AppliedEvent.UPDATED if changed else AppliedEvent.UNCHANGED,
+        written.unlinked,
+        NewWorkout(held.id, row.ended_at) if inserted else None,
+    )
     return counted(applied, written.skipped if changed else None)
 
 

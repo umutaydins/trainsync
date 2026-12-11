@@ -3,12 +3,15 @@
 Activity create/update events fetch the activity's *current* state from Strava and upsert it.
 The event payload is only a trigger, so duplicates and out-of-order delivery converge on the
 latest state (ADR 0007). A 404 on fetch means the activity is gone: soft delete. An event of
-another source (`webhook_events.source`, P9.15) is never read as a Strava event.
+another source (`webhook_events.source`, P9.15) is never read as a Strava event: it goes to the
+handler the worker injects for its source (ADR 0040, "Webhook"), and an event of a source
+without one is `ignored`. Either way the claim, the status, the metric, the log lines and the
+retries of ADR 0008 stay here.
 """
 
 import asyncio
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
 from datetime import datetime
 from functools import partial
 from typing import Any, Protocol
@@ -25,13 +28,19 @@ from trainsync.integrations.strava.errors import CircuitOpen, RateLimited, Strav
 from trainsync.integrations.strava.models import StravaActivity
 from trainsync.modules.activities.repository import ActivityRepository
 from trainsync.modules.strava.repository import AthleteRepository
-from trainsync.modules.sync.common import SYNC_MAX_TRIES, retry_after, short_error
-from trainsync.modules.sync.context import job_log_context, worker_context
+from trainsync.modules.sync.common import SYNC_MAX_TRIES, retry_after
+from trainsync.modules.sync.context import SourceHandler, job_log_context, worker_context
 from trainsync.modules.sync.deauthorization import deauthorize
 from trainsync.modules.sync.models import WebhookSource, WebhookStatus
 from trainsync.modules.sync.webhook_repository import WebhookEventRepository
 
 log = get_logger(__name__)
+
+# The outcome of a step that Strava or a source's handler cannot serve now: the event goes back
+# to `pending`, and arq tries the job again at the time the step gave.
+DEFERRED = "deferred"
+# What a step answers: the outcome, and for `DEFERRED` when to try again.
+Step = Callable[[], Awaitable[tuple[str, datetime | None]]]
 
 
 class ActivityFetcher(Protocol):
@@ -48,6 +57,8 @@ class WebhookDeps:
     # Called with the Strava id after an `activity create` was upserted (P5.6: enqueues the
     # new-activity notification). Only live create events: history imports never call it.
     on_new_activity: Callable[[int], Awaitable[object]] | None = None
+    # By `webhook_events.source`: the handler of each source other than Strava (P9.15).
+    handlers: Mapping[str, SourceHandler] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,45 +75,61 @@ async def process_event(deps: WebhookDeps, event_id: int) -> WebhookOutcome:
     if event is None:
         return WebhookOutcome("skipped")  # already processed, or another worker has it
     if event.source == WebhookSource.STRAVA:
-        outcome = await _process(deps, event_id, event.payload, event.attempts)
+        step: Step = partial(_strava, deps, event.payload)
         aspect = webhook_aspect(event.payload["object_type"], event.payload["aspect_type"])
     else:
-        outcome = await _without_handler(deps, event_id, event.source)
+        step = partial(_handled, deps.handlers.get(event.source), event.payload, event.received_at)
         # The one other source, Hevy, sends one kind of event: a workout id (P9.15).
         aspect = HEVY_WEBHOOK_ASPECT
+    outcome = await _process(deps, event_id, event.source, event.attempts, step)
     WEBHOOK_EVENTS.labels(aspect, outcome.status).inc()
     return outcome
 
 
-async def _without_handler(deps: WebhookDeps, event_id: int, source: str) -> WebhookOutcome:
-    """An event of a source this worker has no handler for: processed, outcome `ignored`. The
-    source's own sync still brings what the event named (Hevy's incremental sync, ADR 0040)."""
-    await _set(deps, event_id, WebhookStatus.PROCESSED, processed_at=deps.clock())
-    log.info("webhook_processed", event_id=event_id, outcome="ignored", source=source)
-    return WebhookOutcome("ignored")
-
-
 async def _process(
-    deps: WebhookDeps, event_id: int, payload: dict[str, Any], attempts: int
+    deps: WebhookDeps, event_id: int, source: str, attempts: int, step: Step
 ) -> WebhookOutcome:
-
     try:
-        status = await _apply(deps, payload)
-    except (RateLimited, CircuitOpen) as exc:
-        resume_at = exc.reset_at if isinstance(exc, RateLimited) else exc.retry_at
-        await _set(deps, event_id, WebhookStatus.PENDING)
-        log.info("webhook_deferred", event_id=event_id, resume_at=resume_at)
-        return WebhookOutcome("deferred", resume_at)
+        status, resume_at = await step()
     except asyncio.CancelledError:
         await _set(deps, event_id, WebhookStatus.PENDING)  # worker shutdown: try again later
         raise
     except Exception as exc:
         await _set(deps, event_id, WebhookStatus.FAILED)
-        log.warning("webhook_failed", event_id=event_id, attempts=attempts, error=short_error(exc))
+        # A database error's text holds the statement's parameters (an activity's name, a
+        # workout's notes): the line names the error's type only (design rules, "Logs"; A31).
+        error = type(exc).__name__
+        log.warning(
+            "webhook_failed", event_id=event_id, source=source, attempts=attempts, error=error
+        )
         return WebhookOutcome("failed")
+    if status == DEFERRED:
+        await _set(deps, event_id, WebhookStatus.PENDING)
+        log.info("webhook_deferred", event_id=event_id, source=source, resume_at=resume_at)
+        return WebhookOutcome(DEFERRED, resume_at)
     await _set(deps, event_id, WebhookStatus.PROCESSED, processed_at=deps.clock())
-    log.info("webhook_processed", event_id=event_id, outcome=status)
+    log.info("webhook_processed", event_id=event_id, outcome=status, source=source)
     return WebhookOutcome(status)
+
+
+async def _handled(
+    handler: SourceHandler | None, payload: dict[str, Any], received_at: datetime
+) -> tuple[str, datetime | None]:
+    """An event of a source other than Strava, through its handler. Without one, `ignored`:
+    the source's own sync still brings what the event named (Hevy's incremental sync, ADR
+    0040)."""
+    if handler is None:
+        return "ignored", None
+    return await handler(payload, received_at)
+
+
+async def _strava(deps: WebhookDeps, payload: dict[str, Any]) -> tuple[str, datetime | None]:
+    try:
+        return await _apply(deps, payload), None
+    except RateLimited as exc:
+        return DEFERRED, exc.reset_at
+    except CircuitOpen as exc:
+        return DEFERRED, exc.retry_at
 
 
 async def _apply(deps: WebhookDeps, payload: dict[str, Any]) -> str:
@@ -167,7 +194,13 @@ async def process_webhook_event(ctx: dict[str, Any], event_id: int) -> str:
     with job_log_context(ctx, "process_webhook_event", event_id=event_id):
         wc = worker_context(ctx)
         notify = partial(enqueue_new_activity_notification, wc.redis)
-        deps = WebhookDeps(wc.sessionmaker, wc.strava, wc.clock, on_new_activity=notify)
+        deps = WebhookDeps(
+            wc.sessionmaker,
+            wc.strava,
+            wc.clock,
+            on_new_activity=notify,
+            handlers=wc.webhook_handlers,
+        )
         outcome = await process_event(deps, event_id)
         retry = retry_after(outcome.resume_at, wc.clock())
         if retry is not None:

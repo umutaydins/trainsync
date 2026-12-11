@@ -11,8 +11,10 @@ an apply of a newer copy projects the newer one. It queues nothing (A19) and sen
 from dataclasses import dataclass
 from datetime import datetime
 
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from trainsync.integrations.hevy.client import describe_validation_error
 from trainsync.integrations.hevy.models import Workout
 from trainsync.modules.hevy.apply import NOT_LIVE, Applied, AppliedEvent, counted, write_projection
 from trainsync.modules.hevy.repository import HevyConnectionRepository
@@ -21,6 +23,12 @@ from trainsync.modules.training.repository import WorkoutRepository
 
 # The `kind` label of `hevy_sync_total` for this job (R16).
 REPROJECT = "reproject"
+
+
+class StoredWorkoutUnreadableError(Exception):
+    """A stored copy that the model no longer reads. Its text says which workout, by Hevy's id,
+    and where the copy differs, as the client's error does, and no value of it: arq logs it with
+    the job's error line (P9.14 QA finding 1)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,7 +73,12 @@ async def _reproject_one(
         raw = await HevyWorkoutRepository(session, user_id).raw_of(hevy_workout_id)
         if raw is None:  # pragma: no cover - the raw row goes only with the held workout
             return counted(Applied(AppliedEvent.UNCHANGED))
-        workout = Workout.model_validate(raw)
+        try:
+            workout = Workout.model_validate(raw)
+        except ValidationError as exc:
+            # Not chained: the validation error and its frames hold the copy's values.
+            where = describe_validation_error(exc)
+            raise StoredWorkoutUnreadableError(f"hevy workout {hevy_workout_id}: {where}") from None
         written = await write_projection(session, user_id, workout_id, workout, raw, now)
     if not written.changed:
         return counted(Applied(AppliedEvent.UNCHANGED))

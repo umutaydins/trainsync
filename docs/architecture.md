@@ -468,7 +468,8 @@ import.
    epoch, page by page from the page after `backfill_cursor`, through `HevyAccess` at low
    priority, with no session open while Hevy answers. Each page's events go through the apply,
    oldest first, one transaction per workout; a page with a `no_link` set queues
-   `hevy_sync_templates` (its job id keeps one), which repairs those sets once their links exist
+   `hevy_sync_templates` 15 minutes late (its job id keeps one, so the events paths queue one per
+   user per quarter hour at most; P9.15, A15), which repairs those sets once their links exist
    (step 4). Then the cursor becomes `{"page": n, "page_count": m}`, never moving back. The last
    page (`page >= page_count`, never an empty page alone) finishes the import:
    `backfill_finished_at`, `last_synced_at`, and `events_since = backfill_started_at`, where the
@@ -494,7 +495,8 @@ import.
    `page_count`, through `HevyAccess` at high priority (a first import stops at 80 % of the shared
    budget, a sync goes on to 100 %), with no session open while Hevy answers. Then the apply takes
    every event it read, oldest first over all the pages, one transaction per workout, so a workout
-   edited and then deleted ends deleted; a `no_link` set queues `hevy_sync_templates` once. Then
+   edited and then deleted ends deleted; a `no_link` set queues `hevy_sync_templates` once, 15
+   minutes late as the first import does. Then
    `events_since` becomes the run's start, never moving back, and `last_synced_at` its end: what
    Hevy saved while the run read is read again by the next one, and an event read twice changes
    nothing. Pause and deferral as the first import's; a deferred run applied nothing and reads it

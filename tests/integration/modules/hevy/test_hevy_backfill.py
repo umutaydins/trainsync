@@ -501,11 +501,13 @@ class _Queue:
     """Records the template syncs and re-projections queued; any other job fails the test."""
 
     def __init__(self) -> None:
-        self.templates: list[int] = []
+        self.templates: list[tuple[int, timedelta | None]] = []
         self.reprojections: list[tuple[int, str | None]] = []
 
-    async def enqueue_hevy_sync_templates(self, user_id: int) -> bool:
-        self.templates.append(user_id)
+    async def enqueue_hevy_sync_templates(
+        self, user_id: int, *, defer: timedelta | None = None
+    ) -> bool:
+        self.templates.append((user_id, defer))
         return True
 
     async def enqueue_hevy_reproject(
@@ -539,7 +541,9 @@ async def test_sets_without_a_link_are_repaired(
     queue = _Queue()
     ctx = _ctx(sessionmaker, cipher, hevy_client, alice, queue=queue)
     assert await hevy_backfill(ctx, alice.id) == "finished"
-    assert queue.templates == [alice.id] * PAGES  # every page had a set without a link
+    # Every page had a set without a link; each queues the template sync 15 minutes late, under
+    # its one job id, so the real queue keeps one (A15, P9.14 QA finding 4).
+    assert queue.templates == [(alice.id, timedelta(minutes=15))] * PAGES
     rows = await rows_of(sessionmaker, alice.id)
     assert rows["workout_sets"] == []
     assert all(r["skipped"].get("no_link", 0) > 0 for r in rows["hevy_workouts"])

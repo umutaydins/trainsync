@@ -17,7 +17,7 @@ from arq.worker import Worker
 from fastapi import FastAPI
 from prometheus_client import REGISTRY
 from redis.asyncio import Redis
-from sqlalchemy import event, func, select, text
+from sqlalchemy import event, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from tests.support.accounts import Account, signed_in
@@ -40,9 +40,10 @@ from trainsync.integrations.hevy.client import HevyClient
 from trainsync.integrations.hevy.models import Workout
 from trainsync.modules.hevy.apply import apply_updated, write_projection
 from trainsync.modules.hevy.link_repository import HevyExerciseLinkRepository
-from trainsync.modules.hevy.models import LinkOrigin
+from trainsync.modules.hevy.models import HevyWorkout, LinkOrigin
 from trainsync.modules.hevy.projection import imported_workout
 from trainsync.modules.hevy.repository import HevyConnectionRepository
+from trainsync.modules.hevy.reproject import StoredWorkoutUnreadableError, reproject
 from trainsync.modules.hevy.tasks import hevy_reproject
 from trainsync.modules.hevy.workout_repository import HevyWorkoutRepository
 from trainsync.modules.notifications.models import Notification
@@ -461,3 +462,35 @@ async def test_the_worker_runs_the_reprojection_a_relink_queued(
     sets = await _exercises_by_set(sessionmaker, alice.id, WB)
     assert [sets[0, 0][0], sets[0, 1][0]] == [squat, squat]
     assert await queued(app) == []
+
+
+async def test_an_unreadable_stored_copy_raises_without_its_values(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: TokenCipher,
+    alice: Account,
+) -> None:
+    """P9.14 QA finding 1 (A16 of P9.15): a stored copy the model no longer reads stops the
+    re-projection with an error that says where it differs, as the client's does, and no value
+    of it. Its text, its repr and pytest's report of it, with the arguments of every frame, hold
+    neither the title nor the note, and it chains no cause: arq's error line of the job shows
+    what this report shows."""
+    await _connected(sessionmaker, cipher, alice, KEY_1)
+    await apply_updated(sessionmaker, alice.id, _wa(), NOW)
+    # Built at run time: pytest's report shows the test's own source, which must not hold them.
+    words = (f"Canary title of user {alice.id}", f"Canary note of user {alice.id}")
+    broken = {**_wa().raw(), "title": words[0], "description": words[1], "exercises": words[1]}
+    async with sessionmaker.begin() as session:
+        await session.execute(
+            update(HevyWorkout).where(HevyWorkout.user_id == alice.id).values(raw=broken)
+        )
+
+    with pytest.raises(StoredWorkoutUnreadableError) as raised:
+        await reproject(sessionmaker, alice.id, None, NOW)
+
+    error = raised.value
+    report = str(raised.getrepr(funcargs=True, showlocals=False, chain=True))
+    for shown in (str(error), repr(error), report):
+        assert not [word for word in words if word in shown], shown
+    assert str(error) == f"hevy workout {WA}: exercises list_type"
+    assert error.__cause__ is None
+    assert error.__suppress_context__ is True

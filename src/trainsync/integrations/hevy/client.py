@@ -61,7 +61,13 @@ from trainsync.integrations.resilience.breaker import (
 from trainsync.integrations.resilience.breaker_status import RedisBreakerPublisher
 from trainsync.integrations.resilience.retry import RetryPolicy, is_retryable
 
-__all__ = ["HEVY_BREAKER", "HEVY_BREAKER_KEY_PREFIX", "HevyClient", "build_hevy_client"]
+__all__ = [
+    "HEVY_BREAKER",
+    "HEVY_BREAKER_KEY_PREFIX",
+    "HevyClient",
+    "build_hevy_client",
+    "describe_validation_error",
+]
 
 # The Hevy instance of the shared breaker: no gauge, its state is in Redis under its own prefix,
 # so the Strava status and the stack alert never read it (ADR 0040).
@@ -275,7 +281,7 @@ class HevyClient:
         try:
             return model.model_validate_json(response.content)
         except ValidationError as exc:
-            raise HevyBadResponse(f"{endpoint}: {_describe(exc)}") from None
+            raise HevyBadResponse(f"{endpoint}: {describe_validation_error(exc)}") from None
 
     async def _call(
         self,
@@ -418,8 +424,9 @@ def _template_id(endpoint: str, content: bytes) -> str:
     return text
 
 
-def _describe(exc: ValidationError) -> str:
-    """Where the body differs from the model, without any value of the body."""
+def describe_validation_error(exc: ValidationError) -> str:
+    """Where the body differs from the model, without any value of the body: the client's error
+    text, and the re-projection's for a stored copy (P9.15, A16)."""
     problems = [
         f"{'.'.join(str(part) for part in error['loc']) or 'body'} {error['type']}"
         for error in exc.errors(include_url=False, include_input=False, include_context=False)

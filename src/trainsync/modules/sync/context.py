@@ -1,8 +1,10 @@
 """Typed access to the per-worker resources that `trainsync.entrypoints.worker.settings.startup`
 puts into arq's ctx."""
 
+from collections.abc import Mapping
 from contextlib import AsyncExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Protocol
 
 from arq.connections import ArqRedis
@@ -34,6 +36,18 @@ class ActivitySource(Protocol):
     ) -> list[StravaActivity]: ...
 
 
+class SourceHandler(Protocol):
+    """Processes a stored webhook event of a source other than Strava (P9.15; ADR 0040,
+    "Webhook"), in plain types, so that `sync` imports no module of that source: in, the event's
+    payload and when the intake stored it; out, the outcome and, for `deferred`, when to try
+    again. An exception fails the event, and the retry cron of ADR 0008 tries it again. The
+    worker's composition root puts one per source into `WorkerContext.webhook_handlers`."""
+
+    async def __call__(
+        self, payload: Mapping[str, object], received_at: datetime
+    ) -> tuple[str, datetime | None]: ...
+
+
 @dataclass(frozen=True, slots=True)
 class SyncDeps:
     """What a sync job needs; jobs get it from the worker, tests build it from stubs."""
@@ -58,6 +72,8 @@ class WorkerContext:
     clock: Clock
     sleep: Sleep
     exit_stack: AsyncExitStack
+    # By `webhook_events.source`: the handler of each source other than Strava (P9.15).
+    webhook_handlers: Mapping[str, SourceHandler] = field(default_factory=dict)
 
     def sync_deps(self) -> SyncDeps:
         return SyncDeps(

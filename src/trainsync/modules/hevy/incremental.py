@@ -32,7 +32,7 @@ from trainsync.core.jobs import JobQueue
 from trainsync.integrations.hevy.client import HevyClient
 from trainsync.integrations.hevy.models import WorkoutEvent, WorkoutEventsPage
 from trainsync.modules.hevy.access import HevyAccess
-from trainsync.modules.hevy.apply import AppliedEvent, apply_events
+from trainsync.modules.hevy.apply import TEMPLATE_SYNC_DEFER, AppliedEvent, apply_events
 from trainsync.modules.hevy.models import HevyConnection, HevyStatus
 from trainsync.modules.hevy.repository import HevyConnectionRepository
 
@@ -101,7 +101,8 @@ async def run_sync(
     if applied is None:
         return SyncRun(SKIPPED, live=False, pages=number, events=len(events))
     if applied.unlinked:
-        await queue.enqueue_hevy_sync_templates(user_id)  # R10, A19
+        # R10, A19; late, so the events paths queue one per quarter hour at most (A15).
+        await queue.enqueue_hevy_sync_templates(user_id, defer=TEMPLATE_SYNC_DEFER)
     async with sessionmaker.begin() as session:
         live = await HevyConnectionRepository(session, user_id).store_sync(started_at, clock())
     outcome = SYNCED if live else SKIPPED
