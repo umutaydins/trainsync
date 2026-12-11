@@ -19,6 +19,7 @@ from trainsync.integrations.telegram.client import TelegramApi
 from trainsync.integrations.telegram.notifier import TelegramNotifier
 from trainsync.modules.notifications.models import Notification
 from trainsync.modules.notifications.tasks import NOTIFY_CTX_KEY, NotifyDeps, notify_new_activity
+from trainsync.modules.training.workout_detail import progression_rules
 
 CHAT_ID = 4242
 DASHBOARD = "https://dash.test"
@@ -37,7 +38,14 @@ def telegram_notify_deps(
         max_attempts=2,
     )
     settings = make_settings(dashboard_public_url=DASHBOARD)
-    return NotifyDeps(sessionmaker, TelegramNotifier(api), settings, utc_now, NEUTRAL_EN)
+    return NotifyDeps(
+        sessionmaker,
+        TelegramNotifier(api),
+        settings,
+        utc_now,
+        NEUTRAL_EN,
+        progression_rules(settings),
+    )
 
 
 async def queued_notify_jobs(pool: ArqRedis) -> list[tuple[str, int]]:

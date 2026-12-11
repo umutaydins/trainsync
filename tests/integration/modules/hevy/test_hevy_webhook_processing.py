@@ -25,7 +25,7 @@ from arq.worker import Worker
 from fastapi import FastAPI
 from prometheus_client import REGISTRY
 from pydantic import SecretStr
-from sqlalchemy import event, update
+from sqlalchemy import event, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fake_hevy.seed import FakeExercise, FakeSet, FakeWorkout, template
@@ -37,6 +37,7 @@ from tests.support.hevy_connections import KEY_1, KEY_2, connect_hevy, connectio
 from tests.support.hevy_links import builtin_id, job_ctx, link_template
 from tests.support.hevy_webhooks import dedup_key, deliver, new_secret, token_of, webhook_events
 from tests.support.hevy_workouts import rows_of
+from tests.support.linked import link_chat
 from trainsync.core.crypto import TokenCipher
 from trainsync.core.jobs import create_arq_redis, redis_settings
 from trainsync.core.metrics import HEVY_WEBHOOK_ASPECT
@@ -52,6 +53,7 @@ from trainsync.modules.hevy.models import HevyStatus, LinkOrigin
 from trainsync.modules.hevy.repository import HevyConnectionRepository
 from trainsync.modules.hevy.tasks import HEVY_CTX_KEY
 from trainsync.modules.hevy.webhook import handle_webhook_event
+from trainsync.modules.notifications.models import Notification
 from trainsync.modules.sync.context import CTX_KEY
 from trainsync.modules.sync.models import WebhookEvent, WebhookSource
 from trainsync.modules.sync.webhook_repository import (
@@ -128,14 +130,20 @@ async def _connected(
 
 @dataclass
 class _Queue:
-    """Records the template syncs queued, with their delay; any other job fails the test."""
+    """Records the template syncs queued, with their delay, and the summaries queued; any other
+    job fails the test."""
 
     templates: list[tuple[int, timedelta | None]] = field(default_factory=list)
+    summaries: list[int] = field(default_factory=list)
 
     async def enqueue_hevy_sync_templates(
         self, user_id: int, *, defer: timedelta | None = None
     ) -> bool:
         self.templates.append((user_id, defer))
+        return True
+
+    async def enqueue_hevy_summary(self, workout_id: int) -> bool:
+        self.summaries.append(workout_id)
         return True
 
 
@@ -343,6 +351,52 @@ async def test_a_workout_the_sync_brought_first_is_unchanged(
         "unchanged"
     )
     assert await rows_of(sessionmaker, alice.id) == before
+
+
+async def test_a_new_workout_queues_its_summary_and_an_edit_or_a_copy_seen_before_none(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: TokenCipher,
+    hevy_client: HevyClient,
+    alice: Account,
+    bob: Account,
+    fake_hevy: FakeHevyState,
+) -> None:
+    """R5, A37: the apply decides "new". Alice's delivery inserts her workout, which ended a day
+    ago, and queues its summary (the webhook path has no age bound); the same workout edited at
+    Hevy and handled again, and handled once more unchanged, queue none. Bob's delivery of the
+    same id is Hevy's 404 for him: none."""
+    await _connected(sessionmaker, cipher, fake_hevy, alice, 1)
+    await _connected(sessionmaker, cipher, fake_hevy, bob, 2)
+    fake = _fake_workout(W1, _bench())
+    fake_hevy.account_number(1).workouts = {W1: fake}
+    fake_hevy.account_number(2).workouts = {}
+    queue = _Queue()
+    hevy = job_ctx(sessionmaker, cipher, hevy_client, "unused", queue=queue)[HEVY_CTX_KEY]
+
+    async def handled(user: Account) -> str:
+        payload = {"user_id": user.id, "workout_id": W1}
+        return (await handle_webhook_event(hevy, payload, RECEIVED))[0]
+
+    with structlog.testing.capture_logs() as entries:
+        assert await handled(alice) == "applied"
+    (workout_id,) = [w["id"] for w in (await rows_of(sessionmaker, alice.id))["workouts"]]
+    assert queue.summaries == [workout_id]
+    assert [e for e in entries if e["event"] == "hevy_summary_queued"] == [
+        {
+            "event": "hevy_summary_queued",
+            "log_level": "info",
+            "user_id": alice.id,
+            "workout_id": workout_id,
+            "path": "webhook",
+            "summary_enqueued": True,
+        }
+    ]
+
+    fake.title, fake.updated_at = "Push+", fake.updated_at + timedelta(minutes=5)
+    assert await handled(alice) == "applied"
+    assert await handled(alice) == "unchanged"
+    assert await handled(bob) == "not_found"
+    assert queue.summaries == [workout_id]
 
 
 class _Failing(HevyAccess):
@@ -725,7 +779,10 @@ async def test_the_worker_hands_a_hevy_event_to_the_hevy_handler(
     """Linux only: arq's `Worker.close` sends SIGUSR1. The worker's composition root puts the
     Hevy handler into `WorkerContext.webhook_handlers`: a delivery taken by the API is fetched
     from Hevy and applied by `process_webhook_event`. The connect's template sync and import run
-    first, so every set of the workout has a link and nothing is queued late."""
+    first, so every set of the workout has a link and nothing is queued late. The new workout's
+    summary is queued by name and run by the same worker (P9.15, part 3): no bot token in the
+    settings, so it goes through the `NullNotifier` after its claim."""
+    await link_chat(sessionmaker, 4242, alice.id)
     async with signed_in(app, alice) as api:
         assert (await api.put("/v1/me/hevy", json={"api_key": KEY_1})).status_code == 201
         authorization = await new_secret(api)
@@ -743,3 +800,7 @@ async def test_the_worker_hands_a_hevy_event_to_the_hevy_handler(
     rows = await rows_of(sessionmaker, alice.id)
     assert [r["hevy_workout_id"] for r in rows["hevy_workouts"]] == [W1]
     assert await _last_webhook_at(sessionmaker, alice.id) == stored.received_at
+    (workout_id,) = [w["id"] for w in rows["workouts"]]
+    async with sessionmaker() as session:
+        claims = (await session.execute(select(Notification.kind, Notification.object_id))).all()
+    assert [tuple(c) for c in claims] == [("hevy_workout", workout_id)]

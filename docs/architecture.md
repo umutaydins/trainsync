@@ -500,7 +500,10 @@ import.
    `events_since` becomes the run's start, never moving back, and `last_synced_at` its end: what
    Hevy saved while the run read is read again by the next one, and an event read twice changes
    nothing. Pause and deferral as the first import's; a deferred run applied nothing and reads it
-   all again. It queues no coach job and sends no message (P9.15 sends the summary). Lines
+   all again. It queues no coach job and sends no message itself; a workout it inserted that
+   ended less than `HEVY_SUMMARY_MAX_AGE_MINUTES` (90) before the run's start gets
+   `notify_hevy_workout` queued by name (P9.15), and one inserted and deleted again in the same
+   read gets none. Lines
    `hevy_synced` (pages and counts, never a title or a note), `hevy_sync_import_pending`,
    `hevy_workouts_paused`, `hevy_workouts_deferred`; `hevy_sync_total{kind="incremental"}`. The
    cron `schedule_hevy_sync` runs every minute and queues the sync of each `active` connection

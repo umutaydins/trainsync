@@ -96,6 +96,9 @@ class EventsApplied:
     # The templates of the sets skipped as `no_link`, over every event: the caller queues the
     # template sync once for them (A19).
     unlinked: frozenset[str]
+    # The workouts this read inserted and did not delete again, oldest event first: the
+    # incremental sync queues their summaries (P9.15, R5); the first import does not look.
+    inserted: tuple[NewWorkout, ...] = ()
 
 
 NOT_LIVE = Applied(None)
@@ -113,6 +116,7 @@ async def apply_events(
     are not applied, and the caller stops."""
     counts: Counter[AppliedEvent] = Counter()
     unlinked: set[str] = set()
+    inserted: dict[str, NewWorkout] = {}  # by Hevy's workout id
     for event in reversed(events):
         if isinstance(event, UpdatedWorkoutEvent):
             applied = await apply_updated(sessionmaker, user_id, event.workout, now)
@@ -122,7 +126,12 @@ async def apply_events(
             return None
         counts[applied.event] += 1
         unlinked |= applied.unlinked
-    return EventsApplied(counts, frozenset(unlinked))
+        if isinstance(event, UpdatedWorkoutEvent):
+            if applied.inserted is not None:
+                inserted[event.workout.id] = applied.inserted
+        elif applied.event is AppliedEvent.DELETED:
+            inserted.pop(event.id, None)  # gone again: no summary of a workout that is not there
+    return EventsApplied(counts, frozenset(unlinked), tuple(inserted.values()))
 
 
 async def apply_updated(

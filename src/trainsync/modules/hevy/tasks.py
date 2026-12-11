@@ -71,6 +71,9 @@ class HevyDeps:
     sync_interval_minutes: int = 15
     # `HEVY_EVENTS_OVERLAP_MINUTES`: the incremental sync reads from its last start less this.
     events_overlap: timedelta = timedelta(minutes=60)
+    # `HEVY_SUMMARY_MAX_AGE_MINUTES`: a workout the incremental sync inserts gets its summary
+    # only if it ended less than this before the run (P9.15).
+    summary_max_age: timedelta = timedelta(minutes=90)
 
 
 def hevy_deps(ctx: dict[str, Any]) -> HevyDeps:
@@ -235,6 +238,7 @@ async def hevy_sync(ctx: dict[str, Any], user_id: int) -> str:
                 deps.clock,
                 user_id,
                 overlap=deps.events_overlap,
+                summary_max_age=deps.summary_max_age,
             )
         except HevyPausedError:
             return _paused(user_id, INCREMENTAL, "paused")

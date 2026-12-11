@@ -13,6 +13,9 @@ Outcomes (A9): `applied` (rows written), `unchanged` (the sync brought it first)
 imports the workout once a key works), `deferred` (a rate limit or the open breaker: the event
 goes back to `pending` until then). An outage or any other error is raised: the event is
 `failed`, and the retry cron tries it again as it does a Strava event.
+
+A workout this apply inserted gets its summary queued (P9.15 spec item 6, R5); an edit, or a
+workout the sync brought first, gets none.
 """
 
 from collections.abc import Awaitable, Callable, Mapping
@@ -26,6 +29,7 @@ from trainsync.integrations.hevy.models import Workout
 from trainsync.modules.hevy.access import HevyPausedError
 from trainsync.modules.hevy.apply import TEMPLATE_SYNC_DEFER, AppliedEvent, apply_updated
 from trainsync.modules.hevy.repository import HevyConnectionRepository
+from trainsync.modules.hevy.summary import WEBHOOK, queue_summary
 from trainsync.modules.hevy.tasks import HevyDeps
 
 # The outcomes, the `status` of `webhook_events_total{aspect="hevy:workout"}` once processed.
@@ -75,6 +79,8 @@ async def handle_webhook_event(
     applied = await apply_updated(deps.sessionmaker, user_id, workout, deps.clock())
     if applied.event is None:
         return IGNORED, None  # the connection is being removed: nothing was written
+    if applied.inserted is not None:
+        await queue_summary(deps.queue, user_id, applied.inserted, WEBHOOK)
     if applied.unlinked:
         await deps.queue.enqueue_hevy_sync_templates(user_id, defer=TEMPLATE_SYNC_DEFER)
     return (APPLIED if applied.event is AppliedEvent.UPDATED else UNCHANGED), None

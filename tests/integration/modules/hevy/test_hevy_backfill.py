@@ -19,7 +19,7 @@ from pydantic import SecretStr
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fake_hevy.seed import FakeExercise, FakeSet, FakeTemplate, make_workout
+from fake_hevy.seed import FakeExercise, FakeSet, FakeTemplate, FakeWorkout, make_workout, template
 from fake_hevy.state import FakeHevyState
 from fake_strava.clock import FakeClock
 from tests.conftest import FAKE_HEVY_BASE_URL
@@ -72,6 +72,10 @@ class _Priorities(Recorder):
     async def allow(self, priority: Priority) -> Allowance:
         self.seen.append(priority)
         return Allowance(True)
+
+
+# A workout that ended five minutes before the import ran (P9.15).
+RECENT = "0d3c2b1a-0000-4000-8000-0000000000f1"
 
 
 @pytest.fixture
@@ -583,6 +587,43 @@ async def test_an_old_history_queues_no_coach_job_and_sends_no_message(
     ctx = _ctx(sessionmaker, cipher, hevy_client, alice, queue=app.state.job_queue)
     assert await hevy_backfill(ctx, alice.id) == "finished"
     assert len((await rows_of(sessionmaker, alice.id))["hevy_workouts"]) == 40
+    assert await queued(app) == []
+    async with sessionmaker() as session:
+        assert await session.scalar(select(func.count()).select_from(Notification)) == 0
+
+
+async def test_the_first_import_queues_no_summary(
+    app: FastAPI,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: TokenCipher,
+    hevy_client: HevyClient,
+    alice: Account,
+    fake_hevy: FakeHevyState,
+) -> None:
+    """P9.15 spec item 6, R5: a workout the first import inserts is history, also one that ended
+    five minutes before the import ran; only the webhook and the incremental sync queue a
+    summary. With the worker's own queue: nothing queued, nothing claimed."""
+    await _connected(sessionmaker, cipher, hevy_client, fake_hevy, alice, 1)
+    ended = NOW - timedelta(minutes=5)
+    account = fake_hevy.account_number(1)
+    account.workouts = {
+        RECENT: FakeWorkout(
+            id=RECENT,
+            title="Push",
+            start_time=ended - timedelta(hours=1),
+            end_time=ended,
+            created_at=ended,
+            updated_at=ended,
+            exercises=[FakeExercise(0, template("79D0BB3A"), [FakeSet(0, "normal", 60, 8)])],
+        )
+    }
+    account.deleted.clear()
+    ctx = _ctx(sessionmaker, cipher, hevy_client, alice, queue=app.state.job_queue)
+
+    assert await hevy_backfill(ctx, alice.id) == "finished"
+
+    stored = (await rows_of(sessionmaker, alice.id))["hevy_workouts"]
+    assert [r["hevy_workout_id"] for r in stored] == [RECENT]
     assert await queued(app) == []
     async with sessionmaker() as session:
         assert await session.scalar(select(func.count()).select_from(Notification)) == 0

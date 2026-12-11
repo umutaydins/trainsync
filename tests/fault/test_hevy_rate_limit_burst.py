@@ -28,7 +28,7 @@ from tests.fault.helpers import EVENTS, hevy_calls, job_outcome
 from tests.support.accounts import Account, create_user
 from tests.support.hevy import Recorder, fake_backed_client
 from tests.support.hevy_connections import KEY_1, KEY_2, connect_hevy, connection_of
-from tests.support.hevy_links import job_ctx
+from tests.support.hevy_links import SummaryQueue, job_ctx
 from tests.support.hevy_workouts import rows_of
 from trainsync.core.crypto import TokenCipher
 from trainsync.core.settings import Settings
@@ -149,8 +149,10 @@ async def test_the_import_pauses_at_the_budget_while_another_user_s_sync_runs(
         fake_hevy_client, hevy_settings, HevyBudget(redis, SMALL_BUDGET, fake_clock.now), fake_clock
     )
 
-    def ctx(user: Account, job: str) -> dict[str, Any]:
-        return job_ctx(sessionmaker, cipher, hevy, f"{job}:{user.id}", clock=fake_clock.now)
+    def ctx(user: Account, job: str, **kwargs: Any) -> dict[str, Any]:
+        return job_ctx(
+            sessionmaker, cipher, hevy, f"{job}:{user.id}", clock=fake_clock.now, **kwargs
+        )
 
     end = window_end(fake_clock.now())
     # The import reads 16 pages in this window and defers to its end, the pages applied kept.
@@ -165,8 +167,11 @@ async def test_the_import_pauses_at_the_budget_while_another_user_s_sync_runs(
 
     # In the same window a workout saved at Hevy reaches bob: his sync asks at high priority.
     saved = await _add_workout(fake_hevy_client, 2)
-    assert await job_outcome(hevy_sync(ctx(bob, "hevy-sync"), bob.id)) == "synced"
+    summaries = SummaryQueue()  # a new workout, saved now: its summary is queued (P9.15)
+    sync = hevy_sync(ctx(bob, "hevy-sync", queue=summaries), bob.id)
+    assert await job_outcome(sync) == "synced"
     assert await _hevy_ids(sessionmaker, bob.id) == {saved}
+    assert len(summaries.summaries) == 1
     assert hevy_calls(fake_hevy, EVENTS) == LOW_SHARE + 1
 
     # The import still waits in this window, and asks nothing.
@@ -247,8 +252,11 @@ async def test_a_429_closes_the_window_for_both_until_it_ends(
     fake_clock.set(end + MARGIN)
     restored = await fake_hevy_client.post("/_control/config", json={"rate_limit_per_5min": 1000})
     assert restored.status_code == 200, restored.text
-    assert await job_outcome(hevy_sync(ctx(bob, "hevy-sync"), bob.id)) == "synced"
+    summaries = SummaryQueue()  # a new workout, saved now: its summary is queued (P9.15)
+    sync = hevy_sync(ctx(bob, "hevy-sync", queue=summaries), bob.id)
+    assert await job_outcome(sync) == "synced"
     assert await _hevy_ids(sessionmaker, bob.id) == {saved}
+    assert len(summaries.summaries) == 1
     assert await job_outcome(hevy_backfill(ctx(alice, "hevy-backfill"), alice.id)) == "finished"
     assert len(await _hevy_ids(sessionmaker, alice.id)) == SEED_WORKOUTS
     assert hevy_calls(fake_hevy, EVENTS, "429") == 1  # never more than the first

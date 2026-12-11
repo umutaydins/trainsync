@@ -49,6 +49,18 @@ class NoQueue:
         raise AssertionError(f"no job may be queued here ({name})")
 
 
+class SummaryQueue(NoQueue):
+    """For a sync that may queue the summary of a new workout (P9.15): records the summaries
+    queued; every other enqueue fails the test."""
+
+    def __init__(self) -> None:
+        self.summaries: list[int] = []
+
+    async def enqueue_hevy_summary(self, workout_id: int) -> bool:
+        self.summaries.append(workout_id)
+        return True
+
+
 def job_ctx(
     sessionmaker: async_sessionmaker[AsyncSession],
     cipher: TokenCipher,
@@ -62,10 +74,11 @@ def job_ctx(
     backfill_pages: int = 20,
     sync_interval_minutes: int = 15,
     events_overlap: timedelta = timedelta(minutes=60),
+    summary_max_age: timedelta = timedelta(minutes=90),
 ) -> dict[str, Any]:
     """arq's ctx as the worker's `startup` fills it for the Hevy jobs (the defaults of
     `HEVY_BACKFILL_PAGES_PER_JOB`, `HEVY_SYNC_INTERVAL_MINUTES` and
-    `HEVY_EVENTS_OVERLAP_MINUTES`)."""
+    `HEVY_EVENTS_OVERLAP_MINUTES` and `HEVY_SUMMARY_MAX_AGE_MINUTES`)."""
     access = access or HevyAccess(sessionmaker, cipher, hevy, enabled=enabled)
     deps = HevyDeps(
         sessionmaker,
@@ -76,6 +89,7 @@ def job_ctx(
         backfill_pages=backfill_pages,
         sync_interval_minutes=sync_interval_minutes,
         events_overlap=events_overlap,
+        summary_max_age=summary_max_age,
     )
     return {HEVY_CTX_KEY: deps, "job_id": job_id}
 

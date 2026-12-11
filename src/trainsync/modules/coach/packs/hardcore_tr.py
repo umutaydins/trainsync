@@ -155,6 +155,7 @@ PACK = MessagePack(
         Key.PR_WEIGHT_FOR_REPS: NEUTRAL.texts[Key.PR_WEIGHT_FOR_REPS],
         Key.PR_E1RM: NEUTRAL.texts[Key.PR_E1RM],
         Key.PR_VOLUME: NEUTRAL.texts[Key.PR_VOLUME],
+        Key.HEVY_WORKOUT: NEUTRAL.texts[Key.HEVY_WORKOUT],
         Key.CHECKIN_PROMPT: ("Koç burada. Bugün antrenman yaptın mı?",),
         Key.CHECKIN_REMINDER: ("Bugünkü raporu hâlâ bekliyorum. Antrenman yaptın mı?",),
         Key.CHECKIN_BTN_DONE: NEUTRAL.texts[Key.CHECKIN_BTN_DONE],

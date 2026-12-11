@@ -778,7 +778,8 @@ async def test_the_sync_queues_no_coach_job_and_sends_no_message(
     fake_clock: FakeClock,
 ) -> None:
     """R6: the sync writes through the repositories, with the worker's own queue: no coach job,
-    no notification, no message. A summary of a new workout is P9.15's."""
+    no notification, no message. The one job is the summary of the new workout, which ended
+    within `HEVY_SUMMARY_MAX_AGE_MINUTES` (P9.15): queued by name, sent by its own job."""
     await _imported(sessionmaker, cipher, hevy_client, fake_hevy, alice, 1, _alice_s_history())
     fake_clock.advance(timedelta(minutes=10))
     for change in ({"action": "add", "id": NEW}, {"action": "edit", "id": W1, "title": "Push+"}):
@@ -789,7 +790,8 @@ async def test_the_sync_queues_no_coach_job_and_sends_no_message(
         assert await hevy_sync(ctx, alice.id) == "synced"
 
     assert _synced_line(entries)["updated"] == 2
-    assert await queued(app) == []
+    new_id = _workout_id(await rows_of(sessionmaker, alice.id), NEW)
+    assert await queued(app) == [("notify_hevy_workout", (new_id,), f"notify-hevy:{new_id}")]
     async with sessionmaker() as session:
         assert await session.scalar(select(func.count()).select_from(Notification)) == 0
 
@@ -846,11 +848,17 @@ def _runs(outcome: str) -> float:
 
 
 class _Queue:
-    """Records the imports and the template syncs queued; any other job fails the test."""
+    """Records the imports, the template syncs and the summaries queued; any other job fails the
+    test."""
 
     def __init__(self) -> None:
         self.imports: list[int] = []
         self.templates: list[tuple[int, timedelta | None]] = []
+        self.summaries: list[int] = []
+
+    async def enqueue_hevy_summary(self, workout_id: int) -> bool:
+        self.summaries.append(workout_id)
+        return True
 
     async def enqueue_hevy_backfill(self, user_id: int) -> bool:
         self.imports.append(user_id)
@@ -912,6 +920,126 @@ async def test_a_template_sync_queued_late_holds_its_job_id_while_it_waits(
             ("hevy_sync_templates", (bob.id,), hevy_templates_job_id(bob.id)),
         ]
     )
+
+
+# ---------------------------------------------------------------- the summary (P9.15, R5)
+
+
+def _recent(workout_id: str, ended: datetime, title: str = "Push") -> FakeWorkout:
+    """A bench workout of an hour that ended at `ended`, saved five minutes before the run, so
+    the run's read holds it whatever its age."""
+    return FakeWorkout(
+        id=workout_id,
+        title=title,
+        start_time=ended - timedelta(hours=1),
+        end_time=ended,
+        created_at=SYNC_AT - timedelta(minutes=5),
+        updated_at=SYNC_AT - timedelta(minutes=5),
+        exercises=[FakeExercise(0, BENCH, [FakeSet(0, "normal", 60, 8)])],
+    )
+
+
+@pytest.mark.parametrize(
+    ("max_age", "ended_before", "queued_one"),
+    [
+        (timedelta(minutes=90), timedelta(minutes=89, seconds=59), True),
+        (timedelta(minutes=90), timedelta(minutes=90), False),
+        (timedelta(minutes=30), timedelta(minutes=30), False),
+    ],
+    ids=["just within 90", "at 90", "at 30 of a 30-minute bound"],
+)
+async def test_a_new_workout_gets_its_summary_only_if_it_ended_within_the_bound(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: TokenCipher,
+    hevy_client: HevyClient,
+    alice: Account,
+    fake_hevy: FakeHevyState,
+    max_age: timedelta,
+    ended_before: timedelta,
+    queued_one: bool,
+) -> None:
+    """R5: the incremental sync queues the summary of a workout it inserted that ended less than
+    `HEVY_SUMMARY_MAX_AGE_MINUTES` before the run's start (the injected clock); a workout logged
+    later than that is history."""
+    await _connect(sessionmaker, cipher, fake_hevy, alice, 1)
+    await _finished(sessionmaker, alice.id)
+    account = fake_hevy.account_number(1)
+    account.workouts = {NEW: _recent(NEW, SYNC_AT - ended_before)}
+    account.deleted.clear()
+    queue = _Queue()
+    ctx = _ctx(sessionmaker, cipher, hevy_client, alice, queue=queue, summary_max_age=max_age)
+
+    with structlog.testing.capture_logs() as entries:
+        assert await hevy_sync(ctx, alice.id) == "synced"
+
+    workout_id = _workout_id(await rows_of(sessionmaker, alice.id), NEW)
+    assert queue.summaries == ([workout_id] if queued_one else [])
+    lines = [e for e in entries if e["event"] == "hevy_summary_queued"]
+    assert lines == (
+        [
+            {
+                "event": "hevy_summary_queued",
+                "log_level": "info",
+                "user_id": alice.id,
+                "workout_id": workout_id,
+                "path": "sync",
+                "summary_enqueued": True,
+            }
+        ]
+        if queued_one
+        else []
+    )
+
+
+async def test_an_edit_or_a_workout_seen_before_queues_no_summary(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: TokenCipher,
+    hevy_client: HevyClient,
+    alice: Account,
+    bob: Account,
+    fake_hevy: FakeHevyState,
+) -> None:
+    """The first run inserts alice's recent workout and queues its summary; a second run reads it
+    again in the overlap, a third reads it edited at Hevy: neither queues one. Bob's recent
+    workout of the same id is his: alice's runs never queue it."""
+    await _connect(sessionmaker, cipher, fake_hevy, alice, 1)
+    await _connect(sessionmaker, cipher, fake_hevy, bob, 2)
+    await _finished(sessionmaker, alice.id)
+    recent = _recent(NEW, SYNC_AT - timedelta(minutes=10))
+    for number, workout in ((1, recent), (2, _recent(NEW, SYNC_AT - timedelta(minutes=10)))):
+        fake_hevy.account_number(number).workouts = {NEW: workout}
+        fake_hevy.account_number(number).deleted.clear()
+    queue = _Queue()
+    ctx = _ctx(sessionmaker, cipher, hevy_client, alice, queue=queue)
+
+    assert await hevy_sync(ctx, alice.id) == "synced"
+    (workout_id,) = [w["id"] for w in (await rows_of(sessionmaker, alice.id))["workouts"]]
+    assert queue.summaries == [workout_id]
+
+    assert await hevy_sync(ctx, alice.id) == "synced"
+    recent.title, recent.updated_at = "Push+", SYNC_AT - timedelta(minutes=1)
+    with structlog.testing.capture_logs() as entries:
+        assert await hevy_sync(ctx, alice.id) == "synced"
+
+    assert _synced_line(entries)["updated"] == 1  # the edit was applied
+    assert queue.summaries == [workout_id]
+    assert (await rows_of(sessionmaker, bob.id))["workouts"] == []
+
+
+async def test_a_summary_queued_holds_its_job_id(app: FastAPI) -> None:
+    """The webhook and the sync queue a summary under one job id per workout: a second enqueue
+    while it waits is a no-op (the claim of `notify_hevy_workout` covers the rest); another
+    workout's is not."""
+    queue: ArqJobQueue = app.state.job_queue
+
+    assert await queue.enqueue_hevy_summary(7) is True
+    assert await queue.enqueue_hevy_summary(7) is False
+    assert await queue.enqueue_hevy_summary(8) is True
+
+    assert sorted(await queued(app)) == [
+        ("notify_hevy_workout", (7,), "notify-hevy:7"),
+        ("notify_hevy_workout", (8,), "notify-hevy:8"),
+    ]
 
 
 async def test_the_metrics(

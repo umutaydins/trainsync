@@ -58,6 +58,7 @@ from trainsync.modules.notifications.digest import (
     build_digest_deps,
     digest_cron,
 )
+from trainsync.modules.notifications.hevy_summary import notify_hevy_workout_job
 from trainsync.modules.notifications.tasks import (
     NOTIFY_CTX_KEY,
     NotifyDeps,
@@ -73,6 +74,7 @@ from trainsync.modules.sync.incremental import incremental_cron, incremental_job
 from trainsync.modules.sync.models import WebhookSource
 from trainsync.modules.sync.webhook_retry import retry_webhooks_cron
 from trainsync.modules.sync.webhooks import process_webhook_event_job
+from trainsync.modules.training.workout_detail import progression_rules
 from trainsync.modules.users.lifecycle import purge_user_job
 
 log = get_logger(__name__)
@@ -133,6 +135,7 @@ async def startup(ctx: dict[str, Any]) -> None:
         backfill_pages=settings.hevy_backfill_pages_per_job,
         sync_interval_minutes=settings.hevy_sync_interval_minutes,
         events_overlap=timedelta(minutes=settings.hevy_events_overlap_minutes),
+        summary_max_age=timedelta(minutes=settings.hevy_summary_max_age_minutes),
     )
     ctx[HEVY_CTX_KEY] = hevy_deps
     ctx[CTX_KEY] = WorkerContext(
@@ -151,7 +154,9 @@ async def startup(ctx: dict[str, Any]) -> None:
     notifier, chat_ref = build_notifier(settings, http, sleep)
     msg = messages_for(settings)
     voice = build_voice(settings, redis, msg)
-    ctx[NOTIFY_CTX_KEY] = NotifyDeps(sessionmaker, notifier, settings, clock, msg, voice)
+    ctx[NOTIFY_CTX_KEY] = NotifyDeps(
+        sessionmaker, notifier, settings, clock, msg, progression_rules(settings), voice
+    )
     ctx[ALERTS_CTX_KEY] = build_alert_deps(settings, sessionmaker, redis, notifier, chat_ref, clock)
     ctx[CHECKIN_CTX_KEY] = build_checkin_deps(
         settings, sessionmaker, http, clock, sleep, msg, voice
@@ -195,6 +200,7 @@ class WorkerSettings:
         incremental_job,
         process_webhook_event_job,
         notify_new_activity_job,
+        notify_hevy_workout_job,
         strava_disconnect_job,
         purge_user_job,
         hevy_disconnect_job,

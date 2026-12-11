@@ -7,9 +7,11 @@ budget, a sync goes on to 100 %), with no session open while Hevy answers. Then 
 event it read oldest first (A16), each workout in its own transaction, so a workout edited and
 then deleted ends deleted, also when the two events are on two pages. Then `events_since` becomes
 the run's start, never moving back, and `last_synced_at` the time it ended: what Hevy saved while
-the run read is read again by the next run. The overlap covers a `since` that Hevy may compare
-exclusively or against another timestamp (docs/research/hevy-builtin-template-ids.md,
-implication 6); an event read twice changes nothing the second time.
+the run read is read again by the next run. A workout the run inserted that ended less than
+`HEVY_SUMMARY_MAX_AGE_MINUTES` before the run's start gets its summary queued (P9.15, R5). The
+overlap covers a `since` that Hevy may compare exclusively or against another timestamp
+(docs/research/hevy-builtin-template-ids.md, implication 6); an event read twice changes nothing
+the second time.
 
 While the first import has not finished, a run reads nothing and queues the import (A15), so an
 import whose job was lost goes on from its cursor within one interval.
@@ -35,6 +37,7 @@ from trainsync.modules.hevy.access import HevyAccess
 from trainsync.modules.hevy.apply import TEMPLATE_SYNC_DEFER, AppliedEvent, apply_events
 from trainsync.modules.hevy.models import HevyConnection, HevyStatus
 from trainsync.modules.hevy.repository import HevyConnectionRepository
+from trainsync.modules.hevy.summary import SYNC, queue_summary, summary_due
 
 # The `kind` label of `hevy_sync_total` and the outcomes of one run of the job (R16).
 INCREMENTAL = "incremental"
@@ -74,6 +77,7 @@ async def run_sync(
     user_id: int,
     *,
     overlap: timedelta,
+    summary_max_age: timedelta,
 ) -> SyncRun:
     """One run of the user's incremental sync.
 
@@ -100,6 +104,9 @@ async def run_sync(
     applied = await apply_events(sessionmaker, user_id, events, clock())
     if applied is None:
         return SyncRun(SKIPPED, live=False, pages=number, events=len(events))
+    for workout in applied.inserted:
+        if summary_due(workout, started_at, summary_max_age):
+            await queue_summary(queue, user_id, workout, SYNC)
     if applied.unlinked:
         # R10, A19; late, so the events paths queue one per quarter hour at most (A15).
         await queue.enqueue_hevy_sync_templates(user_id, defer=TEMPLATE_SYNC_DEFER)

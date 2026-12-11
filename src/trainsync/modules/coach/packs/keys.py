@@ -99,6 +99,8 @@ class Key(StrEnum):
     PR_WEIGHT_FOR_REPS = "pr.weight_for_reps"
     PR_E1RM = "pr.e1rm"
     PR_VOLUME = "pr.volume"
+    # The header of a new Hevy workout's summary (P9.15), above the `/done` lines.
+    HEVY_WORKOUT = "hevy.workout"
 
     # Daily check-in (P6.9). Rest and sick/injured answers are calm in every tone (ADR 0020).
     CHECKIN_PROMPT = "checkin.prompt"
@@ -241,6 +243,7 @@ FIELDS: Mapping[Key, frozenset[str]] = {
     Key.PR_WEIGHT_FOR_REPS: _fields("exercise", "load", "reps"),
     Key.PR_E1RM: _fields("exercise", "value"),
     Key.PR_VOLUME: _fields("exercise", "value"),
+    Key.HEVY_WORKOUT: _fields(),
     Key.CHECKIN_PROMPT: _fields(),
     Key.CHECKIN_REMINDER: _fields(),
     Key.CHECKIN_BTN_DONE: _fields(),
