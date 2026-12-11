@@ -354,8 +354,10 @@ to trade cost against answer quality. Without a key, plain text gets the command
 **New-activity notifications**: when a Strava webhook announces a new activity, the worker sends
 one message to the chat linked to the athlete's account, linking to
 `DASHBOARD_PUBLIC_URL/activities/<id>`. A webhook delivered twice still sends one message; a
-backfill of old history sends none. Delivery goes through a `Notifier` interface, so another
-channel (WhatsApp) can be added without touching the job.
+backfill of old history sends none, and neither does an activity that a Hevy workout already
+stands for (its summary is that session's message, see
+[Configuration added for Hevy](#configuration-added-for-hevy-phase-9)). Delivery goes through a
+`Notifier` interface, so another channel (WhatsApp) can be added without touching the job.
 
 ### Setting up a Telegram bot
 1. In Telegram, open a chat with [@BotFather](https://t.me/BotFather), send `/newbot`, choose a
@@ -468,6 +470,25 @@ workouts into the training history, the whole history once and then the changes 
 minutes (`HEVY_SYNC_INTERVAL_MINUTES`); there they are read-only. The local compose stack points `HEVY_API_BASE_URL` at the `fake-hevy` service on
 port 8002 (seeded keys `fake-hevy-key-1`, `fake-hevy-key-2`); `compose.prod.yml` and
 `compose.demo.yml` leave Hevy off.
+
+Since P9.15 a workout saved in Hevy reaches trainsync through Hevy's webhook without waiting for
+the next sync. Each user sets the webhook up on Hevy's site; trainsync cannot do it for them,
+Hevy's API has no endpoint for it. `POST /v1/me/hevy/webhook-secret` answers, once, the two values to paste into
+Hevy's webhook form: the URL, `PUBLIC_API_BASE_URL` followed by `/webhooks/hevy`, and the
+`Authorization` header value, `Bearer ` followed by a new secret, for example
+`{"url": "https://trainsync.example.ts.net/webhooks/hevy", "authorization": "Bearer EXAMPLE-not-a-real-webhook-value-0000000000"}`.
+Only the secret's SHA-256 is stored, so it cannot be shown again: a new call makes a new one and
+the old one stops at once, `DELETE /v1/me/hevy/webhook-secret` removes it (remove the webhook on
+Hevy's site too), and `GET /v1/me/hevy` says whether one is set (`webhook_secret_set`) and when
+Hevy last delivered (`last_webhook_at`). The web's screen for it is planned (P9.18). Without the
+webhook the incremental sync still brings every workout. A new Hevy workout gets its summary in
+the linked Telegram chat once: the `/done` line (sets, exercises, volume, duration) and its
+records, in your language and tone, when the webhook brings it, or when the incremental sync
+brings it within `HEVY_SUMMARY_MAX_AGE_MINUTES` of its end; the first import and edits send
+none. A gym session that is in Hevy and in Strava, a `WeightTraining`, `Workout` or `Crossfit`
+activity that starts within `HEVY_STRAVA_MATCH_MINUTES` of the Hevy workout, counts once in the
+heatmap, the active minutes and the active days, and the Strava activity is not announced
+when the Hevy workout came first; the endurance figures keep the Strava activity.
 
 | Variable | Used by | Default | Purpose |
 |---|---|---|---|

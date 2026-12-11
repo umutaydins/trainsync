@@ -40,6 +40,7 @@ All diagrams are Mermaid, so GitHub renders them inline. They describe the desig
 - [34. Layers — web app and allowed imports](#34-layers--web-app-and-allowed-imports-p812-adr-0039)
 - [35. Sequence — first render in the user's language](#35-sequence--first-render-in-the-users-language-p812-adr-0039)
 - [36. Sequence — Hevy first import and incremental sync](#36-sequence--hevy-first-import-and-incremental-sync-p914)
+- [37. Sequence — Hevy webhook, summary and the Strava twin](#37-sequence--hevy-webhook-summary-and-the-strava-twin-p915)
 
 ---
 
@@ -82,9 +83,9 @@ flowchart LR
             auth["strava router<br/>/auth/strava/* · /v1/me/strava"]
             accounts["accounts<br/>/v1/auth/* · /v1/me · /v1/admin/*<br/>/v1/me/telegram · /v1/telegram/chats"]
             principal["CurrentUser<br/>Bearer · API key · service key + X-Acting-User"]
-            hooks["webhooks router<br/>/webhooks/strava"]
+            hooks["webhooks routers<br/>/webhooks/strava · /webhooks/hevy (P9.15)"]
             read["read API<br/>/v1/* · /v1/stats progress (ADR 0038)"]
-            hevyr["hevy router<br/>/v1/me/hevy · /v1/me/hevy/exercises"]
+            hevyr["hevy router<br/>/v1/me/hevy · /v1/me/hevy/exercises<br/>/v1/me/hevy/webhook-secret (P9.15)"]
             ops["health + /metrics"]
         end
 
@@ -94,11 +95,11 @@ flowchart LR
             proc["process_webhook_event"]
             sched["schedule_incremental<br/>(cron :00, :30)"]
             retry["retry_webhooks<br/>(cron 5 min)"]
-            notify["notify_new_activity"]
+            notify["notify_new_activity · notify_hevy_workout (P9.15)"]
             purge["purge_user"]
             digest["digest_tick<br/>(cron 5 min)"]
             notifier["Notifier<br/>TelegramNotifier · NullNotifier"]
-            hjobs["hevy_backfill · hevy_sync · hevy_reproject<br/>hevy_sync_templates · hevy_disconnect<br/>schedule_hevy_sync (cron every minute) · schedule_hevy_templates (cron :41)"]
+            hjobs["hevy_backfill · hevy_sync · hevy_reproject<br/>hevy_sync_templates · hevy_disconnect · hevy_match_activities (P9.15)<br/>schedule_hevy_sync (cron every minute) · schedule_hevy_templates (cron :41)"]
             haccess["HevyAccess<br/>the user's key, active only"]
         end
 
@@ -120,6 +121,7 @@ flowchart LR
     end
 
     strava -- "webhook POST" --> hooks
+    hevyapi -- "webhook POST, Bearer secret (P9.15)" --> hooks
     client_user -- "Bearer or X-API-Key" --> principal
     principal --> read
     principal --> accounts
@@ -184,7 +186,8 @@ flowchart LR
     readapi -- "X-API-Key (service) + X-Acting-User" --> principal
     dispatch -- "sendMessage" --> telegram
 
-    proc -- "enqueue (activity create only)" --> redis
+    proc -- "enqueue notify_new_activity (activity create only), notify_hevy_workout, hevy_match_activities (P9.15)" --> redis
+    proc -- "Hevy event: fetch the workout (P9.15)" --> haccess
     notify -- "claim (user_id, kind, object_id)" --> pg
     purge -- "delete the user's rows" --> pg
     notify --> notifier
@@ -410,9 +413,10 @@ erDiagram
         timestamptz finished_at
     }
     webhook_events {
-        bigint id PK "no user: routed via the athlete"
+        bigint id PK "no user column: Strava via the athlete, Hevy via payload user_id"
         text dedup_key UK
         jsonb payload
+        varchar source "strava | hevy, default strava (P9.15)"
         text status "pending | processing | processed | failed"
         int attempts
         timestamptz received_at
@@ -422,7 +426,7 @@ erDiagram
     notifications {
         bigint id PK
         bigint user_id FK
-        text kind "new_activity | checkin_* | coach_* | stats_digest_*"
+        text kind "new_activity | checkin_* | coach_* | stats_digest_* | hevy_workout"
         bigint object_id "UK with user_id, kind"
         timestamptz sent_at
     }
@@ -558,7 +562,7 @@ erDiagram
         timestamptz started_at
         timestamptz ended_at "nullable"
         text notes
-        bigint strava_activity_id "nullable, no FK"
+        bigint strava_activity_id "nullable, no FK, the Strava twin of a Hevy workout (P9.15)"
         varchar source "app | hevy, default app"
     }
     workout_sets {
@@ -627,7 +631,7 @@ erDiagram
         timestamptz backfill_finished_at "nullable"
         timestamptz events_since "nullable"
         timestamptz last_synced_at "nullable"
-        timestamptz last_webhook_at "nullable"
+        timestamptz last_webhook_at "nullable, received_at of the latest Hevy delivery (P9.15)"
         text last_error "nullable, a fixed code"
     }
     hevy_api_keys {
@@ -661,6 +665,9 @@ erDiagram
 
 `hevy_api_keys` is a secret table: never exported or logged. `DELETE /v1/me/hevy` and account
 deletion delete its row at once; `hevy_disconnect` or the purge's cascade removes the connection.
+Its `webhook_secret_hash` (P9.15) is the SHA-256 of the secret Hevy sends with each webhook
+delivery; it goes with the row, so a disconnect ends the webhook too. A Hevy delivery is a
+`webhook_events` row with `source = 'hevy'` (section "Strava, sync and nutrition").
 `hevy_exercise_links` go with the connection; the exercises they made stay the user's. The key to
 `exercises` is checked at commit, so the purge's one `DELETE FROM users` passes although it
 removes the user's exercises a cascade level before the links (ADR 0040).
@@ -1309,6 +1316,8 @@ sequenceDiagram
         N-->>N: disabled
     else activity deleted or athlete gone
         N-->>N: skipped
+    else a Hevy workout of the user stands for the activity (P9.15, diagram 37)
+        N-->>N: linked: no claim, no message
     else
         N->>DB: INSERT notifications (user_id, new_activity, strava_id) ON CONFLICT DO NOTHING, COMMIT
         alt already claimed
@@ -2109,9 +2118,10 @@ sequenceDiagram
         loop each event, oldest first, one transaction each
             W->>DB: lock my connection (FOR NO KEY UPDATE), then the workout row
             W->>DB: upsert workout, sets and raw copy where a value differs, or delete
+            W->>DB: an update also relinks the workout to its Strava strength twin (P9.15, diagram 37)
         end
         opt a set without a link
-            W->>Q: enqueue hevy_sync_templates (it queues the re-projection that repairs it)
+            W->>Q: enqueue hevy_sync_templates 15 minutes late (it queues the re-projection that repairs it)
         end
         W->>DB: backfill_cursor = {page, page_count}, never back
     end
@@ -2134,7 +2144,84 @@ sequenceDiagram
             H-->>W: events newest first
         end
         W->>DB: apply every event read, oldest first, one transaction each (as above)
+        opt a workout it inserted that ended less than HEVY_SUMMARY_MAX_AGE_MINUTES before the run
+            W->>Q: enqueue notify_hevy_workout(workout_id), job id notify-hevy:{workout_id} (P9.15)
+        end
         W->>DB: events_since = the start of the run (never back), last_synced_at = now
     end
     Note over W,H: 429, budget closed, breaker open → Retry until the window or the breaker opens, outage → Retry after 60 s.<br/>Key refused (401) → connection invalid, the job paused. Worker killed → the job runs again after the stored page.<br/>Any other error ends the job and arq does not try it again: the next sync queues the import again, a sync runs at its next slot.
+```
+
+## 37. Sequence — Hevy webhook, summary and the Strava twin (P9.15)
+
+One user's webhook, as flow 1e of [architecture.md](architecture.md) has it (ADR 0040). The
+user sets the webhook up on Hevy's site with the two values trainsync answers once. The intake
+only validates, stores and queues; the worker fetches the workout with the user's key and
+applies it as the sync does (diagram 36). When the incremental sync brings a new workout
+instead, it queues the same summary (diagram 36), and the claim sends it once.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as User
+    participant H as Hevy (site and API)
+    participant API as API
+    participant DB as PostgreSQL
+    participant Q as Redis (arq)
+    participant W as Worker: process_webhook_event
+    participant N as Worker: notify_hevy_workout
+    participant T as Notifier (TelegramNotifier)
+
+    U->>API: POST /v1/me/hevy/webhook-secret (signed in)
+    API->>DB: hevy_api_keys.webhook_secret_hash = sha256(new secret), the one before stops
+    API-->>U: 201 {url: PUBLIC_API_BASE_URL/webhooks/hevy, authorization: Bearer secret}, shown once
+    U->>H: paste both into the webhook form
+    Note over U,H: later a workout is saved in Hevy
+    H->>API: POST /webhooks/hevy, Authorization: Bearer secret, {"workoutId": "…"}
+    API->>DB: user by sha256(secret), connection not disconnecting
+    alt no, unknown, replaced or removed secret
+        API-->>H: 401 unauthorized, nothing stored
+    else body over 1 KiB or no workoutId string
+        API-->>H: 400 invalid_webhook
+    else
+        API->>DB: INSERT webhook_events (source hevy, dedup sha256(hevy:user:workout)) ON CONFLICT DO NOTHING
+        opt new row
+            API->>Q: enqueue process_webhook_event(id), job id webhook:{id}
+        end
+        API-->>H: 200 queued or duplicate
+    end
+
+    Q->>W: process_webhook_event(id)
+    W->>DB: claim the event, source hevy → handle_webhook_event (injected by the worker)
+    W->>DB: last_webhook_at = received_at (never back)
+    W->>H: GET /v1/workouts/{id} with the user's key (HevyAccess, high priority)
+    alt Hevy off, key refused, connection not active
+        W->>DB: processed, ignored (the sync imports it once a key works)
+    else Hevy 404 (not this user's workout, or gone)
+        W->>DB: processed, not_found, nothing written
+    else 429, budget closed, breaker open
+        W->>DB: pending, arq Retry when the window or the breaker opens
+    else outage or any other error
+        W->>DB: failed (retry cron with backoff, dead letter after 8 attempts)
+    else the workout
+        W->>DB: lock my connection, then the workout: apply, relink the nearest Strava strength twin
+        opt the apply inserted the workout
+            W->>Q: enqueue notify_hevy_workout(workout_id), job id notify-hevy:{workout_id}
+        end
+        W->>DB: processed, applied or unchanged
+    end
+
+    Q->>N: notify_hevy_workout(workout_id)
+    alt no linked chat, or the workout gone
+        N-->>N: disabled or skipped
+    else
+        N->>DB: INSERT notifications (user_id, hevy_workout, workout_id) ON CONFLICT DO NOTHING, COMMIT
+        alt already claimed
+            N-->>N: duplicate: send nothing
+        else claimed
+            N->>T: header, the /done summary and records, in the user's language and tone
+        end
+    end
+
+    Note over W,N: Strava second: sync upserts a WeightTraining, Workout or Crossfit activity and queues<br/>hevy_match_activities by name, which links it under the same locks.<br/>notify_new_activity skips an activity a Hevy workout stands for (linked, diagram 12).
 ```

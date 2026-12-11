@@ -58,7 +58,7 @@ periods with the ones before, in their own time zone (ADR 0038).
   `integrations/resilience/`. The API checks a key with it at connect (P9.12). The worker builds
   it too; its Hevy jobs call it only through `HevyAccess` (`modules/hevy/access.py`, P9.12),
   from P9.13 on the template sync (flow 1c), from P9.14 on the first workout import and the
-  incremental sync (flow 1d).
+  incremental sync (flow 1d), from P9.15 on the fetch of the one workout a webhook names (flow 1e).
 - **fake_strava**: a small FastAPI app that mimics the endpoints we use, with configurable
   latency, error rate and rate-limit headers. Used for local dev, integration tests and load tests.
 - **fake_hevy**: the same for the Hevy endpoints the client uses: accounts by API key, an events
@@ -117,9 +117,9 @@ flowchart TB
 | `integrations/openfoodfacts/` | product lookup | `core` |
 | `modules/auth/` | users, sessions, invites, password resets: argon2id hashing, login limits (Redis), `CurrentUser` dependency (Bearer / API key / service key + `X-Acting-User`), `/v1/auth` | `core` |
 | `modules/strava/` | OAuth routes bound to the signed-in user, athletes, encrypted tokens, `TokenManager`, `/v1/me/strava` | `auth`, `core`, `integrations` |
-| `modules/activities/` | activity upserts, reads, `/v1/activities` | `strava` tables |
-| `modules/sync/` | backfill, incremental, webhook intake/processing/retry, deauthorization, `/v1/sync/status` | `activities`, `strava` |
-| `modules/hevy/` | the Hevy connection per user (ADR 0040): connection and encrypted key, `/v1/me/hevy`, the `hevy_disconnect` job, `HevyAccess` (the one way a job calls Hevy for a user) (P9.12); the exercise links (`/v1/me/hevy/exercises`), the committed map of Hevy's built-in templates (`builtin_map.json`), the muscle and equipment tables (`mapping.py`), the `hevy_sync_templates` job and its daily cron, `template_for` and `resolve` (P9.13); the workout import (P9.14, flow 1d): `hevy_workouts` (`workout_repository.py`), the pure projection of a Hevy workout (`projection.py`), the apply of one event and of one read of the events feed (`apply.py`, with `apply_updated` for P9.15), the re-projection and its `hevy_reproject` job (`reproject.py`), the first import and its `hevy_backfill` job (`backfill.py`), the incremental sync, its `hevy_sync` job and the `schedule_hevy_sync` cron (`incremental.py`) | `auth`, `core`, `integrations`; by its layer `training` (exercises: `ExerciseRepository.ensure_custom`; workouts and sets: `WorkoutRepository`), `activities`, `strava`; never `sync` |
+| `modules/activities/` | activity upserts, reads, `/v1/activities`; `STRENGTH_SPORT_TYPES`, the sport types of a gym session (P9.15) | `strava` tables |
+| `modules/sync/` | backfill, incremental, webhook intake/processing/retry, deauthorization, `/v1/sync/status`; since P9.15 the dispatch of an event of another source to the handler the worker injects (`SourceHandler`, flow 1e), and the callback after an upsert of a strength activity that queues `hevy_match_activities` by name | `activities`, `strava` |
+| `modules/hevy/` | the Hevy connection per user (ADR 0040): connection and encrypted key, `/v1/me/hevy`, the `hevy_disconnect` job, `HevyAccess` (the one way a job calls Hevy for a user) (P9.12); the exercise links (`/v1/me/hevy/exercises`), the committed map of Hevy's built-in templates (`builtin_map.json`), the muscle and equipment tables (`mapping.py`), the `hevy_sync_templates` job and its daily cron, `template_for` and `resolve` (P9.13); the workout import (P9.14, flow 1d): `hevy_workouts` (`workout_repository.py`), the pure projection of a Hevy workout (`projection.py`), the apply of one event and of one read of the events feed (`apply.py`, with `apply_updated` for P9.15), the re-projection and its `hevy_reproject` job (`reproject.py`), the first import and its `hevy_backfill` job (`backfill.py`), the incremental sync, its `hevy_sync` job and the `schedule_hevy_sync` cron (`incremental.py`); the webhook (P9.15, flow 1e): the secret (`webhook_secret.py`, `POST` and `DELETE /v1/me/hevy/webhook-secret`), the intake `POST /webhooks/hevy` (`webhook_router.py`), the processing of a Hevy event (`webhook.py`, the handler the worker injects into `sync`), which new workouts get a summary (`summary.py`), the Strava match and its `hevy_match_activities` job (`match.py`) | `auth`, `core`, `integrations`; by its layer `training` (exercises: `ExerciseRepository.ensure_custom`; workouts and sets: `WorkoutRepository`), `activities`, `strava`; never `sync`, only its table `webhook_events` (P9.15) |
 | `modules/training/` | exercises, programs, workouts, sets, generator, progression, plates, `/v1/training` | `activities` |
 | `modules/checkin/` | daily check-ins, streaks, `/v1/checkins` | `training` |
 | `modules/nutrition/` | foods, logs, energy balance, free sugar, `/v1/nutrition` | `training`, `activities` |
@@ -128,7 +128,7 @@ flowchart TB
 | `modules/admin/` | owner-only `/v1/admin`: invites, account list, reset links | every module below it |
 | `modules/stats/` | `/v1/stats`: weekly totals and progress statistics (periods, endurance, strength, adherence, consistency, food, body, series, heatmap, PRs), the versioned cache and `user_data_versions` (ADR 0038) | every module below it (reads check-ins, nutrition rules, user settings) |
 | `modules/chat/` | the Telegram conversation over the read API: command features, parsing, formatting, assistant loop (daily limit per user), chat links (`telegram_chats`), `/v1/me/telegram` and the service-key-only `/v1/telegram/chats` | every module below it |
-| `modules/notifications/` | worker senders: new activity, check-in, coach, progress digests, stack alerts | everything below it |
+| `modules/notifications/` | worker senders: new activity, the Hevy workout summary (`hevy_summary.py`, P9.15), check-in, coach, progress digests, stack alerts | everything below it |
 | `entrypoints/` | `api/app.py`, `worker/settings.py`, `bot/main.py`, `demo/`, `cli/` (owner tools: `invite`, `owner`) | everything |
 | `ops/` | backup CLI, retention, alert delivery | standard library only |
 
@@ -233,7 +233,7 @@ Strava and sync:
 | `activities` | `id`, `user_id`, `strava_activity_id` (unique), `athlete_id`, `name`, `sport_type`, `start_date` (timestamptz), `distance_m`, `moving_time_s`, `elapsed_time_s`, `elevation_gain_m`, `average_heartrate` (nullable), `raw` (jsonb), `deleted_at` (nullable), `synced_at` | upsert on `strava_activity_id`; soft delete |
 | `sync_runs` | `id`, `user_id`, `athlete_id`, `kind` (backfill / incremental), `status`, `cursor` (jsonb), `pages`, `upserted`, `error`, `started_at`, `updated_at`, `finished_at` | `cursor` makes backfill resumable; `updated_at` is a per-page heartbeat |
 | `webhook_events` | `id`, `dedup_key` (unique), `payload` (jsonb), `source` (`strava` by default / `hevy`; migration 0023), `status`, `attempts`, `received_at`, `last_attempt_at`, `processed_at` | Strava: dedup on (subscription_id, object_type, object_id, aspect_type, event_time). Hevy (`POST /webhooks/hevy`, P9.15): dedup on (user, Hevy workout id), payload `{"user_id", "workout_id"}`, written by the Hevy intake's own insert |
-| `notifications` | `id`, `user_id`, `kind` (`new_activity`, `checkin_prompt`, `checkin_reminder`, `coach_*`, `stats_digest_week`, `stats_digest_month`), `object_id`, `sent_at`; unique (`user_id`, `kind`, `object_id`) | claimed before sending, released on a failed send (ADR 0012); check-in kinds use the local date `yyyymmdd` as `object_id` (ADR 0020), digests the first day of the period |
+| `notifications` | `id`, `user_id`, `kind` (`new_activity`, `checkin_prompt`, `checkin_reminder`, `coach_*`, `stats_digest_week`, `stats_digest_month`, `hevy_workout` since migration 0023), `object_id`, `sent_at`; unique (`user_id`, `kind`, `object_id`) | claimed before sending, released on a failed send (ADR 0012); check-in kinds use the local date `yyyymmdd` as `object_id` (ADR 0020), digests the first day of the period, the Hevy workout summary (P9.15) the `workouts.id` of the Hevy workout |
 
 Indexes: `activities (athlete_id, start_date desc)`, `activities (athlete_id, sport_type, start_date)`,
 `activities (user_id, start_date desc)`, `webhook_events (status, received_at)`.
@@ -242,8 +242,8 @@ Hevy (Phase 9, ADR 0040, migration 0020; P9.12; migration 0021: P9.13; migration
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `hevy_connections` | `user_id` (PK, FK `users` cascade), `hevy_user_id` (text, unique), `username`, `status` (`active` / `invalid` / `disconnecting`), `push_routines` (default false), `connected_at`, `backfill_started_at`, `backfill_cursor` (jsonb), `backfill_finished_at`, `events_since`, `last_synced_at`, `last_webhook_at`, `last_error` | one connection per user and one user per Hevy account; `invalid` after Hevy refused the stored key (`last_error` a fixed code such as `invalid_key`), `disconnecting` while `hevy_disconnect` runs; exported with the user's data. `backfill_started_at`, `backfill_cursor` (`{"page": n, "page_count": m}`), `backfill_finished_at`, `events_since` and `last_synced_at` are written by the first import (flow 1d, step 5), `events_since` and `last_synced_at` then by the incremental sync (step 6), `push_routines` by P9.17 |
-| `hevy_api_keys` | `user_id` (PK, FK `hevy_connections` cascade), `api_key_enc` (Fernet, `TokenCipher`), `webhook_secret_hash` (SHA-256, unique, nullable; P9.15) | a secret table: never exported, never logged; deleted at once by `DELETE /v1/me/hevy` and by account deletion |
+| `hevy_connections` | `user_id` (PK, FK `users` cascade), `hevy_user_id` (text, unique), `username`, `status` (`active` / `invalid` / `disconnecting`), `push_routines` (default false), `connected_at`, `backfill_started_at`, `backfill_cursor` (jsonb), `backfill_finished_at`, `events_since`, `last_synced_at`, `last_webhook_at`, `last_error` | one connection per user and one user per Hevy account; `invalid` after Hevy refused the stored key (`last_error` a fixed code such as `invalid_key`), `disconnecting` while `hevy_disconnect` runs; exported with the user's data. `backfill_started_at`, `backfill_cursor` (`{"page": n, "page_count": m}`), `backfill_finished_at`, `events_since` and `last_synced_at` are written by the first import (flow 1d, step 5), `events_since` and `last_synced_at` then by the incremental sync (step 6), `last_webhook_at` by the worker when it processes a Hevy webhook event (flow 1e: the event's `received_at`, never moving back), `push_routines` by P9.17 |
+| `hevy_api_keys` | `user_id` (PK, FK `hevy_connections` cascade), `api_key_enc` (Fernet, `TokenCipher`), `webhook_secret_hash` (SHA-256, unique, nullable; P9.15) | a secret table: never exported, never logged; deleted at once by `DELETE /v1/me/hevy` and by account deletion. `webhook_secret_hash` is written by `POST` and cleared by `DELETE /v1/me/hevy/webhook-secret` (flow 1e), kept when a new key is saved, and goes with the row; `POST /webhooks/hevy` finds its user by it |
 | `hevy_exercise_links` | PK (`user_id`, `hevy_template_id`); `user_id` FK `hevy_connections` cascade; `exercise_id` (nullable, FK `exercises`, no action, `DEFERRABLE INITIALLY DEFERRED`), `hevy_title`, `hevy_type` (text, as Hevy sends it, no check), `hevy_primary_muscle`, `hevy_secondary_muscles` (text[]), `hevy_equipment`, `origin` (`builtin` / `created` / `untracked` / `pending` / `manual`), `updated_at`; index (`user_id`, `exercise_id`) | one per user and Hevy template (flow 1c); a check ties `origin` to `exercise_id` (`builtin` and `created` have one, `untracked` and `pending` none, `manual` either). It hangs on the connection, not on `users` (ADR 0040), so it goes with the connection, and the purge reaches it through `users → hevy_connections`. A linked exercise cannot be deleted, but that key is checked at commit: the purge's one `DELETE FROM users` removes the user's exercises a cascade level before the links, and a key checked with the statement would refuse it. Exported with the user's data |
 | `hevy_workouts` | PK (`user_id`, `hevy_workout_id`); `user_id` FK `hevy_connections` cascade; `workout_id` (unique, FK `workouts` cascade), `raw` (jsonb), `hevy_updated_at`, `projected_sets`, `skipped` (jsonb, default `{}`), `synced_at` | one per user and Hevy workout (ADR 0040, "Workout import, in detail"): `raw` is the workout as Hevy sent it, `workout_id` the `workouts` row it is projected into, which every Hevy workout gets, also with no set projected; `skipped` counts the sets that were not, by reason (`no_link`, `unknown_type`, `not_projected_type`, `no_reps`, `reps_out_of_range`, `weight_out_of_range`, `untracked`; `SkipReason` in `modules/hevy/models.py`), a reason that did not occur is absent. It hangs on the connection like the links; both its keys are cascades, so a deleted workout takes its row, and the purge reaches it through `users → hevy_connections` and `users → workouts` and needs no deferred key. Exported with the user's data, `raw` included. Written by the apply (flow 1d): by the first import, the incremental sync and the re-projection; the workout answers and `/v1/sync/status` read it |
 
@@ -255,7 +255,7 @@ Training (Phase 6, per user since Phase 8, no `athlete_id`; every table below ha
 | `programs` | `id`, `name`, `goal` (strength / hypertrophy / general), `days_per_week`, `weeks`, `active`, `created_at` | partial unique index: at most one active program per user |
 | `program_days` | `id`, `program_id` (FK cascade), `day_index`, `name`, `weekday` (0–6, nullable), `start_time` (nullable); unique (`program_id`, `day_index`) | `weekday`/`start_time` drive the coach's reminders; null = default spread and `WORKOUT_REMINDER_TIME` (ADR 0030) |
 | `program_exercises` | `id`, `program_day_id` (FK cascade), `exercise_id`, `position`, `sets`, `rep_min`, `rep_max`, `rest_seconds`, `start_weight_kg`, `progression` | |
-| `workouts` | `id`, `client_id` (uuid, unique per user), `program_day_id` (nullable, set null), `started_at`, `ended_at`, `notes`, `strava_activity_id` (link, no FK), `source` (`app` / `hevy`, default `app`; migration 0022) | started with `PUT` by `client_id`: a retried start is one workout (ADR 0017); a `hevy` workout is imported from Hevy (`hevy_workouts`) and read-only here (ADR 0040) |
+| `workouts` | `id`, `client_id` (uuid, unique per user), `program_day_id` (nullable, set null), `started_at`, `ended_at`, `notes`, `strava_activity_id` (link, no FK), `source` (`app` / `hevy`, default `app`; migration 0022) | started with `PUT` by `client_id`: a retried start is one workout (ADR 0017); a `hevy` workout is imported from Hevy (`hevy_workouts`) and read-only here (ADR 0040). A `hevy` workout's `strava_activity_id` is written by the match (P9.15, flow 1e): its Strava strength twin, no unique index; an app workout's is never written by it (the demo seed writes its own). The consistency statistics leave out an activity that any workout of the user links to (flow 7e) |
 | `workout_sets` | `id`, `client_id` (uuid, unique per user), `workout_id` (FK cascade), `exercise_id`, `set_index`, `reps`, `weight_kg` numeric(6,2), `rpe`, `is_warmup`, `completed_at`, `rest_seconds` | upsert on `client_id`: a retried log is one row |
 | `body_metrics` | (`user_id`, `date`) PK, `weight_kg` | only what the user enters |
 | `daily_checkins` | `id`, `date` (unique per user, local day), `status` (done / partial / skipped / rest / sick_or_injured), `workout_id` (nullable, set null), `reason_note`, `sleep_hours`, `energy_1_5`, `body_weight_kg`, `created_at`, `updated_at` | upsert on (`user_id`, `date`); a body weight is also written to `body_metrics` (P6.9, ADR 0020) |
@@ -431,7 +431,8 @@ import.
    `disconnecting` (else nothing is written). Every transaction that writes a user's links, Hevy
    workouts, their sets or an exercise made for a link takes it first, before any other row, and
    holds it until its end: the apply, the re-projection (step 4), the template sync's write (flow
-   1c, step 3) and the re-link (flow 1c, step 5). So one user's Hevy writers take turns, a
+   1c, step 3), the re-link (flow 1c, step 5) and the match job (flow 1e, step 5). So one user's
+   Hevy writers take turns, a
    disconnect waits for the writer, and another user's writer never waits (A39; two writers that
    held it side by side deadlocked on the user's statistics version row). Then the
    workout row is inserted if new and held `FOR UPDATE`, then the stored copy is read; an
@@ -442,8 +443,11 @@ import.
    statistics version. A workout with no set to store keeps its row. A `deleted` event holds the
    connection, then the workout, reads the stored copy again and deletes the workout (its sets
    and raw row by cascade) unless `deleted_at` is older; a workout never seen changes nothing.
-   The apply calls nothing at Hevy, queues no job and sends no message; it names the templates
-   of `no_link` sets for its caller. `apply_updated` is public for P9.15's webhook. A read of the
+   Last in the same transaction, unless the copy was stale, the workout is linked to its Strava
+   strength twin, or a link that no longer holds is dropped (P9.15, flow 1e, step 5). The apply calls nothing at
+   Hevy, queues no job and sends no message; it names the templates of `no_link` sets, and a
+   workout whose row it inserted, for its caller. `apply_updated` applies one fetched workout,
+   for the webhook (flow 1e, step 3) as for each event of a read. A read of the
    events feed, which Hevy gives newest first, is applied oldest first (`apply_events`), so a
    workout edited and then deleted ends deleted (A16). Metrics:
    `hevy_workouts_applied_total{event}`, and `hevy_sets_skipped_total{reason}` for every
@@ -486,8 +490,9 @@ import.
    `hevy_backfill_yielded` and `hevy_backfill_finished` (pages and counts, never a title or a
    note), `hevy_workouts_paused`, `hevy_workouts_deferred`; `hevy_sync_total{kind="backfill"}`.
 6. Incremental sync: `hevy_sync(user_id)` (`modules/hevy/incremental.py`). Job id
-   `hevy-sync:{user_id}`, `max_tries` 5, no kept result, so the cron's next slot and P9.15's
-   webhook (`enqueue_hevy_sync`) can queue it again at once. A run with no live connection does
+   `hevy-sync:{user_id}`, `max_tries` 5, no kept result, so the cron's next slot can queue it
+   again at once (the webhook does not queue it: it applies the one workout it names, flow 1e).
+   A run with no live connection does
    nothing (`skipped`). While the first import has not finished it reads nothing, queues
    `hevy_backfill` (its job id keeps one) and answers `import_pending`, so an import whose job was
    lost goes on from its cursor within one interval. Otherwise it reads `GET /v1/workouts/events`
@@ -511,6 +516,102 @@ import.
    interval: every connected user once per interval, spread over it (ADR 0037); nothing while
    Hevy is off. Its line `hevy_sync_scheduled` (slot, users queued) only in a minute with a
    connection due.
+
+### 1e. Hevy webhook, summary and one session once (P9.15, ADR 0040, "Webhook", "One session once")
+Hevy's webhook belongs to the user's API key and is set up by the user on Hevy's site; Hevy's API
+has no endpoint for it. It fires for new workouts only and sends `{"workoutId": "<id>"}`, so the
+incremental sync (flow 1d, step 6) stays the source of truth for edits, deletions and anything
+the webhook missed. No real delivery has been seen by a test (an owner check at P9.19).
+1. Secret: `POST /v1/me/hevy/webhook-secret` (signed in, the caller's own; `404` while Hevy is
+   off or `hevy_not_connected`, `409 hevy_disconnecting`) makes 32 random bytes (`new_token`, 43
+   URL-safe characters), stores only their SHA-256 in `hevy_api_keys.webhook_secret_hash` in place
+   of the one before, which finds nothing from the commit on, and answers `201` once, with
+   `Cache-Control: no-store`: `url` (`PUBLIC_API_BASE_URL` + `/webhooks/hevy`) and
+   `authorization` (`Bearer <secret>`), the two values to paste into Hevy's webhook form.
+   `DELETE /v1/me/hevy/webhook-secret` clears it (`204`, also when none was set and while the
+   connection is being removed). `GET /v1/me/hevy` says `webhook_secret_set` and
+   `last_webhook_at`, never the value. A new key (`PUT /v1/me/hevy`) keeps the secret; a
+   disconnect deletes the key row and the secret with it, so Hevy's next delivery gets `401` and a
+   reconnect needs a new secret. Lines `hevy_webhook_secret_created` (`rotated`),
+   `hevy_webhook_secret_removed`, `hevy_webhook_secret_refused`; the web's screen for it is
+   planned in P9.18.
+2. Intake: `POST /webhooks/hevy` (`modules/hevy/webhook_router.py`; `404` while Hevy is off)
+   validates, persists and enqueues, and calls nothing at Hevy. The secret first: the
+   `Authorization` value without one leading `Bearer ` (any case), 1 to 256 visible ASCII
+   characters, whose SHA-256 finds a user whose connection is not `disconnecting`; else `401
+   unauthorized` with `WWW-Authenticate: Bearer`, one answer for no, a malformed, an unknown, a
+   replaced and a removed secret, nothing stored (`hevy_webhook_refused`, a `warning` with
+   `reason`). The lookup is by the unique hash, so the secret itself is never compared. Then the
+   body, read to 1 KiB: a JSON object whose `workoutId` is a string of 1 to 64 visible ASCII
+   characters (other keys ignored), else `400 invalid_webhook`. Then one `INSERT … ON CONFLICT
+   (dedup_key) DO NOTHING` into `webhook_events` with `source = 'hevy'`, `dedup_key =
+   sha256("hevy:{user_id}:{workoutId}")` and the payload `{"user_id", "workout_id"}`: the
+   intake's own statement, since `hevy` may not import `sync`'s repository. A new row queues
+   `process_webhook_event(id)` (job id `webhook:{id}`; a failed enqueue is logged and still
+   answered `200`, the retry cron finds the stale `pending` event). The answer is exactly `200`,
+   `{"status": "queued"}` or `{"status": "duplicate"}`. `webhook_events_total{aspect="hevy:workout"}`
+   counts `queued`, `duplicate`, `refused` and `invalid`. No line holds the secret or its hash.
+   The gateway forwards the path in its `webhooks` route (64 KB body limit); its logs hold no
+   `Authorization` value (`docs/operations.md`).
+3. Processing: `process_webhook_event` (`modules/sync/webhooks.py`) claims the event and keeps its
+   status, its metric, its log lines (with `source`) and the retries of ADR 0008 as for a Strava
+   event; a Hevy event goes to `handle_webhook_event` (`modules/hevy/webhook.py`), which the
+   worker's composition root puts into `WorkerContext.webhook_handlers` (`SourceHandler`, a
+   `Protocol` in plain types), so `sync` and `hevy` import neither each other. The handler stores
+   the event's `received_at` in `last_webhook_at` (never moving back; no connection or one being
+   removed → `ignored`), then fetches `GET /v1/workouts/{id}` with that user's key through
+   `HevyAccess` at high priority, no session open: Hevy off, the key refused or a connection not
+   `active` → `ignored` (the incremental sync imports it once a key works); Hevy's `404` →
+   `not_found`, nothing written (also for an id of another user's account: the secret names the
+   user, the key is theirs); a rate limit or the open breaker → `deferred`: the event goes back
+   to `pending` and arq tries it again when the window or the breaker opens; an outage or any
+   other error → `failed`, retried by the cron with its backoff, a dead letter after 8 attempts
+   as a Strava event (`/v1/sync/status` counts Hevy events with Strava's). Then the fetched
+   workout, not the event, goes through `apply_updated` (flow 1d, step 2): `applied`, or
+   `unchanged` when the sync brought it first; `ignored` if the connection is being removed by
+   then. Sets without a link queue the template sync 15 minutes late, as the sync does.
+4. Summary: the webhook's processing queues `notify_hevy_workout(workout_id)` by name (job id
+   `notify-hevy:{workout_id}`) when its apply inserted the workout; the incremental sync when its
+   apply inserted it and it ended less than `HEVY_SUMMARY_MAX_AGE_MINUTES` (90) before the run's
+   start; the first import, an edit and a re-projection never (`modules/hevy/summary.py`, line
+   `hevy_summary_queued` with `path`). The job (`modules/notifications/hevy_summary.py`) is sent
+   like the new-activity message (flow 6b): to the user's linked chat whenever the bot is on, no
+   quiet hours; it claims (`hevy_workout`, `workouts.id`) before it sends, so the webhook, the
+   sync, a second job and a retry send it once; a definite failure releases the claim and arq
+   tries again with the same backoff (5 tries), an unknown outcome keeps it. The text, in the
+   user's language and tone: a header line (pack key `hevy.workout`), the line `/done` shows
+   (sets, exercises, volume, duration) and the records; no program verdict, since a Hevy workout
+   has no program day until P9.17. No line holds the workout's title or notes. Outcomes
+   `hevy_sent`, `hevy_duplicate`, `hevy_skipped` (gone, or not a Hevy workout), `hevy_disabled`
+   (no linked chat), `hevy_unknown`, `hevy_failed` in `notifications_total`.
+5. Match (`modules/hevy/match.py`): a Hevy workout links (`workouts.strava_activity_id`) the
+   user's nearest activity of a strength sport type (`WeightTraining`, `Workout`, `Crossfit`;
+   `STRENGTH_SPORT_TYPES` in `modules/activities/models.py`), not soft-deleted, that starts at
+   most `HEVY_STRAVA_MATCH_MINUTES` (20) before or after the workout and that no other workout
+   links to; a tie goes to the lower Strava id, and where several Hevy workouts want one activity
+   the nearest pair is linked first. Two writers keep the links, each under `lock_live` first and
+   then the workout rows: the apply relinks its own workout last in its transaction (a new
+   workout, an edited start, an activity deleted meanwhile; a deleted Hevy workout takes its link
+   with it), and the job `hevy_match_activities(user_id, strava_activity_ids)` relinks the user's
+   Hevy workouts near those activities or linked to them. `sync` queues that job by name
+   (`core/jobs.enqueue_hevy_activity_match`) after the commit of every upsert that holds a
+   strength activity: the webhook's `activity create` and `update`, and each backfill and
+   incremental page. A link is written only where it differs (line `hevy_strava_linked`), so the
+   statistics' version moves only then; an app workout's link is never written. The job has no
+   fixed id, `max_tries` 3, no kept result, runs also while Hevy is off, and answers `skipped`
+   without a live connection. So whichever of the two arrives second links them.
+6. One session once: `stats/consistency.training_days` leaves out an activity that any workout of
+   the user links to, app or Hevy (flow 7e). The new-activity message is skipped for an activity
+   that a Hevy workout stands for (flow 6b): the workout's summary is that session's message.
+   When Strava arrives first there is no Hevy workout yet, so both messages are sent.
+
+Left open, carried to the owner at P9.19 (`docs/log/P9.15-brief.md`, A3, A17, A43, A46; R9): a
+cardio-only Hevy workout and the same run from Strava count as two sessions; the endurance block
+keeps a linked twin; an activity whose sport type changes at Strava from strength to another
+keeps its link until the workout's next apply, and of two Hevy workouts the farther one that
+arrived first keeps the activity until a match job for it runs; a session whose Hevy workout came
+without a summary and whose Strava twin arrives later gets neither message; refused deliveries
+have no rate limit of their own.
 
 ### 2. Token refresh
 - Before each Strava call: if `expires_at - 5 min < now`, refresh.
@@ -562,14 +663,22 @@ import.
   - Enqueue `process_webhook_event(event_id)` and return 200 immediately.
 - Worker processing (the event's `owner_id` → athlete → user; rows are written for that user only):
   - `activity create/update` → fetch `GET /activities/{id}` and upsert. Use the fetched data,
-    not the event, so out-of-order events end in the correct final state.
+    not the event, so out-of-order events end in the correct final state. After the upsert of
+    a strength activity (`WeightTraining`, `Workout`, `Crossfit`), `hevy_match_activities` is
+    queued by name (P9.15, flow 1e, step 5).
   - `activity delete` → soft delete.
   - `athlete update` with `authorized=false` → mark athlete inactive, delete tokens and the
     athlete's activities.
 - Failed events stay in `webhook_events` with `status=failed` and `attempts`. A cron job retries them
   with backoff. This acts as a simple dead-letter table. The same cron (every 5 min) re-enqueues
   `pending` events older than 10 minutes that have no live job, and releases events stuck in
-  `processing` for over 10 minutes. After 8 attempts an event is a dead letter (ADR 0008).
+  `processing` for over 10 minutes. After 8 attempts an event is a dead letter (ADR 0008). The
+  `webhook_failed` line names the error's type only, for every source (P9.15): a database
+  error's text holds the statement's parameters.
+- Hevy's deliveries (`POST /webhooks/hevy`, P9.15, flow 1e) share the table (`source = 'hevy'`),
+  the job and the cron. `process_webhook_event` reads `source`: a Strava event goes the way above,
+  a Hevy event to the handler the worker injects, and an event of a source without a handler is
+  `ignored`. The claim, the status, the metric, the log lines and the retries stay in `sync`.
 
 ### 6b. New-activity notifications (Phase 5)
 - After a live `activity create` event is upserted, webhook processing enqueues
@@ -579,6 +688,14 @@ import.
   sends through the `Notifier` (Telegram, or the `NullNotifier` without a token). A definite
   failure releases the claim and arq retries with backoff (10 s, 30 s, 90 s, 270 s; 5 tries).
   A timeout after the request went out keeps the claim: at most one message per activity.
+- An activity that a Hevy workout of the user stands for is not announced (P9.15): before the
+  claim the job asks `hevy.match.workout_for_activity` which Hevy workout the match gives the
+  activity now, the stored link or the one the match job queued beside it is about to write;
+  with one, outcome `linked`, line `notification_skipped` (`reason` `hevy_workout`), nothing
+  claimed or sent. The workout's summary is that session's message; when Strava arrives first,
+  both are sent.
+- The Hevy workout summary `notify_hevy_workout` (P9.15, flow 1e, step 4) claims and sends with
+  the same steps (`claim_and_send`, `retry_or_give_up` in `modules/notifications/tasks.py`).
 
 ### 7. Read API (any of the three auth modes in flow 0; every read is scoped to the caller's user)
 - `GET /v1/activities?from=&to=&sport_type=&limit=&cursor=`: keyset pagination on `(start_date, id)`.
@@ -721,6 +838,15 @@ The bot stays an API client (read and write, its service key acting as the linke
   `GET /v1/stats/heatmap?year=` is one entry per local day (training minutes, sessions, check-in
   status). `GET /v1/stats/prs?period=&exercise_id=` lists e1RM records (strictly above every
   earlier set of the lift, window function over the whole history) with the value they beat.
+- **One session once** (P9.15, ADR 0040): `consistency.training_days` counts the sessions and
+  minutes of a local day from the workouts (their duration) and from the activities (moving
+  time) that no workout of the user links to, app or Hevy (`NOT EXISTS` over the user's
+  workouts, no index of its own). A linked twin counts as its workout, on the workout's day with
+  the workout's minutes: the heatmap, the series' `active_minutes`, the summary's active days
+  and training streak, and through them the digests and the bot's `/stats`. The endurance block,
+  the series' endurance metrics, `/v1/stats/weekly` and the energy balance keep the activity,
+  whose distance, heart rate and calories exist only there. The link is an update of `workouts`,
+  a versioned table, so the cache below sees it at once.
 - **Cache** (`stats/cache.py`): windows of `STATS_CACHE_MIN_DAYS` (180) or more are stored in
   Redis under `stats:<user>:<data version>:<view>:<hash of the parameters>` for
   `STATS_CACHE_TTL_S`. The data version is the user's row in `user_data_versions`, bumped by a
@@ -754,7 +880,10 @@ The bot stays an API client (read and write, its service key acting as the linke
   is `trainsync.entrypoints.demo.seed` (synthetic, fixed RNG, twelve weeks before today, owned by
   the demo user), written by
   `python -m trainsync.entrypoints.demo reset` (wipe + seed in one transaction, DEMO_MODE only) on `up` and
-  nightly by the demo worker (`trainsync.entrypoints.demo.worker`, reset cron only).
+  nightly by the demo worker (`trainsync.entrypoints.demo.worker`, reset cron only). Its 40 app
+  workouts each link a `WeightTraining` twin, so since P9.15 the heatmap and the active minutes
+  count each such session once: over the twelve weeks, computed for 2026-12-11, 67 sessions and
+  4229 training minutes instead of 107 and 6192; the 66 active days stay.
 
 ## Failure modes this design handles
 
@@ -772,7 +901,11 @@ The bot stays an API client (read and write, its service key acting as the linke
 | Hevy rate limit near or exceeded, open breaker or outage (P9.14) | the first import asks at low priority and stops at 80 % of the shared budget (`HEVY_REQUESTS_PER_5MIN`), while another user's incremental sync, at high priority, still gets its requests in the same window; a 429 from Hevy closes the window for both priorities until it ends. A job that cannot call Hevy defers through arq `Retry` until the window or the breaker opens again (60 s after an outage) and gives its worker slot back meanwhile; the pages applied stay, the cursor never moves back | [`tests/fault/test_hevy_rate_limit_burst.py`](../tests/fault/test_hevy_rate_limit_burst.py); integration: [`tests/integration/modules/hevy/test_hevy_backfill.py`](../tests/integration/modules/hevy/test_hevy_backfill.py), [`tests/integration/modules/hevy/test_hevy_sync.py`](../tests/integration/modules/hevy/test_hevy_sync.py) |
 | Worker killed mid-import (Hevy) | once arq's in-progress marker has expired, a worker runs the job again, and it goes on after the stored page; the page in flight is read twice and changes nothing the second time, so the rows equal those of an import that was not killed | [`tests/fault/test_hevy_worker_restart.py`](../tests/fault/test_hevy_worker_restart.py) (real SIGKILL) |
 | Two Hevy jobs of one user write at once (the import, a re-projection, the template sync, a re-link; P9.14) | each holds the user's connection exclusively from its first statement to its commit, so they take turns instead of deadlocking on the user's statistics version row; a disconnect waits for the writer; another user's writers do not wait | no fault test; integration: [`tests/integration/modules/hevy/test_hevy_writers_take_turns.py`](../tests/integration/modules/hevy/test_hevy_writers_take_turns.py), and the burst-worker tests of `tests/integration/modules/hevy/` fail on any failed job try |
-| A Hevy workout edited and then deleted between two syncs (P9.14) | the sync applies what it read oldest first, so the workout ends deleted, its sets and raw copy with it, and no other row changes | [`tests/fault/test_hevy_edit_then_delete.py`](../tests/fault/test_hevy_edit_then_delete.py); both events in one read: [`tests/integration/modules/hevy/test_hevy_sync.py`](../tests/integration/modules/hevy/test_hevy_sync.py) |
+| A Hevy workout edited and then deleted between two syncs (P9.14) | the sync applies what it read oldest first, so the workout ends deleted, its sets and raw copy with it, and no other row changes | [`tests/fault/test_hevy_edit_then_delete.py`](../tests/fault/test_hevy_edit_then_delete.py) proves that a delete read after an edit removes the workout, its sets and its raw copy and no other row; fake_hevy's feed keeps one event per workout, so it cannot show the order of two events in one read. That order, oldest first: `test_an_edit_and_a_delete_in_one_read_end_deleted` in [`tests/integration/modules/hevy/test_hevy_sync.py`](../tests/integration/modules/hevy/test_hevy_sync.py), which builds both events itself |
 | Hevy key revoked mid-import (P9.14) | Hevy's 401 marks the connection `invalid` (`last_error` `invalid_key`), and the import stops (`paused`) without another request and keeps the pages it applied; the user's later jobs call nothing until a new key is saved, which queues the import again, and it goes on after the stored page | [`tests/fault/test_hevy_key_revoked.py`](../tests/fault/test_hevy_key_revoked.py) |
 | A Hevy job ends on an unexpected error (P9.14) | arq logs it (`error`) and does not try the job again, whatever `max_tries` says: `max_tries` counts deferrals and yields only (A44 of `docs/log/P9.14-brief.md`). An import waits for the user's next incremental sync, which queues it again and it goes on from its cursor; a sync runs again at its next slot; a re-projection is not repeated: the daily template sync queues one again only for sets without a link, a re-link's only at the next re-link. No retry of its own: an owner check at the Hevy checkpoint (P9.19) | none; the fault tests that run a worker, and the burst-worker tests of `tests/integration/modules/hevy/`, fail on any failed job try |
 | A Hevy workout without `end_time` (never seen; A2 of `docs/log/P9.14-brief.md`) | the client refuses its whole events page (`HevyBadResponse`): the job fails there and is not tried again (row above); the next sync queues the import again, or runs again itself, and fails on the same page, an `error` line each interval: the import or the sync stays on that page | none: an owner check at the Hevy checkpoint (P9.19) |
+| Duplicate Hevy webhook delivery (P9.15) | the dedup key per user and Hevy workout, `ON CONFLICT DO NOTHING`, every delivery answered `200`: three deliveries are one event, one fetch at Hevy and one summary (the claim `hevy_workout`), and the next sync reads the workout as unchanged and queues no second summary; the same workout id from another user's secret is another event, fetched with that user's key, and Hevy's `404` writes nothing of theirs | [`tests/fault/test_hevy_duplicate_webhooks.py`](../tests/fault/test_hevy_duplicate_webhooks.py); integration: [`tests/integration/modules/hevy/test_hevy_webhook_intake.py`](../tests/integration/modules/hevy/test_hevy_webhook_intake.py) |
+| Missed Hevy webhook (P9.15) | the incremental sync imports the workout within its interval and queues its summary when it ended less than `HEVY_SUMMARY_MAX_AGE_MINUTES` before the run (a workout logged later gets none); the summary is sent once, and neither the next sync nor a late delivery of the same workout queues another | [`tests/fault/test_hevy_missed_webhook.py`](../tests/fault/test_hevy_missed_webhook.py) |
+| A Hevy webhook fetch that keeps failing (P9.15) | an outage fails the event, the retry cron tries it again with the backoff of ADR 0008, and after 8 attempts it is a dead letter, as a Strava event is, counted in `/v1/sync/status`; a rate limit or the open breaker puts it back to `pending`, not `failed`, and arq tries it again when the window or the breaker opens, as for a Strava event | no fault test; integration: `test_a_failing_fetch_ends_as_a_dead_letter_after_the_attempts_of_a_strava_event` and `test_a_rate_limit_or_the_open_breaker_defers_without_failing` in [`tests/integration/modules/hevy/test_hevy_webhook_processing.py`](../tests/integration/modules/hevy/test_hevy_webhook_processing.py) |
+| A gym session in Hevy and in Strava (P9.15) | whichever arrives second, the Hevy workout links its Strava strength twin (`HEVY_STRAVA_MATCH_MINUTES`); the heatmap, the active minutes and the active days count one session with the workout's minutes, and the new-activity message is skipped when the Hevy workout came first; without a twin nothing changes | no fault test; integration: [`tests/integration/modules/stats/test_one_session_once.py`](../tests/integration/modules/stats/test_one_session_once.py), [`tests/integration/modules/hevy/test_hevy_strava_match.py`](../tests/integration/modules/hevy/test_hevy_strava_match.py), [`tests/integration/modules/notifications/test_notifications.py`](../tests/integration/modules/notifications/test_notifications.py) |

@@ -253,12 +253,14 @@ multi-location probe such as check-host.net (HTTP check on `<url>/health/live`).
   published as numbers; fine for an API, webhooks and a personal dashboard, not for bulk
   downloads. Only ports 443, 8443 and 10000 can be public.
 - The hostname is tied to the tailnet name; renaming the machine or the tailnet changes the URL
-  (and with it Strava's callback domain and the webhook subscription).
+  (and with it Strava's callback domain, the webhook subscription and each user's Hevy webhook
+  URL, which they set again on Hevy's site).
 - Fallback: **Cloudflare Tunnel** with an own domain. `cloudflared` runs as one more compose
   service (or a LaunchAgent) with an outbound tunnel to Cloudflare, routed to the same gateway
   `127.0.0.1:8080`; set `PUBLIC_API_BASE_URL` to the new `https://api.<domain>`, update Strava's
-  callback domain, re-create the webhook subscription, update Vercel, and point
-  `PUBLIC_CHECK_URL` at it. Nothing in the app or the gateway changes.
+  callback domain, re-create the webhook subscription, update Vercel, have each Hevy user set
+  the new `/webhooks/hevy` URL on Hevy's site, and point `PUBLIC_CHECK_URL` at it. Nothing in the
+  app or the gateway changes.
 
 ### Known issues
 
