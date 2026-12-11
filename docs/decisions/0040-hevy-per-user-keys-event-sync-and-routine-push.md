@@ -116,6 +116,11 @@ sent to Hevy as routines, and the work is part of Phase 9.
   `Authorization` value (a per-user secret trainsync issues), stores the event in
   `webhook_events` (new column `source`) and enqueues; the existing retry and dead-letter cron
   (ADR 0008) covers it.
+  Decided on 2026-12-11 while planning P9.15, by the lead under the Hevy delegation: `sync` keeps
+  the claim, the status, the metric and the retries of every event, and hands a Hevy event to a
+  handler that the worker's composition root injects (`SourceHandler`, a `Protocol` in plain
+  types), so `sync` and `hevy` import neither each other; the Hevy intake runs its own
+  one-statement insert into the shared table.
 - **One session once**: a Hevy workout is linked to a Strava strength activity that starts within
   a few minutes of it (`workouts.strava_activity_id`), and the consistency statistics leave out
   activities a workout links to.
