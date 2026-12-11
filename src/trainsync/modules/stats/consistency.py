@@ -1,15 +1,19 @@
 """Consistency: active days, streaks, check-in completion and the year heatmap (ADR 0038).
 
-A training day has at least one activity or workout (local day). The training streak counts ISO
-weeks in a row with a training day — a rest day must not break the habit — and, like the check-in
-streak (ADR 0020), the current week still counts while it has none yet.
+A training day has at least one activity or workout (local day). An activity that a workout of
+the user links to (`workouts.strava_activity_id`: the Strava twin of a Hevy workout, or an app
+workout's activity as the demo seed links them) is the same session: it counts as that workout,
+on the workout's day with the workout's minutes, and not on its own (P9.15, ADR 0040 "One session
+once"). The training streak counts ISO weeks in a row with a training day — a rest day must not
+break the habit — and, like the check-in streak (ADR 0020), the current week still counts while it
+has none yet.
 """
 
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from sqlalchemy import extract, func, select
+from sqlalchemy import exists, extract, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from trainsync.modules.activities.models import Activity
@@ -49,10 +53,17 @@ class Consistency:
 async def training_days(
     session: AsyncSession, scope: Scope, start: date, end: date
 ) -> dict[date, TrainingDay]:
-    """Sessions and minutes per local day: activities (moving time) and workouts (duration)."""
+    """Sessions and minutes per local day: activities (moving time) that no workout links to,
+    and workouts (duration)."""
     window = Window(start, end)
     lower, upper = window.bounds(scope.zone)
     day = scope.local_date(Activity.start_date)
+    # The link of any workout of the user, app or Hevy (A12 of docs/log/P9.15-brief.md): an
+    # anti-join over the user's workouts, with no index of its own (the brief's plan 3.4).
+    linked = exists().where(
+        Workout.user_id == Activity.user_id,
+        Workout.strava_activity_id == Activity.strava_activity_id,
+    )
     activities = (
         select(day, func.count(), func.sum(Activity.moving_time_s))
         .where(
@@ -61,6 +72,7 @@ async def training_days(
             Activity.deleted_at.is_(None),
             Activity.start_date >= lower,
             Activity.start_date < upper,
+            ~linked,
         )
         .group_by(day)
     )

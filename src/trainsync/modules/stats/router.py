@@ -146,7 +146,9 @@ async def summary(
         "One point per bucket of the period: the sum of the bucket (zero-filled), or for "
         "`weight_kg` the mean (null without a weigh-in; with `bucket=day` also the 7-day moving "
         "average). `kcal` comes with the daily target. Default bucket: day up to 31 days, week "
-        "up to 183 days, month beyond. `sport` limits the endurance metrics to a sport group."
+        "up to 183 days, month beyond. `sport` limits the endurance metrics to a sport group. "
+        "`active_minutes` are the heatmap's training minutes: an activity that a workout links "
+        "to (such as the Strava twin of a Hevy workout) counts once, as that workout."
     ),
     response_model=SeriesOut,
     response_model_by_alias=True,
@@ -177,7 +179,9 @@ async def series(
     summary="Training calendar of a year",
     description=(
         "One entry per local day of `year` (default: this year): training minutes (activities' "
-        "moving time plus workout durations), sessions and the check-in status."
+        "moving time plus workout durations), sessions and the check-in status. An activity "
+        "that a workout links to (such as the Strava twin of a Hevy workout) counts once, as "
+        "that workout, with the workout's minutes."
     ),
     response_model=HeatmapOut,
     responses={**UNAUTHORIZED, 400: error("Year out of range", "year out of range")},

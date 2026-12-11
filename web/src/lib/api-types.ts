@@ -855,7 +855,7 @@ export interface paths {
         };
         /**
          * Training calendar of a year
-         * @description One entry per local day of `year` (default: this year): training minutes (activities' moving time plus workout durations), sessions and the check-in status.
+         * @description One entry per local day of `year` (default: this year): training minutes (activities' moving time plus workout durations), sessions and the check-in status. An activity that a workout links to (such as the Strava twin of a Hevy workout) counts once, as that workout, with the workout's minutes.
          */
         get: operations["heatmap_v1_stats_heatmap_get"];
         put?: never;
@@ -895,7 +895,7 @@ export interface paths {
         };
         /**
          * One metric over time
-         * @description One point per bucket of the period: the sum of the bucket (zero-filled), or for `weight_kg` the mean (null without a weigh-in; with `bucket=day` also the 7-day moving average). `kcal` comes with the daily target. Default bucket: day up to 31 days, week up to 183 days, month beyond. `sport` limits the endurance metrics to a sport group.
+         * @description One point per bucket of the period: the sum of the bucket (zero-filled), or for `weight_kg` the mean (null without a weigh-in; with `bucket=day` also the 7-day moving average). `kcal` comes with the daily target. Default bucket: day up to 31 days, week up to 183 days, month beyond. `sport` limits the endurance metrics to a sport group. `active_minutes` are the heatmap's training minutes: an activity that a workout links to (such as the Strava twin of a Hevy workout) counts once, as that workout.
          */
         get: operations["series_v1_stats_series_get"];
         put?: never;
@@ -2118,7 +2118,7 @@ export interface components {
         };
         /** ConsistencyOut */
         ConsistencyOut: {
-            /** @description Local days with an activity or a workout */
+            /** @description Local days with an activity or a workout; an activity that a workout links to counts on the workout's day */
             active_days: components["schemas"]["Change"];
             /** @description Days with a check-in / days of the period */
             checkin_rate: components["schemas"]["Change"];
@@ -2863,7 +2863,7 @@ export interface components {
             sessions: number;
             /**
              * Value
-             * @description Training minutes (activities' moving time + workouts)
+             * @description Training minutes (activities' moving time + workouts; an activity that a workout links to counts as that workout)
              */
             value: number;
         };

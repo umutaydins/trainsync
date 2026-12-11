@@ -4,6 +4,13 @@ Enqueued by webhook processing after an `activity create` event was upserted (jo
 `notify:{strava_activity_id}`). It goes to the linked chat of the activity's user (ADR 0036).
 Backfill and incremental sync never enqueue it: they import history, which is not news.
 
+An activity that a Hevy workout stands for is not announced (outcome `linked`, nothing claimed,
+nothing sent; P9.15 spec item 7, A13): the workout's summary (`notify_hevy_workout`) is that
+session's message. "Stands for" is what the match gives the activity now
+(`hevy.match.workout_for_activity`): the stored link, or the link the match job queued with this
+job has not written yet. When Strava arrives first there is no Hevy workout yet, so both messages
+are sent.
+
 Idempotency: claim the `(new_activity, id)` row in `notifications` (insert, `ON CONFLICT DO
 NOTHING`), commit, then send. A definite failure releases the claim and arq retries the job with
 backoff (at most `NOTIFY_MAX_TRIES` tries). An unknown outcome (timeout after the request went
@@ -41,6 +48,7 @@ from trainsync.modules.chat.formatting import format_new_activity
 from trainsync.modules.coach.context import using_context
 from trainsync.modules.coach.packs import Messages
 from trainsync.modules.coach.voice import CoachVoice
+from trainsync.modules.hevy.match import workout_for_activity
 from trainsync.modules.notifications.models import NotificationKind
 from trainsync.modules.notifications.recipients import Recipient, recipient
 from trainsync.modules.notifications.repository import NotificationRepository
@@ -91,8 +99,8 @@ def retry_delay(job_try: int) -> timedelta:
 
 
 async def send_new_activity(deps: NotifyDeps, strava_activity_id: int) -> str:
-    """Outcome: sent / duplicate / skipped (gone) / disabled / unknown. Raises
-    `NotifyFailedError` after releasing the claim."""
+    """Outcome: sent / duplicate / skipped (gone) / disabled / linked (a Hevy workout stands for
+    it) / unknown. Raises `NotifyFailedError` after releasing the claim."""
     async with deps.sessionmaker() as session:
         user_id = await session.scalar(
             select(Activity.user_id).where(Activity.strava_activity_id == strava_activity_id)
@@ -108,6 +116,9 @@ async def send_new_activity(deps: NotifyDeps, strava_activity_id: int) -> str:
             row = await reads.activity(strava_activity_id, await reads.active_athlete_ids())
         if row is None:
             return count(deps, "skipped")  # deleted, or the athlete left, before we got here
+        if await _hevy_workout_for(deps, who.user_id, strava_activity_id) is not None:
+            log.info("notification_skipped", activity_id=strava_activity_id, reason="hevy_workout")
+            return count(deps, "linked")
         activity = ActivityOut.from_row(row, include_raw=False)
         text = format_new_activity(activity, deps.settings.dashboard_public_url, deps.msg)
         if deps.voice is not None:
@@ -121,6 +132,14 @@ async def send_new_activity(deps: NotifyDeps, strava_activity_id: int) -> str:
         text,
         fields={"activity_id": strava_activity_id},
     )
+
+
+async def _hevy_workout_for(deps: NotifyDeps, user_id: int, strava_activity_id: int) -> int | None:
+    """The user's Hevy workout that the match gives this activity now, within
+    `HEVY_STRAVA_MATCH_MINUTES`; reads only."""
+    window = timedelta(minutes=deps.settings.hevy_strava_match_minutes)
+    async with deps.sessionmaker() as session:
+        return await workout_for_activity(session, user_id, strava_activity_id, window)
 
 
 async def claim_and_send(

@@ -117,7 +117,10 @@ class StrengthOut(BaseModel):
 
 
 class ConsistencyOut(BaseModel):
-    active_days: Change = Field(description="Local days with an activity or a workout")
+    active_days: Change = Field(
+        description="Local days with an activity or a workout; an activity that a workout links "
+        "to counts on the workout's day"
+    )
     training_streak_weeks: int = Field(description="ISO weeks in a row with training, to today")
     longest_training_streak_weeks: int
     checkin_streak_days: int
@@ -186,7 +189,10 @@ class SeriesOut(BaseModel):
 
 class HeatmapDayOut(BaseModel):
     day: date
-    value: float = Field(description="Training minutes (activities' moving time + workouts)")
+    value: float = Field(
+        description="Training minutes (activities' moving time + workouts; an activity that a "
+        "workout links to counts as that workout)"
+    )
     sessions: int
     checkin: CheckinStatus | None
 
