@@ -1,5 +1,5 @@
-"""`/v1/me/hevy`: connect Hevy with a personal API key, read the connection, disconnect, and
-list and change the exercise links (ADR 0040).
+"""`/v1/me/hevy`: connect Hevy with a personal API key, read the connection, disconnect, list
+and change the exercise links, and make or remove the webhook secret (ADR 0040).
 
 The routes are registered whether Hevy is on or off, so the API document always lists them;
 while `HEVY_ENABLED` is false each answers 404, as if it did not exist.
@@ -62,6 +62,13 @@ from trainsync.modules.hevy.schemas import (
     HevyExerciseLinkOut,
     HevyExerciseLinkPage,
     HevyKeyIn,
+    HevyWebhookSecretOut,
+)
+from trainsync.modules.hevy.webhook_secret import (
+    WEBHOOK_PATH,
+    header_value,
+    new_secret,
+    secret_hash,
 )
 
 log = get_logger(__name__)
@@ -200,10 +207,13 @@ async def connect(
         raise _unavailable(user_id, exc, clock()) from None
     try:
         async with sessionmaker.begin() as session:
-            saved, created = await HevyConnectionRepository(session, user_id).connect(
+            connections = HevyConnectionRepository(session, user_id)
+            saved, created = await connections.connect(
                 account.id, account.username, cipher.encrypt(key.get_secret_value()), clock()
             )
             links = await HevyExerciseLinkRepository(session, user_id).counts()
+            # The key's upsert leaves `webhook_secret_hash` alone: a new key keeps the secret.
+            secret_set = await connections.webhook_secret_set()
     except HevyAccountTakenError:
         raise _refused(user_id, status.HTTP_409_CONFLICT, ACCOUNT_TAKEN) from None
     except HevyAccountDiffersError:
@@ -222,25 +232,27 @@ async def connect(
         templates_enqueued=templates,
     )
     response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
-    return HevyConnectionOut.of(saved, links)
+    return HevyConnectionOut.of(saved, links, secret_set)
 
 
 @router.get(
     "",
     summary="My Hevy connection",
     description=(
-        "The connection's status, the last sync, the import progress and how your Hevy exercise "
-        "templates are linked; never the key."
+        "The connection's status, the last sync, the import progress, how your Hevy exercise "
+        "templates are linked and whether a webhook secret is set; never the key or the secret."
     ),
     response_model=HevyConnectionOut,
 )
 async def connection(principal: CurrentUser, sessionmaker: SessionmakerDep) -> HevyConnectionOut:
     async with sessionmaker() as session:
-        found = await HevyConnectionRepository(session, principal.user_id).get()
+        connections = HevyConnectionRepository(session, principal.user_id)
+        found = await connections.get()
         if found is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, NOT_CONNECTED)
         links = await HevyExerciseLinkRepository(session, principal.user_id).counts()
-    return HevyConnectionOut.of(found, links)
+        secret_set = await connections.webhook_secret_set()
+    return HevyConnectionOut.of(found, links, secret_set)
 
 
 @router.delete(
@@ -266,6 +278,76 @@ async def disconnect(
     enqueued = await queue.enqueue_hevy_disconnect(user_id)
     log.info("hevy_disconnect_requested", user_id=user_id, disconnect_enqueued=enqueued)
     return HevyDisconnectOut(status="disconnecting", deleted_at_hevy=False)
+
+
+@router.post(
+    "/webhook-secret",
+    summary="Make a new Hevy webhook secret",
+    description=(
+        "Makes a new secret for Hevy's webhook (32 random bytes) and answers, once, the URL and "
+        "the `Authorization` header value to paste into the webhook form on Hevy's site. Only "
+        "the secret's SHA-256 is stored, so it cannot be shown again: ask for a new one if it is "
+        "lost. Every call replaces the secret before it, which stops working at once."
+    ),
+    status_code=status.HTTP_201_CREATED,
+    response_model=HevyWebhookSecretOut,
+    responses={
+        201: {
+            "description": "The new secret, shown once",
+            "headers": {
+                "Cache-Control": {
+                    "description": "`no-store`: the answer holds a secret",
+                    "schema": {"type": "string"},
+                }
+            },
+        },
+        409: error("Your connection is being removed (`hevy_disconnecting`)", DISCONNECTING),
+    },
+)
+async def create_webhook_secret(
+    principal: CurrentUser,
+    response: Response,
+    sessionmaker: SessionmakerDep,
+    settings: SettingsDep,
+) -> HevyWebhookSecretOut:
+    user_id = principal.user_id
+    secret = new_secret()
+    async with sessionmaker.begin() as session:
+        connections = HevyConnectionRepository(session, user_id)
+        rotated = await connections.set_webhook_secret(secret_hash(secret))
+        found = await connections.get() if rotated is None else None
+    if rotated is None:
+        if found is None:
+            raise _secret_refused(user_id, status.HTTP_404_NOT_FOUND, NOT_CONNECTED)
+        raise _secret_refused(user_id, status.HTTP_409_CONFLICT, DISCONNECTING)
+    # The answer holds the secret: no cache keeps it.
+    response.headers["Cache-Control"] = "no-store"
+    log.info("hevy_webhook_secret_created", user_id=user_id, rotated=rotated)
+    return HevyWebhookSecretOut(
+        url=f"{settings.public_api_base_url}{WEBHOOK_PATH}", authorization=header_value(secret)
+    )
+
+
+@router.delete(
+    "/webhook-secret",
+    summary="Remove my Hevy webhook secret",
+    description=(
+        "Removes the webhook secret: Hevy's next delivery with it is refused. Answers the same "
+        "when none is set, and while your connection is being removed (the secret went with the "
+        "key). Remove the webhook on Hevy's site too."
+    ),
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={204: {"description": "No webhook secret is set now"}},
+)
+async def remove_webhook_secret(principal: CurrentUser, sessionmaker: SessionmakerDep) -> Response:
+    user_id = principal.user_id
+    async with sessionmaker.begin() as session:
+        connections = HevyConnectionRepository(session, user_id)
+        if await connections.get() is None:
+            raise _secret_refused(user_id, status.HTTP_404_NOT_FOUND, NOT_CONNECTED)
+        removed = await connections.clear_webhook_secret()
+    log.info("hevy_webhook_secret_removed", user_id=user_id, removed=removed)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get(
@@ -385,6 +467,12 @@ async def relink_exercise(
         reproject_enqueued=enqueued,
     )
     return HevyExerciseLinkOut.of(link)
+
+
+def _secret_refused(user_id: int, status_code: int, outcome: str) -> HTTPException:
+    """A refused webhook secret route: no connection, or one being removed (an `info` line)."""
+    log.info("hevy_webhook_secret_refused", user_id=user_id, status=status_code, outcome=outcome)
+    return HTTPException(status_code, outcome)
 
 
 def _relink_refused(user_id: int, status_code: int, outcome: str) -> HTTPException:

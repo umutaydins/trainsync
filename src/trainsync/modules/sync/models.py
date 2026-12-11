@@ -29,6 +29,14 @@ class WebhookStatus(StrEnum):
     FAILED = "failed"
 
 
+class WebhookSource(StrEnum):
+    """Who sent a webhook event (P9.15, ADR 0040). Both share the table, the job and the retry
+    cron (ADR 0008)."""
+
+    STRAVA = "strava"  # POST /webhooks/strava; payload: Strava's event
+    HEVY = "hevy"  # POST /webhooks/hevy; payload: {"user_id": ..., "workout_id": ...}
+
+
 class SyncRun(Base):
     __tablename__ = "sync_runs"
     __table_args__ = (
@@ -58,12 +66,14 @@ class WebhookEvent(Base):
     __tablename__ = "webhook_events"
     __table_args__ = (
         CheckConstraint(check_in("status", WebhookStatus), name="status"),
+        CheckConstraint(check_in("source", WebhookSource), name="source"),
         Index("ix_webhook_events_status_received_at", "status", "received_at"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     dedup_key: Mapped[str] = mapped_column(String(64), unique=True)
     payload: Mapped[dict[str, Any]]
+    source: Mapped[str] = mapped_column(String(16), server_default=text("'strava'"))
     status: Mapped[str] = mapped_column(String(16), server_default=text("'pending'"))
     attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     received_at: Mapped[datetime] = utc_timestamp(default_now=True)

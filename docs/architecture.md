@@ -208,7 +208,8 @@ constructor and add it to every statement, and not-yours answers 404 like missin
 per user (`(user_id, client_id)`, `(user_id, date)`, one active program and one nutrition profile
 per user). Shared rows have `user_id NULL`: built-in exercises and the food catalogue / Open Food
 Facts cache; custom exercises and manual foods carry their owner's id and only the owner sees them.
-`webhook_events` has no user (it is routed through the athlete). Migrations 0015–0017 turn a
+`webhook_events` has no user column: a Strava event is routed through the athlete, and a Hevy
+event (P9.15) holds in its payload the user id that its secret named. Migrations 0015–0017 turn a
 single-user database into this one and give every existing row to `OWNER_EMAIL`.
 
 Accounts (Phase 8, ADR 0034, ADR 0036):
@@ -231,7 +232,7 @@ Strava and sync:
 | `oauth_tokens` | `athlete_id` (PK/FK), `user_id`, `access_token_enc`, `refresh_token_enc`, `expires_at`, `scope` | encrypted with Fernet |
 | `activities` | `id`, `user_id`, `strava_activity_id` (unique), `athlete_id`, `name`, `sport_type`, `start_date` (timestamptz), `distance_m`, `moving_time_s`, `elapsed_time_s`, `elevation_gain_m`, `average_heartrate` (nullable), `raw` (jsonb), `deleted_at` (nullable), `synced_at` | upsert on `strava_activity_id`; soft delete |
 | `sync_runs` | `id`, `user_id`, `athlete_id`, `kind` (backfill / incremental), `status`, `cursor` (jsonb), `pages`, `upserted`, `error`, `started_at`, `updated_at`, `finished_at` | `cursor` makes backfill resumable; `updated_at` is a per-page heartbeat |
-| `webhook_events` | `id`, `dedup_key` (unique), `payload` (jsonb), `status`, `attempts`, `received_at`, `last_attempt_at`, `processed_at` | dedup on (subscription_id, object_type, object_id, aspect_type, event_time) |
+| `webhook_events` | `id`, `dedup_key` (unique), `payload` (jsonb), `source` (`strava` by default / `hevy`; migration 0023), `status`, `attempts`, `received_at`, `last_attempt_at`, `processed_at` | Strava: dedup on (subscription_id, object_type, object_id, aspect_type, event_time). Hevy (`POST /webhooks/hevy`, P9.15): dedup on (user, Hevy workout id), payload `{"user_id", "workout_id"}`, written by the Hevy intake's own insert |
 | `notifications` | `id`, `user_id`, `kind` (`new_activity`, `checkin_prompt`, `checkin_reminder`, `coach_*`, `stats_digest_week`, `stats_digest_month`), `object_id`, `sent_at`; unique (`user_id`, `kind`, `object_id`) | claimed before sending, released on a failed send (ADR 0012); check-in kinds use the local date `yyyymmdd` as `object_id` (ADR 0020), digests the first day of the period |
 
 Indexes: `activities (athlete_id, start_date desc)`, `activities (athlete_id, sport_type, start_date)`,

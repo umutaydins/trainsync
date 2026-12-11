@@ -29,6 +29,8 @@ class NotificationKind(StrEnum):
     # Progress digests (P8.11); object_id = the first day of the period (yyyymmdd).
     STATS_DIGEST_WEEK = "stats_digest_week"
     STATS_DIGEST_MONTH = "stats_digest_month"
+    # The summary of a new Hevy workout (P9.15, ADR 0040); object_id = its workouts.id.
+    HEVY_WORKOUT = "hevy_workout"
 
 
 class Notification(Base):

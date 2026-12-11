@@ -8,6 +8,7 @@ import pytest
 
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.api.app import create_app
+from trainsync.modules.hevy.schemas import HevyWebhookIn
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 TAGS = {
@@ -76,10 +77,13 @@ def test_every_operation_has_summary_tag_and_examples(spec: dict[str, Any]) -> N
 # leaves the nulls of an example out of the document, so an example with a null in a required
 # field shows a body the route would refuse, or an answer it never gives.
 EXAMPLES_KEEP_REQUIRED = (
+    "HevyConnectionOut",
     "HevyExerciseLinkIn",
     "HevyExerciseLinkOut",
     "HevyExerciseLinkPage",
     "HevySyncOut",
+    "HevyWebhookAck",
+    "HevyWebhookSecretOut",
     "WorkoutSummary",
 )
 
@@ -120,7 +124,17 @@ def test_examples_keep_their_required_fields(spec: dict[str, Any]) -> None:
             missing += _missing(example, name, schemas, f"{name}[{i}]", seen)
     assert missing == []
     # The nested models were checked through the examples that hold them.
-    assert {"HevyImportOut", "HevyBudgetOut", "CircuitOut"} <= seen
+    assert {"HevyImportOut", "HevyBudgetOut", "CircuitOut", "HevyLinkCounts"} <= seen
+
+
+def test_the_hevy_webhook_body_examples_are_bodies_the_route_takes(spec: dict[str, Any]) -> None:
+    """P9.15: the request body of `POST /webhooks/hevy` is documented inline (the route reads the
+    body itself), so the walk above does not reach it; the route validates with this model."""
+    body = spec["paths"]["/webhooks/hevy"]["post"]["requestBody"]["content"]["application/json"]
+    examples = [body["example"], *body["schema"]["examples"]]
+    assert len(examples) == 2
+    for example in examples:
+        HevyWebhookIn.model_validate(example)
 
 
 def test_every_endpoint_is_documented(spec: dict[str, Any]) -> None:
@@ -131,6 +145,7 @@ def test_every_endpoint_is_documented(spec: dict[str, Any]) -> None:
         "GET /auth/strava/callback",
         "GET /webhooks/strava",
         "POST /webhooks/strava",
+        "POST /webhooks/hevy",
         "GET /v1/auth/registration",
         "POST /v1/auth/register",
         "POST /v1/auth/login",
@@ -167,6 +182,8 @@ def test_every_endpoint_is_documented(spec: dict[str, Any]) -> None:
         "DELETE /v1/me/hevy",
         "GET /v1/me/hevy/exercises",
         "PUT /v1/me/hevy/exercises/{template_id}",
+        "POST /v1/me/hevy/webhook-secret",
+        "DELETE /v1/me/hevy/webhook-secret",
         "GET /v1/me/telegram",
         "POST /v1/me/telegram/code",
         "DELETE /v1/me/telegram",

@@ -2,7 +2,8 @@
 
 Activity create/update events fetch the activity's *current* state from Strava and upsert it.
 The event payload is only a trigger, so duplicates and out-of-order delivery converge on the
-latest state (ADR 0007). A 404 on fetch means the activity is gone: soft delete.
+latest state (ADR 0007). A 404 on fetch means the activity is gone: soft delete. An event of
+another source (`webhook_events.source`, P9.15) is never read as a Strava event.
 """
 
 import asyncio
@@ -18,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from trainsync.core.clock import Clock
 from trainsync.core.jobs import enqueue_new_activity_notification
 from trainsync.core.logging import get_logger
-from trainsync.core.metrics import WEBHOOK_EVENTS, webhook_aspect
+from trainsync.core.metrics import HEVY_WEBHOOK_ASPECT, WEBHOOK_EVENTS, webhook_aspect
 from trainsync.integrations.strava.budget import Priority
 from trainsync.integrations.strava.errors import CircuitOpen, RateLimited, StravaNotFound
 from trainsync.integrations.strava.models import StravaActivity
@@ -27,7 +28,7 @@ from trainsync.modules.strava.repository import AthleteRepository
 from trainsync.modules.sync.common import SYNC_MAX_TRIES, retry_after, short_error
 from trainsync.modules.sync.context import job_log_context, worker_context
 from trainsync.modules.sync.deauthorization import deauthorize
-from trainsync.modules.sync.models import WebhookStatus
+from trainsync.modules.sync.models import WebhookSource, WebhookStatus
 from trainsync.modules.sync.webhook_repository import WebhookEventRepository
 
 log = get_logger(__name__)
@@ -62,10 +63,23 @@ async def process_event(deps: WebhookDeps, event_id: int) -> WebhookOutcome:
         event = await WebhookEventRepository(session).claim(event_id, deps.clock())
     if event is None:
         return WebhookOutcome("skipped")  # already processed, or another worker has it
-    outcome = await _process(deps, event_id, event.payload, event.attempts)
-    aspect = webhook_aspect(event.payload["object_type"], event.payload["aspect_type"])
+    if event.source == WebhookSource.STRAVA:
+        outcome = await _process(deps, event_id, event.payload, event.attempts)
+        aspect = webhook_aspect(event.payload["object_type"], event.payload["aspect_type"])
+    else:
+        outcome = await _without_handler(deps, event_id, event.source)
+        # The one other source, Hevy, sends one kind of event: a workout id (P9.15).
+        aspect = HEVY_WEBHOOK_ASPECT
     WEBHOOK_EVENTS.labels(aspect, outcome.status).inc()
     return outcome
+
+
+async def _without_handler(deps: WebhookDeps, event_id: int, source: str) -> WebhookOutcome:
+    """An event of a source this worker has no handler for: processed, outcome `ignored`. The
+    source's own sync still brings what the event named (Hevy's incremental sync, ADR 0040)."""
+    await _set(deps, event_id, WebhookStatus.PROCESSED, processed_at=deps.clock())
+    log.info("webhook_processed", event_id=event_id, outcome="ignored", source=source)
+    return WebhookOutcome("ignored")
 
 
 async def _process(

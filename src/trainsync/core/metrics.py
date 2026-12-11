@@ -60,11 +60,18 @@ HEVY_SETS_SKIPPED = Counter(
     "hevy_sets_skipped_total", "Hevy sets not projected, by reason", ["reason"]
 )
 SYNC_JOBS = Counter("sync_jobs_total", "Finished sync job runs", ["kind", "status"])
+# aspect: `webhook_aspect(...)` of a Strava event, or `HEVY_WEBHOOK_ASPECT` (P9.15).
+# status at the intake: queued, duplicate, ignored (Strava: another subscription); for Hevy also
+# refused (401: no, an unknown, a rotated or a removed secret) and invalid (400: not a workout id).
+# status when processed: the outcome; a Hevy event's are applied, unchanged, not_found, ignored,
+# deferred, failed.
 WEBHOOK_EVENTS = Counter(
     "webhook_events_total",
     "Webhook events received (queued/duplicate/ignored) and processed (outcome)",
     ["aspect", "status"],
 )
+# The one aspect of a Hevy webhook event: Hevy sends a workout id and nothing else (P9.15).
+HEVY_WEBHOOK_ASPECT = "hevy:workout"
 HTTP_REQUEST_DURATION = Histogram(
     "http_request_duration_seconds",
     "API request duration by route template",
@@ -74,7 +81,8 @@ HTTP_REQUEST_DURATION = Histogram(
 
 
 def webhook_aspect(object_type: str, aspect_type: str) -> str:
-    """`activity:create`, `athlete:update`, … (6 values at most)."""
+    """A Strava event's aspect: `activity:create`, `athlete:update`, … (6 values at most). A
+    Hevy event's is `HEVY_WEBHOOK_ASPECT`, so the label has 7 values at most."""
     return f"{object_type}:{aspect_type}"
 
 
@@ -88,6 +96,10 @@ BOT_UPDATES = Counter(
 STATS_CACHE = Counter(
     "stats_cache_total", "Statistics cache lookups (ADR 0038) by outcome", ["outcome"]
 )
+# outcome, besides the senders' own prefixed values (`checkin_*`, `coach_*`, `digest_*`,
+# `alert_*`): the new activity's sent, duplicate, skipped, disabled, unknown, failed and, since
+# P9.15, linked (a Hevy workout stands for the activity, so it is not announced); the Hevy workout
+# summary's hevy_sent, hevy_duplicate, hevy_skipped, hevy_disabled, hevy_unknown, hevy_failed.
 NOTIFICATIONS = Counter(
     "notifications_total",
     "New-activity notification attempts by channel and outcome",

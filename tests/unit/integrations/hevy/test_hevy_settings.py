@@ -1,5 +1,5 @@
 """The five Hevy settings of P9.11: off by default, and a budget that stays within Hevy's limit.
-The three of the workout import (P9.14), with their bounds."""
+The three of the workout import (P9.14) and the two of the webhook (P9.15), with their bounds."""
 
 import pytest
 from pydantic import ValidationError
@@ -45,6 +45,11 @@ def test_requests_per_5min_accepts_its_bounds(value: int) -> None:
         ("hevy_sync_interval_minutes", 1441),
         ("hevy_events_overlap_minutes", 0),
         ("hevy_events_overlap_minutes", 1441),
+        # The webhook's summary and the match with Strava (P9.15).
+        ("hevy_summary_max_age_minutes", 0),
+        ("hevy_summary_max_age_minutes", 1441),
+        ("hevy_strava_match_minutes", 0),
+        ("hevy_strava_match_minutes", 181),
     ],
 )
 def test_out_of_bounds_is_refused(name: str, value: int) -> None:
@@ -72,4 +77,25 @@ def test_workout_import_defaults() -> None:
     ],
 )
 def test_workout_import_settings_accept_their_bounds(name: str, value: int) -> None:
+    assert getattr(make_settings(**{name: value}), name) == value
+
+
+def test_webhook_settings_defaults() -> None:
+    """P9.15: a summary for a workout the sync brings that ended less than 90 minutes ago; a Hevy
+    workout and a Strava strength activity at most 20 minutes apart are one session."""
+    settings = make_settings()
+    assert settings.hevy_summary_max_age_minutes == 90
+    assert settings.hevy_strava_match_minutes == 20
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("hevy_summary_max_age_minutes", 1),
+        ("hevy_summary_max_age_minutes", 1440),
+        ("hevy_strava_match_minutes", 1),
+        ("hevy_strava_match_minutes", 180),
+    ],
+)
+def test_webhook_settings_accept_their_bounds(name: str, value: int) -> None:
     assert getattr(make_settings(**{name: value}), name) == value

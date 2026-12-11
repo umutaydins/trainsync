@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from tests.conftest import TEST_ENV
+from tests.conftest import TEST_ENV, make_settings
 from trainsync.core.settings import Settings, get_settings
 
 
@@ -38,6 +38,32 @@ def test_empty_api_keys_rejected(env: pytest.MonkeyPatch) -> None:
     env.setenv("API_KEYS", " , ")
     with pytest.raises(ValidationError):
         Settings(_env_file=None)  # type: ignore[call-arg]
+
+
+def test_public_api_base_url_defaults_to_the_local_api() -> None:
+    assert make_settings().public_api_base_url == "http://localhost:8000"
+
+
+@pytest.mark.parametrize(
+    ("value", "kept"),
+    [
+        ("https://trainsync.example.ts.net", "https://trainsync.example.ts.net"),
+        ("https://trainsync.example.ts.net/", "https://trainsync.example.ts.net"),
+        ("http://localhost:18080//", "http://localhost:18080"),
+        ("https://example.test/api/", "https://example.test/api"),
+    ],
+)
+def test_public_api_base_url_loses_a_trailing_slash(value: str, kept: str) -> None:
+    """P9.15: the API joins a path to it with one `/` (the Hevy webhook's URL)."""
+    assert make_settings(public_api_base_url=value).public_api_base_url == kept
+
+
+@pytest.mark.parametrize(
+    "value", ["ftp://example.test", "localhost:8000", "example.test", "https://", "", "http:///x"]
+)
+def test_public_api_base_url_is_an_http_url_with_a_host(value: str) -> None:
+    with pytest.raises(ValidationError, match="PUBLIC_API_BASE_URL"):
+        make_settings(public_api_base_url=value)
 
 
 def test_empty_subscription_id_is_none(env: pytest.MonkeyPatch) -> None:

@@ -1,4 +1,4 @@
-"""`webhook_events` rows: deduplicated inbox for Strava push events.
+"""`webhook_events` rows: deduplicated inbox for Strava and, since P9.15, Hevy push events.
 
 Status flow (docs/diagrams.md §12): `pending → processing → processed`; a deferral puts the row
 back to `pending`, an error to `failed`, which the retry cron picks up again.
@@ -11,7 +11,7 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from trainsync.modules.sync.models import WebhookEvent, WebhookStatus
+from trainsync.modules.sync.models import WebhookEvent, WebhookSource, WebhookStatus
 
 _CLAIMABLE = (WebhookStatus.PENDING, WebhookStatus.FAILED)
 MAX_ATTEMPTS = 8
@@ -32,11 +32,19 @@ class WebhookEventRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def insert_new(self, dedup_key: str, payload: dict[str, Any]) -> int | None:
-        """Store the event; `None` when an event with this dedup key already exists."""
+    async def insert_new(
+        self,
+        dedup_key: str,
+        payload: dict[str, Any],
+        *,
+        source: WebhookSource = WebhookSource.STRAVA,
+    ) -> int | None:
+        """Store the event; `None` when an event with this dedup key already exists. Hevy's
+        intake runs the same statement itself, since `modules/hevy` may not import this one
+        (P9.15, ADR 0040 "Webhook")."""
         stmt = (
             insert(WebhookEvent)
-            .values(dedup_key=dedup_key, payload=payload)
+            .values(dedup_key=dedup_key, payload=payload, source=source.value)
             .on_conflict_do_nothing(index_elements=[WebhookEvent.dedup_key])
             .returning(WebhookEvent.id)
         )

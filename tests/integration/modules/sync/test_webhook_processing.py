@@ -14,6 +14,7 @@ import pytest
 from arq import Retry
 from asgi_lifespan import LifespanManager
 from fastapi import FastAPI
+from prometheus_client import REGISTRY
 from redis.asyncio import Redis
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -28,6 +29,7 @@ from tests.support.fake_webhooks import activity_event
 from tests.support.strava import fake_backed_client
 from trainsync.core.clock import utc_now
 from trainsync.core.crypto import TokenCipher
+from trainsync.core.metrics import HEVY_WEBHOOK_ASPECT
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.api.app import create_app
 from trainsync.integrations.strava.budget import RateBudget
@@ -40,7 +42,8 @@ from trainsync.modules.strava.models import Athlete, OAuthToken
 from trainsync.modules.strava.token_repository import SqlTokenStore, Tokens
 from trainsync.modules.sync.backfill import run_backfill
 from trainsync.modules.sync.context import CTX_KEY, SyncDeps
-from trainsync.modules.sync.models import WebhookEvent
+from trainsync.modules.sync.models import WebhookEvent, WebhookSource
+from trainsync.modules.sync.webhook_repository import WebhookEventRepository
 from trainsync.modules.sync.webhooks import WebhookDeps, process_event, process_webhook_event
 
 TARGET = "http://api/webhooks/strava"
@@ -307,6 +310,30 @@ async def test_other_errors_mark_the_event_failed(world: World) -> None:
     # A processed event cannot be claimed again.
     assert (await process_event(world.deps, event_id)).status == "upserted"
     assert (await process_event(world.deps, event_id)).status == "skipped"
+
+
+async def test_an_event_of_a_source_without_a_handler_is_processed_as_ignored(
+    world: World,
+) -> None:
+    """P9.15: an event of another source than Strava is not read as a Strava event. Until a
+    handler for its source exists it is processed with the outcome `ignored`, counted under its
+    own aspect, and nothing is fetched."""
+    async with world.sessionmaker.begin() as session:
+        event_id = await WebhookEventRepository(session).insert_new(
+            "hevy-event-1", {"user_id": 1, "workout_id": "workout-1"}, source=WebhookSource.HEVY
+        )
+    assert event_id is not None
+    deps = WebhookDeps(world.sessionmaker, Raising(StravaAuthError("never asked")), utc_now)
+    labels = {"aspect": HEVY_WEBHOOK_ASPECT, "status": "ignored"}
+    before = REGISTRY.get_sample_value("webhook_events_total", labels) or 0.0
+    assert (await process_event(deps, event_id)).status == "ignored"
+    async with world.sessionmaker() as session:
+        event = await session.get(WebhookEvent, event_id)
+        assert event is not None
+        assert (event.source, event.status, event.attempts) == ("hevy", "processed", 1)
+        assert event.processed_at is not None
+    assert (REGISTRY.get_sample_value("webhook_events_total", labels) or 0.0) - before == 1
+    assert (await process_event(deps, event_id)).status == "skipped"
 
 
 @dataclass

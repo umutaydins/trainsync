@@ -53,6 +53,7 @@ CONNECTION_FIELDS = {
     "backfill_started_at",
     "backfill_finished_at",
     "exercise_links",
+    "webhook_secret_set",  # P9.15
 }
 NO_LINKS = {"total": 0, "created": 0, "untracked": 0, "pending": 0}
 # A value no answer and no log line may ever show.

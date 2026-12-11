@@ -18,6 +18,8 @@ x-trainsync-env: &trainsync-env
   STRAVA_WEBHOOK_SUBSCRIPTION_ID: "1"
   # Hevy (ADR 0040): off unless HEVY_ENABLED; the local stack points at fake-hevy.
   HEVY_API_BASE_URL: http://fake-hevy:8002
+  # The API's public base (P9.15): the Hevy webhook URL the API hands out is <base>/webhooks/hevy.
+  PUBLIC_API_BASE_URL: http://localhost:${API_HOST_PORT:-8000}
   # DEV-ONLY Fernet key: base64 of "dev-only-fernet-key-not-for-use!". Generate your own for real use.
   TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:-ZGV2LW9ubHktZmVybmV0LWtleS1ub3QtZm9yLXVzZSE=}
   STATE_SIGNING_KEY: ${STATE_SIGNING_KEY:-dev-only-state-signing-key}

@@ -218,6 +218,53 @@ class HevyConnectionRepository:
         )
         return found
 
+    async def webhook_secret_set(self) -> bool:
+        """Whether the user has a webhook secret (P9.15); never its hash. `False` without a key
+        row: none was made, or the connection is being removed."""
+        found = await self._session.scalar(
+            select(HevyApiKey.webhook_secret_hash.is_not(None)).where(
+                HevyApiKey.user_id == self._user_id
+            )
+        )
+        return bool(found)
+
+    async def set_webhook_secret(self, secret_hash: bytes) -> bool | None:
+        """Store a new webhook secret's SHA-256 in place of the one before, which finds nothing
+        from the commit on (P9.15). `None` when the user has no key row of a connection that is
+        not being removed; else whether a secret was set before (a rotation)."""
+        before = await self._session.execute(
+            select(HevyApiKey.webhook_secret_hash.is_not(None))
+            .join(HevyConnection, HevyConnection.user_id == HevyApiKey.user_id)
+            .where(
+                HevyApiKey.user_id == self._user_id,
+                HevyConnection.status != HevyStatus.DISCONNECTING.value,
+            )
+            # The key row stays until the commit: a disconnect deletes it only afterwards.
+            .with_for_update(of=HevyApiKey)
+        )
+        row = before.first()
+        if row is None:
+            return None
+        await self._session.execute(
+            update(HevyApiKey)
+            .where(HevyApiKey.user_id == self._user_id)
+            .values(webhook_secret_hash=secret_hash)
+        )
+        return bool(row[0])
+
+    async def clear_webhook_secret(self) -> bool:
+        """Remove the user's webhook secret (P9.15). `True` when one was set."""
+        removed = await self._session.scalar(
+            update(HevyApiKey)
+            .where(
+                HevyApiKey.user_id == self._user_id,
+                HevyApiKey.webhook_secret_hash.is_not(None),
+            )
+            .values(webhook_secret_hash=None)
+            .returning(HevyApiKey.user_id)
+        )
+        return removed is not None
+
     async def mark_invalid(self, api_key_enc: bytes) -> bool:
         """Hevy refused `api_key_enc`: the connection is `invalid`, unless a new key was saved
         in the meantime. `True` when a row changed."""
@@ -235,6 +282,21 @@ class HevyConnectionRepository:
             .returning(HevyConnection.user_id)
         )
         return marked is not None
+
+
+async def user_for_webhook_secret(session: AsyncSession, secret_hash: bytes) -> int | None:
+    """The user whose webhook secret has this SHA-256, while their connection is not being removed
+    (P9.15). The one read of this module that is not scoped to a user: a delivery names its user
+    by the secret alone, as a session token does. It answers the id and nothing else."""
+    found: int | None = await session.scalar(
+        select(HevyApiKey.user_id)
+        .join(HevyConnection, HevyConnection.user_id == HevyApiKey.user_id)
+        .where(
+            HevyApiKey.webhook_secret_hash == secret_hash,
+            HevyConnection.status != HevyStatus.DISCONNECTING.value,
+        )
+    )
+    return found
 
 
 def _violates(exc: IntegrityError, constraint: str) -> bool:

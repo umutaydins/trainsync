@@ -37,6 +37,7 @@ from trainsync.modules.auth import router as accounts
 from trainsync.modules.chat import router as chats
 from trainsync.modules.checkin import router as checkins
 from trainsync.modules.hevy import router as hevy
+from trainsync.modules.hevy import webhook_router as hevy_webhooks
 from trainsync.modules.nutrition import router as nutrition
 from trainsync.modules.stats import router as stats
 from trainsync.modules.strava import router as auth
@@ -102,6 +103,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Registered whether Hevy is on or off; its routes answer 404 while it is off (ADR 0040).
     app.include_router(hevy.router)
     app.include_router(webhooks.router)
+    app.include_router(hevy_webhooks.router)
     app.include_router(activities.router)
     app.include_router(stats.router)
     app.include_router(sync_status.router)

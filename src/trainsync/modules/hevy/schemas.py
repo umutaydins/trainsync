@@ -1,7 +1,9 @@
-"""`/v1/me/hevy` bodies and the codes its errors answer with.
+"""`/v1/me/hevy` and `/webhooks/hevy` bodies and the codes their errors answer with.
 
 No model here has a field that could hold the API key in an answer: the key is only ever
-received (`HevyKeyIn`), and it is a `SecretStr`, so a repr of the body never shows it.
+received (`HevyKeyIn`), and it is a `SecretStr`, so a repr of the body never shows it. The webhook
+secret is answered once, by `POST /v1/me/hevy/webhook-secret` (`HevyWebhookSecretOut`), and never
+again (P9.15).
 """
 
 from datetime import datetime
@@ -22,20 +24,36 @@ DISCONNECTING = "hevy_disconnecting"
 UNAVAILABLE = "hevy_unavailable"
 LINK_NOT_FOUND = "hevy_link_not_found"
 EXERCISE_NOT_FOUND = "exercise_not_found"
+# The `detail` of the two errors of `POST /webhooks/hevy` (P9.15): the same body for every refused
+# secret, so the answer says nothing about which secrets exist.
+WEBHOOK_UNAUTHORIZED = "unauthorized"
+WEBHOOK_INVALID = "invalid_webhook"
 
 LINK_COUNTS_EXAMPLE: dict[str, Any] = {"total": 452, "created": 1, "untracked": 74, "pending": 312}
-# FastAPI leaves null values out of the API document, so the example shows the timestamps.
+# FastAPI leaves null values out of the API document, so the example fills every field (P9.15,
+# A26): `last_error` is set only while the status is `invalid`, so it is a connection whose key
+# Hevy refused after the import had finished and the webhook had been set up.
 CONNECTION_EXAMPLE: dict[str, Any] = {
     "username": "lifter_1",
-    "status": "active",
+    "status": "invalid",
     "connected_at": "2026-12-09T08:00:00Z",
-    "last_synced_at": "2026-12-09T08:15:00Z",
-    "last_webhook_at": None,
-    "last_error": None,
+    "last_synced_at": "2026-12-09T18:15:00Z",
+    "last_webhook_at": "2026-12-09T18:02:41Z",
+    "last_error": "invalid_key",
     "backfill_started_at": "2026-12-09T08:00:02Z",
     "backfill_finished_at": "2026-12-09T08:04:30Z",
     "exercise_links": LINK_COUNTS_EXAMPLE,
+    "webhook_secret_set": True,
 }
+# Plainly not a secret: the shape of one (43 URL-safe characters) and nothing more.
+WEBHOOK_SECRET_EXAMPLE: dict[str, Any] = {
+    "url": "https://trainsync.example.ts.net/webhooks/hevy",
+    "authorization": "Bearer EXAMPLE-not-a-real-webhook-value-0000000000",
+}
+# Hevy's body: the id of a workout saved in the account the webhook belongs to, and no user.
+WEBHOOK_BODY_EXAMPLE: dict[str, Any] = {"workoutId": "f1085cdb-32b2-4003-967d-53a3af8eaecb"}
+# The `workoutId` Hevy sends: 1 to 64 visible ASCII characters, no format guessed beyond that.
+WORKOUT_ID_MAX_LENGTH = 64
 # No example of a link without an exercise: its nulls would be left out, and the example would
 # lack two required fields (P9.13 QA, finding 1).
 LINK_EXAMPLE: dict[str, Any] = {
@@ -114,9 +132,15 @@ class HevyConnectionOut(BaseModel):
     exercise_links: HevyLinkCounts = Field(
         description="Your exercise links; all zero until the first template sync has run"
     )
+    webhook_secret_set: bool = Field(
+        description=(
+            "A webhook secret is set (`POST /v1/me/hevy/webhook-secret`); never the secret. "
+            "`last_webhook_at` says when Hevy last reached trainsync with it"
+        )
+    )
 
     @classmethod
-    def of(cls, connection: HevyConnection, links: LinkCounts) -> Self:
+    def of(cls, connection: HevyConnection, links: LinkCounts, webhook_secret_set: bool) -> Self:
         return cls(
             username=connection.username,
             status=HevyStatus(connection.status),
@@ -127,6 +151,7 @@ class HevyConnectionOut(BaseModel):
             backfill_started_at=connection.backfill_started_at,
             backfill_finished_at=connection.backfill_finished_at,
             exercise_links=HevyLinkCounts.of(links),
+            webhook_secret_set=webhook_secret_set,
         )
 
 
@@ -204,4 +229,44 @@ class HevyDisconnectOut(BaseModel):
     )
     deleted_at_hevy: Literal[False] = Field(
         description="Nothing is deleted in your Hevy account: routines sent there stay"
+    )
+
+
+class HevyWebhookSecretOut(BaseModel):
+    """What to paste into the webhook form on Hevy's site (P9.15). Shown once: only its SHA-256
+    is stored, and a new `POST` replaces it."""
+
+    model_config = ConfigDict(json_schema_extra={"examples": [WEBHOOK_SECRET_EXAMPLE]})
+
+    url: str = Field(description="The webhook URL: `<PUBLIC_API_BASE_URL>/webhooks/hevy`")
+    authorization: str = Field(
+        description=(
+            "The `Authorization` header value: `Bearer ` and the secret (43 characters). Shown "
+            "once; ask for a new one if it is lost"
+        )
+    )
+
+
+class HevyWebhookIn(BaseModel):
+    """What Hevy sends to `POST /webhooks/hevy`: the id of a workout saved in the Hevy account
+    whose key the webhook belongs to. Other keys are ignored."""
+
+    model_config = ConfigDict(json_schema_extra={"examples": [WEBHOOK_BODY_EXAMPLE]})
+
+    workout_id: str = Field(
+        alias="workoutId",
+        min_length=1,
+        max_length=WORKOUT_ID_MAX_LENGTH,
+        pattern=r"^[!-~]+$",
+        description="Hevy's workout id: 1 to 64 visible ASCII characters",
+    )
+
+
+class HevyWebhookAck(BaseModel):
+    """`POST /webhooks/hevy` answers `200` with this, and with no other 2xx (Hevy's rule)."""
+
+    model_config = ConfigDict(json_schema_extra={"examples": [{"status": "queued"}]})
+
+    status: Literal["queued", "duplicate"] = Field(
+        description="`queued`: stored and handed to the worker; `duplicate`: stored already"
     )

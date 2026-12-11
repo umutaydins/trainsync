@@ -1,6 +1,7 @@
 """Enqueueing background jobs (arq). Job ids make repeated enqueues no-ops."""
 
-from datetime import UTC, datetime
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 from arq.connections import ArqRedis, RedisSettings
@@ -21,13 +22,17 @@ class JobQueue(Protocol):
 
     async def enqueue_hevy_disconnect(self, user_id: int) -> bool: ...
 
-    async def enqueue_hevy_sync_templates(self, user_id: int) -> bool: ...
+    async def enqueue_hevy_sync_templates(
+        self, user_id: int, *, defer: timedelta | None = None
+    ) -> bool: ...
 
     async def enqueue_hevy_reproject(
         self, user_id: int, template_id: str | None, changed_at: datetime
     ) -> bool: ...
 
     async def enqueue_hevy_sync(self, user_id: int) -> bool: ...
+
+    async def enqueue_hevy_summary(self, workout_id: int) -> bool: ...
 
 
 class CoachEvents(Protocol):
@@ -76,11 +81,27 @@ def hevy_reproject_job_id(user_id: int, template_id: str | None, changed_at: dat
     return f"hevy-reproject:{user_id}:{template_id or '*'}:{stamp}"
 
 
+def hevy_summary_job_id(workout_id: int) -> str:
+    """One id for the webhook and the incremental sync (P9.15); the claim in `notifications`
+    makes the message once, this id only spares a second job."""
+    return f"notify-hevy:{workout_id}"
+
+
 async def enqueue_new_activity_notification(pool: ArqRedis, strava_activity_id: int) -> bool:
     """`False` when this activity's notification job is already queued (or recently done)."""
     job = await pool.enqueue_job(
         "notify_new_activity", strava_activity_id, _job_id=notify_job_id(strava_activity_id)
     )
+    return job is not None
+
+
+async def enqueue_hevy_activity_match(
+    pool: ArqRedis, user_id: int, strava_activity_ids: Sequence[int]
+) -> bool:
+    """Link the user's Hevy workouts to these Strava strength activities, just upserted (P9.15,
+    ADR 0040, "One session once"). No fixed job id: each upsert's job must run after its own
+    commit, and a run that finds the links in place writes nothing."""
+    job = await pool.enqueue_job("hevy_match_activities", user_id, list(strava_activity_ids))
     return job is not None
 
 
@@ -130,11 +151,14 @@ class ArqJobQueue:
         )
         return job is not None
 
-    async def enqueue_hevy_sync_templates(self, user_id: int) -> bool:
-        """Link the user's Hevy exercise templates (P9.13). `False` while one is queued or
-        running."""
+    async def enqueue_hevy_sync_templates(
+        self, user_id: int, *, defer: timedelta | None = None
+    ) -> bool:
+        """Link the user's Hevy exercise templates (P9.13). `False` while one is queued, waiting
+        or running. The events paths pass `defer` (P9.15): arq refuses the id while the job
+        waits, so they cause one template sync per user per `defer` at most."""
         job = await self.pool.enqueue_job(
-            "hevy_sync_templates", user_id, _job_id=hevy_templates_job_id(user_id)
+            "hevy_sync_templates", user_id, _job_id=hevy_templates_job_id(user_id), _defer_by=defer
         )
         return job is not None
 
@@ -155,6 +179,14 @@ class ArqJobQueue:
         """The user's incremental Hevy sync (P9.14), for the cron and P9.15's webhook. `False`
         while one is queued or running."""
         job = await self.pool.enqueue_job("hevy_sync", user_id, _job_id=hevy_sync_job_id(user_id))
+        return job is not None
+
+    async def enqueue_hevy_summary(self, workout_id: int) -> bool:
+        """The Telegram summary of a new Hevy workout (P9.15). `False` while one is queued or
+        running, or its result is kept."""
+        job = await self.pool.enqueue_job(
+            "notify_hevy_workout", workout_id, _job_id=hevy_summary_job_id(workout_id)
+        )
         return job is not None
 
     async def coach_event(self, job: str, object_id: int) -> None:

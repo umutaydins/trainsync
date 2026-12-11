@@ -416,7 +416,7 @@ export interface paths {
         };
         /**
          * My Hevy connection
-         * @description The connection's status, the last sync, the import progress and how your Hevy exercise templates are linked; never the key.
+         * @description The connection's status, the last sync, the import progress, how your Hevy exercise templates are linked and whether a webhook secret is set; never the key or the secret.
          */
         get: operations["connection_v1_me_hevy_get"];
         /**
@@ -470,6 +470,30 @@ export interface paths {
         put: operations["relink_exercise_v1_me_hevy_exercises__template_id__put"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/hevy/webhook-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make a new Hevy webhook secret
+         * @description Makes a new secret for Hevy's webhook (32 random bytes) and answers, once, the URL and the `Authorization` header value to paste into the webhook form on Hevy's site. Only the secret's SHA-256 is stored, so it cannot be shown again: ask for a new one if it is lost. Every call replaces the secret before it, which stops working at once.
+         */
+        post: operations["create_webhook_secret_v1_me_hevy_webhook_secret_post"];
+        /**
+         * Remove my Hevy webhook secret
+         * @description Removes the webhook secret: Hevy's next delivery with it is refused. Answers the same when none is set, and while your connection is being removed (the secret went with the key). Remove the webhook on Hevy's site too.
+         */
+        delete: operations["remove_webhook_secret_v1_me_hevy_webhook_secret_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1379,6 +1403,26 @@ export interface paths {
          * @description Idempotent: deleting a set that is not there is also `204`. A workout imported from Hevy is `409`: it is changed at Hevy.
          */
         delete: operations["delete_set_v1_training_workouts__workout_id__sets__client_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/webhooks/hevy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive a Hevy webhook delivery
+         * @description Hevy calls this when a workout is saved in the Hevy account the webhook belongs to, with `Authorization` as `POST /v1/me/hevy/webhook-secret` answered it ("Bearer " and the secret; the secret alone is taken too) and the body `{"workoutId": "…"}`. The secret is checked first, then the body (at most 1 KiB, other keys ignored). The delivery is stored once per user and workout and handed to the worker, which fetches the workout from Hevy with the user's key. Answers `200` for a stored delivery and for one stored already, and no other 2xx. No Hevy call happens here.
+         */
+        post: operations["receive_delivery_webhooks_hevy_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2888,9 +2932,12 @@ export interface components {
          *         "total": 452,
          *         "untracked": 74
          *       },
-         *       "last_synced_at": "2026-12-09T08:15:00Z",
-         *       "status": "active",
-         *       "username": "lifter_1"
+         *       "last_error": "invalid_key",
+         *       "last_synced_at": "2026-12-09T18:15:00Z",
+         *       "last_webhook_at": "2026-12-09T18:02:41Z",
+         *       "status": "invalid",
+         *       "username": "lifter_1",
+         *       "webhook_secret_set": true
          *     }
          */
         HevyConnectionOut: {
@@ -2927,6 +2974,11 @@ export interface components {
              * @description The Hevy username, when Hevy sent one
              */
             username: string | null;
+            /**
+             * Webhook Secret Set
+             * @description A webhook secret is set (`POST /v1/me/hevy/webhook-secret`); never the secret. `last_webhook_at` says when Hevy last reached trainsync with it
+             */
+            webhook_secret_set: boolean;
         };
         /**
          * HevyDisconnectOut
@@ -3182,6 +3234,42 @@ export interface components {
              * @description Your Hevy workouts imported
              */
             workouts: number;
+        };
+        /**
+         * HevyWebhookAck
+         * @description `POST /webhooks/hevy` answers `200` with this, and with no other 2xx (Hevy's rule).
+         * @example {
+         *       "status": "queued"
+         *     }
+         */
+        HevyWebhookAck: {
+            /**
+             * Status
+             * @description `queued`: stored and handed to the worker; `duplicate`: stored already
+             * @enum {string}
+             */
+            status: "queued" | "duplicate";
+        };
+        /**
+         * HevyWebhookSecretOut
+         * @description What to paste into the webhook form on Hevy's site (P9.15). Shown once: only its SHA-256
+         *     is stored, and a new `POST` replaces it.
+         * @example {
+         *       "authorization": "Bearer EXAMPLE-not-a-real-webhook-value-0000000000",
+         *       "url": "https://trainsync.example.ts.net/webhooks/hevy"
+         *     }
+         */
+        HevyWebhookSecretOut: {
+            /**
+             * Authorization
+             * @description The `Authorization` header value: `Bearer ` and the secret (43 characters). Shown once; ask for a new one if it is lost
+             */
+            authorization: string;
+            /**
+             * Url
+             * @description The webhook URL: `<PUBLIC_API_BASE_URL>/webhooks/hevy`
+             */
+            url: string;
         };
         /**
          * InviteCreated
@@ -7848,6 +7936,144 @@ export interface operations {
             };
         };
     };
+    create_webhook_secret_v1_me_hevy_webhook_secret_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The new secret, shown once */
+            201: {
+                headers: {
+                    /** @description `no-store`: the answer holds a secret */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HevyWebhookSecretOut"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Hevy is off on this server (`Not Found`), or you have no Hevy connection (`hevy_not_connected`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "hevy_not_connected"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Your connection is being removed (`hevy_disconnecting`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "hevy_disconnecting"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description The request could not be read (`invalid_request`); the answer never repeats what was sent */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "invalid_request"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    remove_webhook_secret_v1_me_hevy_webhook_secret_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No webhook secret is set now */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Hevy is off on this server (`Not Found`), or you have no Hevy connection (`hevy_not_connected`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "hevy_not_connected"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description The request could not be read (`invalid_request`); the answer never repeats what was sent */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "invalid_request"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
     change_password_v1_me_password_post: {
         parameters: {
             query?: never;
@@ -11288,6 +11514,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    receive_delivery_webhooks_hevy_post: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description `Bearer <secret>`, as `POST /v1/me/hevy/webhook-secret` answered it; the secret alone is taken too
+                 * @example Bearer EXAMPLE-not-a-real-webhook-value-0000000000
+                 */
+                Authorization: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "workoutId": "f1085cdb-32b2-4003-967d-53a3af8eaecb"
+                 *     }
+                 */
+                "application/json": {
+                    /**
+                     * Workoutid
+                     * @description Hevy's workout id: 1 to 64 visible ASCII characters
+                     */
+                    workoutId: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Stored and queued (`queued`), or stored already (`duplicate`) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HevyWebhookAck"];
+                };
+            };
+            /** @description The body is longer than 1 KiB, not JSON, or has no `workoutId` string of 1 to 64 visible ASCII characters (`invalid_webhook`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "invalid_webhook"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description No `Authorization` header, or not a secret of a connected user: none, unknown, replaced or removed (`unauthorized`, the same answer for each) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "unauthorized"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Hevy is off on this server */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "Not Found"
+                     *     }
+                     */
+                    "application/json": unknown;
                 };
             };
         };
