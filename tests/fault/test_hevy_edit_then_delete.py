@@ -2,11 +2,15 @@
 ADR 0040, "Workout import, in detail"). It ends deleted: no row of it is left in `workouts`,
 `workout_sets` or `hevy_workouts`, and every other row stays as it was.
 
-fake_hevy keeps one event per workout, its latest, as a feed that drops the older events of a
-workout would: the sync after the two changes reads the delete only. Both events in one read are
+What this test can show, and what it cannot (P9.14 QA finding 6): fake_hevy keeps one event per
+workout, its latest, as a feed that drops the older events of a workout would, so the sync after
+the two changes reads the delete only (`events == 1`). The test proves that a delete read after
+an edit removes the workout, its sets and its raw copy and no other row. It does not prove the
+order in which the events of one read are applied: it stays green when they are applied newest
+first. That order (oldest first, so an edit and a later delete end deleted) is proven by
 `test_an_edit_and_a_delete_in_one_read_end_deleted` in
-tests/integration/modules/hevy/test_hevy_sync.py. fake_hevy and the jobs share one fake clock; the
-jobs are called as the worker calls them."""
+tests/integration/modules/hevy/test_hevy_sync.py, which builds both events itself. fake_hevy and
+the jobs share one fake clock; the jobs are called as the worker calls them."""
 
 from datetime import timedelta
 from typing import Any

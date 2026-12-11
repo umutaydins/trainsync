@@ -27,7 +27,7 @@ class Route:
     name: str
     paths: list[str]
     max_body: str
-    probe: str
+    probes: list[str]
     rate_limit: str | None = None
     when_env: str | None = None
 

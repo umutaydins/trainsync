@@ -7,21 +7,23 @@
 # path        Caddy path matcher; a trailing `*` is a prefix match.
 # max_body    request body limit (Caddy size, e.g. 64KB).
 # rate_limit  optional per-client-IP limit: `<events>/<window>` (window in Caddy duration units).
-# probe       a path `make prod-check` requests to prove the route is forwarded.
+# probes      paths `make prod-check` and `make public-check` request (GET) to prove the route is
+#             forwarded: one for each kind of path the route serves.
 # when_env    optional: only routed when this env var is "true" in the gateway container.
 
 [[route]]
 name = "webhooks"
-paths = ["/webhooks/strava", "/webhooks/strava/*"]
+# Hevy's webhook (P9.15) is POST only: its GET probe is forwarded when the API answers 405.
+paths = ["/webhooks/strava", "/webhooks/strava/*", "/webhooks/hevy"]
 max_body = "64KB"
-probe = "/webhooks/strava"
+probes = ["/webhooks/strava", "/webhooks/hevy"]
 
 [[route]]
 name = "auth"
 paths = ["/auth/strava/*"]
 max_body = "16KB"
 rate_limit = "20/1m"
-probe = "/auth/strava/login"
+probes = ["/auth/strava/login"]
 
 # Sign-in, sign-up and password reset: the API limits per email and per client too
 # (LOGIN_*, REGISTER_MAX_PER_HOUR); this is the coarse per-IP guard in front (ADR 0034).
@@ -31,25 +33,25 @@ name = "account"
 paths = ["/v1/auth/*"]
 max_body = "16KB"
 rate_limit = "30/1m"
-probe = "/v1/auth/registration"
+probes = ["/v1/auth/registration"]
 
 [[route]]
 name = "api"
 paths = ["/v1/*"]
 max_body = "1MB"
-probe = "/v1/sync/status"
+probes = ["/v1/sync/status"]
 
 [[route]]
 name = "health"
 paths = ["/health/*"]
 max_body = "1KB"
-probe = "/health/live"
+probes = ["/health/live"]
 
 [[route]]
 name = "docs"
 paths = ["/docs", "/docs/*", "/openapi.json"]
 max_body = "1KB"
-probe = "/openapi.json"
+probes = ["/openapi.json"]
 when_env = "EXPOSE_DOCS"
 
 # Paths `make prod-check` expects to be 404 (with EXPOSE_DOCS unset).

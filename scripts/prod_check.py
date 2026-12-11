@@ -7,10 +7,10 @@
 3. A missing secret stops compose before anything starts, and the app itself exits with a message
    that names the variable.
 4. The stack starts (own project name and port), then a curl matrix built from routes.toml: every
-   allowlisted route is forwarded, everything else is 404; body limit, auth rate limit and
-   security headers hold, and the gateway strips X-Acting-User.
+   probe of every allowlisted route is forwarded, everything else is 404; body limit, auth rate
+   limit and security headers hold, and the gateway strips X-Acting-User.
 5. The gateway's logs (access and error) never show the webhook query string (Strava's
-   hub.verify_token) or an X-API-Key value.
+   hub.verify_token), an X-API-Key value or the Authorization value of Hevy's webhook.
 
     uv run python scripts/prod_check.py [--keep]
 """
@@ -50,6 +50,8 @@ ENV_FILE = _env_file()
 PROJECT = "trainsync-prodcheck"
 BASE = "http://127.0.0.1:18080"
 LONG_RUNNING = ("postgres", "redis", "api", "worker", "bot", "gateway", "backup")
+# Sent as Hevy sends its webhook secret (P9.15): `Authorization: Bearer <secret>`.
+HEVY_LOG_CANARY = "prodcheck-hevy-log-canary"
 
 
 def fail(message: str) -> None:
@@ -156,18 +158,24 @@ def wait_ready() -> None:
 
 def check_routes() -> None:
     gateway = load()
+    forwarded, probes = 0, 0
     for route in gateway.routes:
         if route.when_env:
-            continue  # off unless set; its probe is in the blocked list
-        status, _ = request(route.probe)
-        if status == 404:
-            fail(f"{route.name}: {route.probe} is not forwarded")
+            continue  # off unless set; its probes are in the blocked list
+        forwarded += 1
+        for probe in route.probes:
+            status, _ = request(probe)
+            if status == 404:
+                fail(f"{route.name}: {probe} is not forwarded")
+            probes += 1
     for path in gateway.blocked_probes:
         status, _ = request(path)
         if status != 404:
             fail(f"{path} must be 404 through the gateway, got {status}")
-    forwarded = len(gateway.routes) - 1
-    print(f"  routes: {forwarded} forwarded, {len(gateway.blocked_probes)} blocked (404)")
+    print(
+        f"  routes: {forwarded} forwarded ({probes} probes),"
+        f" {len(gateway.blocked_probes)} blocked (404)"
+    )
 
     status, headers = request("/health/live")
     lowered = {k.lower(): v for k, v in headers.items()}
@@ -215,14 +223,22 @@ def check_logs() -> None:
     if status != 200:
         fail(f"the webhook handshake through the gateway must be 200, got {status}")
     request("/v1/sync/status", headers={"X-API-Key": api_key})  # 401: only the log matters
+    # Hevy's webhook secret travels in `Authorization` (P9.15). The API answers 404 here (Hevy is
+    # off in deploy/prod-check.env); the gateway has logged the request by then.
+    hevy_headers = {
+        "Authorization": f"Bearer {HEVY_LOG_CANARY}",
+        "Content-Type": "application/json",
+    }
+    request("/webhooks/hevy", "POST", b'{"workoutId": "prodcheck"}', hevy_headers)
     time.sleep(1)
     logs = compose("logs", "--no-color", "gateway").stdout
-    if '"uri":"/webhooks/strava"' not in logs:
-        fail("no access log line for /webhooks/strava: is the gateway logging?")
-    for secret in (token, "hub.verify_token", "prodcheck-challenge", api_key):
+    for path in ("/webhooks/strava", "/webhooks/hevy"):
+        if f'"uri":"{path}"' not in logs:
+            fail(f"no access log line for {path}: is the gateway logging?")
+    for secret in (token, "hub.verify_token", "prodcheck-challenge", api_key, HEVY_LOG_CANARY):
         if secret in logs:
             fail(f"the gateway log contains {secret!r}")
-    print("  gateway logs: no webhook query string, no API key")
+    print("  gateway logs: no webhook query string, no API key, no Hevy webhook secret")
 
 
 def main() -> int:

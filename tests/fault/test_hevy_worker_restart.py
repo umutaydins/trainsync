@@ -66,7 +66,8 @@ def _worker(settings: Settings, fake_url: str, *, burst: bool) -> subprocess.Pop
         "REDIS_URL": settings.redis_url,
         "HEVY_ENABLED": "true",
         "HEVY_API_BASE_URL": fake_url,
-        # One sync slot a day: the sync cron does not take the user up while the test runs.
+        # One sync slot a day, so the sync cron seldom takes the user up while the test runs; a
+        # sync it queues then is not counted as the import's (`_import_events_requests`).
         "HEVY_SYNC_INTERVAL_MINUTES": "1440",
         # Never the real Strava: the test has no athlete, and these point nowhere.
         "STRAVA_API_BASE_URL": "http://strava.invalid/api/v3",
@@ -104,11 +105,18 @@ async def _wait_for_page(
     raise AssertionError(f"the import did not store page {page}")
 
 
-def _events_requests(output: str) -> int:
-    """The events requests a worker sent: one `hevy_call` line per attempt."""
+def _import_events_requests(output: str) -> int:
+    """The events requests the import job of a worker sent: one `hevy_call` line per attempt,
+    bound to `hevy_backfill` by `job_log_context`. An incremental sync that the sync cron queues
+    in the user's one slot a day reads the same feed; its requests carry `hevy_sync` and are not
+    counted, whatever the clock (P9.14 QA finding 5)."""
     lines = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
     return sum(
-        1 for line in lines if line.get("event") == "hevy_call" and line.get("endpoint") == EVENTS
+        1
+        for line in lines
+        if line.get("event") == "hevy_call"
+        and line.get("endpoint") == EVENTS
+        and line.get("job_name") == "hevy_backfill"
     )
 
 
@@ -235,4 +243,4 @@ async def test_a_killed_worker_resumes_the_import_from_its_cursor(
 
     # Resumed from the cursor: the new worker read only the pages after the stored one, the page
     # that was in flight at the kill once.
-    assert _events_requests(output) == PAGES - page
+    assert _import_events_requests(output) == PAGES - page

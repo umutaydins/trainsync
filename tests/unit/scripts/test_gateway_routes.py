@@ -36,6 +36,7 @@ def test_committed_caddyfile_is_rendered_from_routes() -> None:
     [
         "/webhooks/strava",
         "/webhooks/strava/",
+        "/webhooks/hevy",
         "/auth/strava/login",
         "/auth/strava/callback",
         "/v1/activities",
@@ -58,7 +59,11 @@ def test_public_routes_are_forwarded(path: str) -> None:
         "/redoc",
         "/v1",
         "/v2/activities",
+        "/webhooks",
         "/webhooks/other",
+        "/webhooks/hevy/",
+        "/webhooks/hevy/x",
+        "/webhooks/hevyx",
         "/auth/other/login",
         "/healthz",
         "/_control/stats",
@@ -74,14 +79,28 @@ def test_docs_only_with_expose_docs() -> None:
     assert not gateway.is_routed("/openapi.json", {"EXPOSE_DOCS": "yes"})
 
 
-def test_every_route_has_a_body_limit_a_matching_probe_and_auth_is_rate_limited() -> None:
+def test_every_route_has_a_body_limit_matching_probes_and_auth_is_rate_limited() -> None:
     routes = gateway.load().routes
     for route in routes:
         assert route.max_body, route.name
-        assert route.matches(route.probe), route.name
+        assert route.probes, route.name
+        for probe in route.probes:
+            assert route.matches(probe), (route.name, probe)
     assert {r.name for r in routes if r.rate_limit} == {"auth", "account"}
     for probe in gateway.load().blocked_probes:
         assert not gateway.is_routed(probe), probe
+
+
+def test_the_hevy_webhook_is_in_the_webhooks_route_with_a_probe_of_its_own() -> None:
+    """P9.15 spec item 5 (A7): `/webhooks/hevy` shares the webhooks route and its body limit and
+    has its own probe beside Strava's; `/webhooks` alone stays blocked."""
+    (webhooks,) = [route for route in gateway.load().routes if route.name == "webhooks"]
+    assert webhooks.paths == ["/webhooks/strava", "/webhooks/strava/*", "/webhooks/hevy"]
+    assert webhooks.probes == ["/webhooks/strava", "/webhooks/hevy"]
+    assert (webhooks.max_body, webhooks.rate_limit, webhooks.when_env) == ("64KB", None, None)
+    assert "/webhooks" in gateway.load().blocked_probes
+    matcher = "\t@webhooks {\n\t\tpath /webhooks/strava /webhooks/strava/* /webhooks/hevy\n"
+    assert matcher in gateway.render()
 
 
 def test_sign_in_is_rate_limited_before_the_general_api_route_matches() -> None:
