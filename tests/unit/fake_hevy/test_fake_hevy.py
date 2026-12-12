@@ -32,6 +32,22 @@ async def all_events(client: httpx.AsyncClient, since: str | None = None) -> lis
     return events
 
 
+async def all_body_measurements(
+    client: httpx.AsyncClient, headers: dict[str, str] = KEY_1
+) -> list[dict[str, Any]]:
+    entries: list[dict[str, Any]] = []
+    page, page_count = 1, 1
+    while page <= page_count:
+        params = {"page": page, "pageSize": 10}
+        response = await client.get("/v1/body_measurements", params=params, headers=headers)
+        assert response.status_code == 200
+        body = response.json()
+        entries += body["body_measurements"]
+        page_count = body["page_count"]
+        page += 1
+    return entries
+
+
 def event_time(event: dict[str, Any]) -> datetime:
     stamp = event["workout"]["updated_at"] if event["type"] == "updated" else event["deleted_at"]
     return datetime.fromisoformat(stamp)
@@ -140,6 +156,91 @@ def test_seed_is_deterministic_and_has_every_set_kind(fake_clock: FakeClock) -> 
     assert account.deleted
     assert len(account.measurements) > 20
     assert all(w.end_time <= fake_clock.now() for w in account.workouts.values())
+
+
+async def test_body_measurements_come_in_the_configured_order(
+    fake_hevy_client: httpx.AsyncClient, fake_hevy: FakeHevyState
+) -> None:
+    """The order is the fake's own setting (`FAKE_HEVY_BODY_ORDER`), newest first by default.
+    Hevy's order is not known (ADR 0040): a test sets the order it needs (P9.16)."""
+    newest = await all_body_measurements(fake_hevy_client)
+    dates = [entry["date"] for entry in newest]
+    assert len(dates) == len(fake_hevy.accounts["fake-hevy-key-1"].measurements) > 20
+    assert dates == sorted(set(dates), reverse=True)
+
+    changed = await fake_hevy_client.post("/_control/config", json={"body_order": "oldest_first"})
+    assert (changed.status_code, changed.json()["body_order"]) == (200, "oldest_first")
+    oldest = await all_body_measurements(fake_hevy_client)
+    assert oldest == newest[::-1]
+
+    refused = await fake_hevy_client.post("/_control/config", json={"body_order": "by_weight"})
+    assert refused.status_code == 422
+    assert await all_body_measurements(fake_hevy_client) == oldest
+
+
+async def test_the_control_route_puts_and_deletes_an_entry(
+    fake_hevy_client: httpx.AsyncClient,
+) -> None:
+    """What the user does in the Hevy app (P9.16): a put replaces the entry of its date with the
+    values it gives, nulls and a lean mass included; a delete removes the entry; a clear removes
+    every entry of the account. The other account keeps its entries throughout."""
+    route = "/_control/body_measurements"
+    seeded = await all_body_measurements(fake_hevy_client)
+    others = await all_body_measurements(fake_hevy_client, KEY_2)
+    day = "2026-12-01"  # after every seeded date, so first in the list
+    put = {"action": "put", "account": 1, "date": day, "fat_percent": 18.5, "lean_mass_kg": 61.2}
+    added = await fake_hevy_client.post(route, json={**put, "weight_kg": None})
+    entry = {
+        "date": day,
+        "weight_kg": None,
+        "lean_mass_kg": 61.2,
+        "fat_percent": 18.5,
+        "waist": None,
+    }
+    assert added.status_code == 200
+    assert added.json() == {"action": "put", "account": 1, "date": day, "body_measurement": entry}
+    assert await all_body_measurements(fake_hevy_client) == [entry, *seeded]
+
+    replaced = await fake_hevy_client.post(
+        route, json={"action": "put", "account": 1, "date": day, "weight_kg": 80.25}
+    )
+    assert replaced.status_code == 200
+    newer = {
+        "date": day,
+        "weight_kg": 80.25,
+        "lean_mass_kg": None,
+        "fat_percent": None,
+        "waist": None,
+    }
+    assert await all_body_measurements(fake_hevy_client) == [newer, *seeded]
+
+    oldest = seeded[-1]["date"]
+    delete = {"action": "delete", "account": 1, "date": oldest}
+    deleted = await fake_hevy_client.post(route, json=delete)
+    assert deleted.status_code == 200
+    assert deleted.json() == {**delete, "body_measurement": None}
+    assert await all_body_measurements(fake_hevy_client) == [newer, *seeded[:-1]]
+
+    missing = await fake_hevy_client.post(route, json=delete)
+    assert (missing.status_code, missing.json()) == (404, {"detail": "unknown date"})
+    unknown = await fake_hevy_client.post(route, json={**put, "account": 3})
+    assert (unknown.status_code, unknown.json()) == (404, {"detail": "unknown account"})
+    for bad in (
+        {**put, "action": "edit"},
+        {**put, "date": "2026-02-30"},
+        {**put, "account": 0},
+        {"action": "put", "account": 1, "weight_kg": 80.0},
+        {"action": "delete", "account": 1},
+    ):
+        refused = await fake_hevy_client.post(route, json=bad)
+        assert refused.status_code == 422, bad
+    assert await all_body_measurements(fake_hevy_client) == [newer, *seeded[:-1]]
+
+    cleared = await fake_hevy_client.post(route, json={"action": "clear", "account": 1})
+    assert cleared.status_code == 200
+    empty = await fake_hevy_client.get("/v1/body_measurements", headers=KEY_1)
+    assert empty.json() == {"page": 1, "page_count": 1, "body_measurements": []}
+    assert await all_body_measurements(fake_hevy_client, KEY_2) == others
 
 
 @pytest.mark.parametrize("fake_hevy_config", [FakeHevyConfig(rate_limit_per_5min=3)])

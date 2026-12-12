@@ -194,8 +194,11 @@ class FakeFolder:
 
 @dataclass
 class FakeMeasurement:
+    """Hevy's one entry per date; any of its values may be null."""
+
     date: date
-    weight_kg: float
+    weight_kg: float | None
+    lean_mass_kg: float | None = None
     fat_percent: float | None = None
     waist: float | None = None
 
@@ -203,7 +206,7 @@ class FakeMeasurement:
         return {
             "date": self.date.isoformat(),
             "weight_kg": self.weight_kg,
-            "lean_mass_kg": None,
+            "lean_mass_kg": self.lean_mass_kg,
             "fat_percent": self.fat_percent,
             "waist": self.waist,
         }

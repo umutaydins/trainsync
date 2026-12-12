@@ -20,6 +20,7 @@ from starlette.routing import Match
 
 from fake_hevy.config import FakeHevyConfig
 from fake_hevy.schemas import (
+    BodyMeasurementChange,
     FolderBody,
     NewTemplateBody,
     RoutineBody,
@@ -169,12 +170,12 @@ def _add_workout_routes(app: FastAPI) -> None:
 
     @app.get(f"{API_PREFIX}/body_measurements")
     async def body_measurements(
+        state: StateDep,
         account: AccountDep,
         page: PageDep = 1,
         page_size: Annotated[int, Query(alias="pageSize")] = PAGE_SIZE_MAX,
     ) -> dict[str, Any]:
-        entries = sorted(account.measurements.values(), key=lambda m: m.date, reverse=True)
-        items = [m.to_json() for m in entries]
+        items = [m.to_json() for m in state.body_measurements(account)]
         return page_of(items, page, page_size, PAGE_SIZE_MAX, "body_measurements")
 
 
@@ -293,6 +294,24 @@ def _add_control_routes(app: FastAPI) -> None:
                 "account": change.account,
                 "id": change.id if workout is None else workout.id,
                 "workout": None if workout is None else workout.to_json(),
+            }
+        )
+
+    @app.post(f"{CONTROL_PREFIX}/body_measurements")
+    async def change_body_measurement(change: BodyMeasurementChange, state: StateDep) -> Response:
+        """The user enters, changes or deletes a body measurement in the Hevy app (P9.16)."""
+        try:
+            entry = state.change_measurement(change)
+        except KeyError as exc:
+            return JSONResponse({"detail": f"unknown {exc.args[0]}"}, status_code=404)
+        except ValueError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=422)
+        return JSONResponse(
+            {
+                "action": change.action,
+                "account": change.account,
+                "date": None if change.day is None else change.day.isoformat(),
+                "body_measurement": None if entry is None else entry.to_json(),
             }
         )
 

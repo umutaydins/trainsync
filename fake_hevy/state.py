@@ -9,12 +9,13 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fake_hevy.config import FakeHevyConfig
-from fake_hevy.schemas import RoutineFields, WorkoutChange
+from fake_hevy.schemas import BodyMeasurementChange, RoutineFields, WorkoutChange
 from fake_hevy.seed import (
     BUILTIN_TEMPLATES,
     FIRST_FOLDER_ID,
     FakeAccount,
     FakeFolder,
+    FakeMeasurement,
     FakeRoutine,
     FakeTemplate,
     FakeWorkout,
@@ -153,6 +154,36 @@ class FakeHevyState:
             workout.description = change.description
         workout.updated_at = now
         return workout
+
+    # ------------------------------------------------------------------ body measurements
+    def body_measurements(self, account: FakeAccount) -> list[FakeMeasurement]:
+        """The account's entries by date, in the order `body_order` names. Hevy's own order is
+        not known (ADR 0040): nothing reads this order as Hevy's."""
+        newest_first = self.config.body_order == "newest_first"
+        return sorted(account.measurements.values(), key=lambda m: m.date, reverse=newest_first)
+
+    def change_measurement(self, change: BodyMeasurementChange) -> FakeMeasurement | None:
+        """What the user does in the Hevy app; returns the entry after a put. `KeyError` for an
+        unknown account or a delete of a date without an entry; `ValueError` for a put or a
+        delete without a date."""
+        account = self.account_number(change.account)
+        if change.action == "clear":
+            account.measurements.clear()
+            return None
+        if change.day is None:
+            raise ValueError(f"{change.action} needs a date")
+        if change.action == "delete":
+            if account.measurements.pop(change.day, None) is None:
+                raise KeyError("date")
+            return None
+        entry = FakeMeasurement(
+            change.day,
+            weight_kg=change.weight_kg,
+            lean_mass_kg=change.lean_mass_kg,
+            fat_percent=change.fat_percent,
+        )
+        account.measurements[change.day] = entry
+        return entry
 
     # ------------------------------------------------------------------ templates
     def templates(self, account: FakeAccount) -> list[FakeTemplate]:

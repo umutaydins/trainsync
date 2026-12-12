@@ -1,5 +1,7 @@
 """Runtime configuration for fake_hevy (env prefix `FAKE_HEVY_`)."""
 
+from typing import Literal
+
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -15,3 +17,6 @@ class FakeHevyConfig(BaseSettings):
     accounts: int = Field(default=2, ge=1)
     seed_workouts: int = Field(default=40, ge=0)
     rng_seed: int = 42
+    # The order of `GET /v1/body_measurements` by date. Hevy's own order is not known (ADR 0040):
+    # a test sets the one it needs, and nothing reads this as Hevy's (P9.16).
+    body_order: Literal["newest_first", "oldest_first"] = "newest_first"

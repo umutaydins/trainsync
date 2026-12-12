@@ -1,6 +1,6 @@
 """Request bodies of fake_hevy: Hevy's create and update bodies, and the control routes."""
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -90,6 +90,21 @@ class WorkoutChange(BaseModel):
     title: str | None = None
     description: str | None = None
     start_time: datetime | None = None
+
+
+class BodyMeasurementChange(BaseModel):
+    """`POST /_control/body_measurements`: the user enters, changes or deletes a body measurement
+    in the Hevy app. A put replaces the entry of `date` with the values it gives (a value left out
+    is null), a delete removes that entry, a clear removes every entry of the account."""
+
+    action: Literal["put", "delete", "clear"]
+    # The account by its number: 1 is the account of `fake-hevy-key-1`.
+    account: int = Field(default=1, ge=1)
+    # `date` in the body. Named apart from its type: a class body binds the default first.
+    day: date | None = Field(default=None, alias="date")
+    weight_kg: float | None = None
+    fat_percent: float | None = None
+    lean_mass_kg: float | None = None
 
 
 class WebhookRequest(BaseModel):
