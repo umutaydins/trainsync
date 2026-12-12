@@ -818,6 +818,9 @@ disconnect removes) are for the web's Hevy pages (P9.18).
   the shared Redis keys and counts no call) and the Hevy client's breakers (under `hevy:breaker:`,
   which the Strava `circuit` never reads). Null while `HEVY_ENABLED` is false or the caller has no
   connection; a `disconnecting` connection shows until `hevy_disconnect` removed it.
+  A failed run carries an `error_code` the web app turns into a translated message with an action
+  (Reconnect for `strava_auth` / `deauthorized`); the raw `error` text is for the owner only
+  (ADR 0044).
 - Responses include `last_synced_at`, so the client knows how fresh the data is when Strava is degraded.
 - `GET/PATCH /v1/me/settings`: the user's settings (`user_settings`, null = the environment
   default), written by the dashboard and the bot's `/lang` and `/swear`, read by the bot (cached
@@ -1013,7 +1016,8 @@ The bot stays an API client (read and write, its service key acting as the linke
   gives one zero-filled point per bucket (weight: the mean, null without entries; kcal with the
   target); the default bucket is day up to 31 days, week up to 183, month beyond.
   `GET /v1/stats/heatmap?year=` is one entry per local day (training minutes, sessions, check-in
-  status). `GET /v1/stats/prs?period=&exercise_id=` lists e1RM records (strictly above every
+  status): without `year` the last 12 months up to today, with it that calendar year cut at
+  today; never a future day (ADR 0044). `GET /v1/stats/prs?period=&exercise_id=` lists e1RM records (strictly above every
   earlier set of the lift, window function over the whole history) with the value they beat.
 - **One session once** (P9.15, ADR 0040): `consistency.training_days` counts the sessions and
   minutes of a local day from the workouts (their duration) and from the activities (moving
