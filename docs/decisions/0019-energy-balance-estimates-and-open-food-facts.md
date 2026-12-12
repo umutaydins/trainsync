@@ -81,3 +81,5 @@ name without typing in nutrition labels. Two choices need writing down:
 - OFF data is cached forever; a bad product can be fixed by editing it (becomes `manual`).
 - Watch OFF's usage policy (search is rate-limited per IP); lookups are user-triggered only, never
   from jobs.
+- Since P9.1 (ADR 0042) the weight comes from `body_measurements`: the day's value of the latest
+  local day on or before the day, in the user's time zone; `body_metrics` is gone.
