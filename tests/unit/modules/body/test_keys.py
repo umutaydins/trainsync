@@ -1,4 +1,5 @@
-"""P9.1, ADR 0042: the two forms of a measurement's dedup key, and a day entry's values.
+"""P9.1, ADR 0042: the forms of a measurement's dedup key, and a day entry's values. P9.16: the
+Hevy key per date and a Hevy entry's values.
 
 The hashes were computed outside the code under test (Python's hashlib on the texts below, and
 PostgreSQL's `sha256` for the day key, as migration 0024 builds it).
@@ -8,9 +9,13 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from trainsync.modules.body.keys import (
     day_entry_values,
     day_key,
+    hevy_day_key,
+    hevy_entry_values,
     round_to_second,
     round_value,
     sample_key,
@@ -87,3 +92,50 @@ def test_a_day_entry_is_the_day_s_weight_at_noon_local_time() -> None:
         ZoneInfo("America/Los_Angeles"),
     )
     assert later["measured_at"] == datetime(2026, 11, 1, 20, 0, tzinfo=UTC)
+
+
+def test_the_hevy_key_of_a_date() -> None:
+    # The texts hashed: "hevy|weight|2026-12-01" and "hevy|body_fat_pct|2026-12-01".
+    key = hevy_day_key(WEIGHT, date(2026, 12, 1))
+    assert key == "27a158e65aa5dc2e15c4da1c3b0db2a4968a22c061e56ae9033a13b3097ccbee"
+    assert hevy_day_key(MeasurementKind.BODY_FAT_PCT, date(2026, 12, 1)) == (
+        "a60c4bf7725237d64e8899a6d89de9900b6e2ed3661b79f9e96d7cfc0bdce79f"
+    )
+    # Never a day entry's key: the web's weight of that date is a row of its own.
+    assert key != day_key(WEIGHT, date(2026, 12, 1))
+
+
+@pytest.mark.parametrize(
+    ("zone", "kind", "unit", "noon"),
+    [
+        ("Europe/Istanbul", WEIGHT, "kg", datetime(2026, 12, 1, 9, 0, tzinfo=UTC)),
+        (
+            "America/Los_Angeles",
+            MeasurementKind.BODY_FAT_PCT,
+            "%",
+            datetime(2026, 12, 1, 20, 0, tzinfo=UTC),
+        ),
+        # 12:00 in Auckland (UTC+13 in December) is 23:00 UTC of the day before.
+        (
+            "Pacific/Auckland",
+            MeasurementKind.LEAN_MASS_KG,
+            "kg",
+            datetime(2026, 11, 30, 23, 0, tzinfo=UTC),
+        ),
+    ],
+    ids=["istanbul", "los_angeles", "auckland"],
+)
+def test_a_hevy_entry_stands_at_noon_in_the_user_s_zone(
+    zone: str, kind: MeasurementKind, unit: str, noon: datetime
+) -> None:
+    values = hevy_entry_values(7, kind, date(2026, 12, 1), Decimal("21.355"), ZoneInfo(zone))
+    assert values == {
+        "user_id": 7,
+        "measured_at": noon,
+        "kind": kind.value,
+        "value": Decimal("21.36"),
+        "unit": unit,
+        "source": "hevy",
+        "source_name": "Hevy",
+        "dedup_key": hevy_day_key(kind, date(2026, 12, 1)),
+    }

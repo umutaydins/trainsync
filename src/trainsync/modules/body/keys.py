@@ -1,12 +1,15 @@
-"""The two forms of a measurement's dedup key (ADR 0042), built here and nowhere else.
+"""The three forms of a measurement's dedup key (ADR 0042), built here and nowhere else.
 
 - A sample key, `sha256(kind|measured_at to the second|value|source_name)`, for one sample of a
   device or a person: the same sample written twice is one row (insert, or nothing).
 - A day key, `sha256(day|kind|date)`, for the writers that keep one value per local date (the
   web's and the bot's `PUT /v1/training/body-metrics/{day}`, the check-in, the rows migration
   0024 moved): the next writer replaces the row (upsert, the last writer wins).
+- A Hevy key, `sha256(hevy|kind|date)` (P9.16, ADR 0040), for the one entry per date that Hevy
+  keeps: the body read updates the row when Hevy's value changes. It never equals a day key, so a
+  day entry and Hevy's value of the same date are two rows, and the day's rank decides.
 
-Both are unique per user (`uq_body_measurements_user_dedup_key`), so the same sample of two users
+All are unique per user (`uq_body_measurements_user_dedup_key`), so the same sample of two users
 is two rows. Migration 0024 builds the day key in SQL the same way.
 """
 
@@ -23,6 +26,7 @@ from trainsync.modules.body.models import KIND_UNITS, MeasurementKind, Measureme
 DAY_ENTRY_TIME = time(12, 0)
 HALF_SECOND = timedelta(microseconds=500_000)
 HUNDREDTH = Decimal("0.01")
+HEVY_SOURCE_NAME = "Hevy"
 
 
 def round_to_second(moment: datetime) -> datetime:
@@ -48,6 +52,10 @@ def sample_key(
 
 def day_key(kind: MeasurementKind, day: date) -> str:
     return _sha256(f"day|{kind}|{day.isoformat()}")
+
+
+def hevy_day_key(kind: MeasurementKind, day: date) -> str:
+    return _sha256(f"hevy|{kind}|{day.isoformat()}")
 
 
 def sample_values(
@@ -89,4 +97,20 @@ def day_entry_values(
         "source": source.value,
         "source_name": None,
         "dedup_key": day_key(kind, day),
+    }
+
+
+def hevy_entry_values(
+    user_id: int, kind: MeasurementKind, day: date, value: Decimal, zone: ZoneInfo
+) -> dict[str, object]:
+    """The columns of Hevy's `value` of `kind` on its `day`, at noon of that day in `zone`."""
+    return {
+        "user_id": user_id,
+        "measured_at": local_moment(day, DAY_ENTRY_TIME, zone).astimezone(UTC),
+        "kind": kind.value,
+        "value": round_value(value),
+        "unit": KIND_UNITS[kind],
+        "source": MeasurementSource.HEVY.value,
+        "source_name": HEVY_SOURCE_NAME,
+        "dedup_key": hevy_day_key(kind, day),
     }

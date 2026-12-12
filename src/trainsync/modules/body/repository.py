@@ -1,20 +1,46 @@
-"""Body measurements of one user (ADR 0035): samples, day entries and the values per local day."""
+"""Body measurements of one user (ADR 0035): samples, day entries, Hevy's values per date and the
+values per local day."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
+from itertools import batched
+from typing import Literal
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import Select, delete, select, tuple_
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import Boolean, Select, all_, bindparam, delete, literal_column, or_, select, tuple_
+from sqlalchemy.dialects.postgresql import ARRAY, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from trainsync.modules.body.daily import DailyValue, daily_values
-from trainsync.modules.body.keys import day_entry_values, sample_values
+from trainsync.modules.body.daily import DailyValue, daily_values, day_start
+from trainsync.modules.body.keys import day_entry_values, hevy_entry_values, sample_values
 from trainsync.modules.body.models import BodyMeasurement, MeasurementKind, MeasurementSource
 
 DEDUP_KEY = "uq_body_measurements_user_dedup_key"
+# Rows of one upsert: 8 parameters a row, and asyncpg takes at most 32,767 a statement.
+UPSERT_ROWS = 1_000
+
+# Which of the user's Hevy rows that a write's values lack it removes: every one, those from
+# local midnight of a date on, or none.
+type HevyRemoval = Literal["all", "none"] | date
+
+
+@dataclass(frozen=True, slots=True)
+class DayValue:
+    """A provider's value of `kind` on a local date (Hevy keeps one per date)."""
+
+    kind: MeasurementKind
+    day: date
+    value: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class HevyDaysWritten:
+    inserted: int
+    updated: int
+    unchanged: int  # an equal value at the same time: nothing written
+    deleted: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,6 +105,61 @@ class BodyMeasurementRepository:
         )
         returning = stmt.returning(BodyMeasurement).execution_options(populate_existing=True)
         return (await self._session.scalars(returning)).one()
+
+    async def replace_hevy_days(
+        self, values: Sequence[DayValue], zone: ZoneInfo, remove: HevyRemoval
+    ) -> HevyDaysWritten:
+        """The user's Hevy rows from `values`, each at noon of its date in `zone`: a new one
+        inserted, a changed value or time updated, an equal one left alone (no write, so no new
+        data version). Then the user's Hevy rows that `values` lack go, within `remove`.
+        `values` hold one value per kind and date: one statement cannot change a row twice."""
+        rows = [hevy_entry_values(self._user_id, v.kind, v.day, v.value, zone) for v in values]
+        inserted = updated = 0
+        for chunk in batched(rows, UPSERT_ROWS):
+            stmt = insert(BodyMeasurement).values(list(chunk))
+            stmt = stmt.on_conflict_do_update(
+                constraint=DEDUP_KEY,
+                set_={"value": stmt.excluded.value, "measured_at": stmt.excluded.measured_at},
+                where=or_(
+                    BodyMeasurement.value.is_distinct_from(stmt.excluded.value),
+                    BodyMeasurement.measured_at.is_distinct_from(stmt.excluded.measured_at),
+                ),
+            )
+            # A row this statement inserted has xmax 0; a row the WHERE kept is not returned.
+            fresh = literal_column("xmax = 0", Boolean)
+            for was_inserted in await self._session.scalars(stmt.returning(fresh)):
+                inserted += was_inserted
+                updated += not was_inserted
+        deleted = 0
+        if remove != "none":
+            deleted = await self._remove_hevy([str(r["dedup_key"]) for r in rows], zone, remove)
+        return HevyDaysWritten(inserted, updated, len(rows) - inserted - updated, deleted)
+
+    async def _remove_hevy(
+        self, kept: list[str], zone: ZoneInfo, remove: Literal["all"] | date
+    ) -> int:
+        """The user's Hevy rows whose key is not in `kept`: every one, or those from local
+        midnight of the date `remove` on; the number deleted."""
+        m = BodyMeasurement
+        keys = bindparam("kept", kept, type_=ARRAY(m.dedup_key.type))
+        stmt = delete(m).where(
+            m.user_id == self._user_id,
+            m.source == MeasurementSource.HEVY.value,
+            m.dedup_key != all_(keys),
+        )
+        if isinstance(remove, date):
+            stmt = stmt.where(m.measured_at >= day_start(remove, zone))
+        result = await self._session.execute(stmt.returning(m.id))
+        return len(result.all())
+
+    async def delete_source(self, source: MeasurementSource) -> int:
+        """Every row of the user from `source` (a disconnect's); the number deleted."""
+        result = await self._session.execute(
+            delete(BodyMeasurement)
+            .where(BodyMeasurement.user_id == self._user_id, BodyMeasurement.source == source.value)
+            .returning(BodyMeasurement.id)
+        )
+        return len(result.all())
 
     async def page(
         self,

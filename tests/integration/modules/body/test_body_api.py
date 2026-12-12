@@ -294,6 +294,23 @@ async def test_a_range_s_edge_does_not_change_a_pairing(app: FastAPI, alice: Acc
     assert inside["lean_mass"] == []
 
 
+async def test_a_body_fat_just_before_from_pairs_with_a_weight_inside_the_range(
+    app: FastAPI, alice: Account, bob: Account
+) -> None:
+    """The other direction of the edge test (P9.1 QA finding 1): a body fat 120 s before `from`
+    pairs with a weight inside the range, and its derived lean mass is in the answer."""
+    async with signed_in(app, alice) as as_alice, signed_in(app, bob) as as_bob:
+        await _put(as_alice, _m("body_fat_pct", 20.0, "2026-11-01T23:58:00+03:00"))
+        await _put(as_alice, _m("weight", 70.00, "2026-11-02T00:00:00+03:00"))  # in the range
+        # Bob's weight, 60 s from Alice's body fat: never hers to pair with.
+        await _put(as_bob, _m("weight", 90.00, "2026-11-01T23:59:00+03:00"))
+        inside = await _get(as_alice, TREND, **{"from": "2026-11-02", "to": "2026-11-03"})
+    # 70.00 x 0.80 = 56.00, at the weight's time, local midnight of 11-02.
+    assert inside["lean_mass"] == [
+        {"measured_at": "2026-11-01T21:00:00Z", "lean_mass_kg": 56.0, "derived": True}
+    ]
+
+
 async def test_the_user_s_zone_decides_the_day(app: FastAPI, alice: Account, bob: Account) -> None:
     async with signed_in(app, alice) as as_alice, signed_in(app, bob) as as_bob:
         late = await _put(as_alice, _m("weight", 80.0, "2026-10-18T23:30:00+03:00"))

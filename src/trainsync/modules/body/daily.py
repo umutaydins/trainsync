@@ -1,8 +1,9 @@
 """A kind's value per local day (ADR 0042): the one place that decides it.
 
 The value of a day is the latest sample of that day in the user's zone, after a rank by source
-(`SOURCE_RANK`, a lower rank wins); a tie in time goes to the later row. Every P9.1 source ranks
-equal; P9.16 adds `hevy` with a lower rank (a higher number) here, and nowhere else.
+(`SOURCE_RANK`, a lower rank wins); a tie in time goes to the later row. Every source ranks equal
+but `hevy` (P9.16), which ranks lowest (a higher number), here and nowhere else: a Hevy value
+counts only on a day without a sample of that kind from another source, at any time of that day.
 """
 
 from dataclasses import dataclass
@@ -21,6 +22,7 @@ SOURCE_RANK: dict[MeasurementSource, int] = {
     MeasurementSource.APPLE_HEALTH: 0,
     MeasurementSource.APPLE_HEALTH_EXPORT: 0,
     MeasurementSource.CHECKIN: 0,
+    MeasurementSource.HEVY: 1,
 }
 MIDNIGHT = time(0, 0)
 ONE_DAY = timedelta(days=1)
