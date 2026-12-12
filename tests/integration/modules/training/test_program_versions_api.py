@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.support.accounts import OWNER_ID, Account, create_user, signed_in
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.api.app import create_app
-from trainsync.modules.training.models import Exercise, ProgramVersion
+from trainsync.modules.training.models import Exercise, Program, ProgramVersion
 from trainsync.modules.training.program_snapshot import ProgramSnapshot, snapshot_of
 from trainsync.modules.training.repository import ExerciseRepository, ProgramRepository
 
@@ -727,4 +727,66 @@ async def test_revert_refuses_an_exercise_the_user_cannot_see(
         after = await _ok(await mine.get(url))
 
     assert after == unchanged
+    assert await _versions(sessionmaker) == before
+
+
+async def test_the_same_body_with_an_offset_writes_one_version(
+    app: FastAPI, sessionmaker: async_sessionmaker[AsyncSession], alice: Account
+) -> None:
+    """P9.4's QA finding 1, closed in P9.17: the `time` column keeps `18:00:00` of
+    `18:00:00+03:00`, and so does the content, so the same body sent again changes nothing."""
+    (bench,) = await _ids(sessionmaker, "bench-press")
+    body = _body("A", [("Upper", [bench])])
+    body["days"][0] |= {"weekday": 0, "start_time": "18:00:00+03:00"}
+    async with signed_in(app, alice) as mine:
+        program = await _ok(await mine.post(PROGRAMS, json=body), 201)
+        url = f"{PROGRAMS}/{program['id']}"
+        first = await _ok(await mine.put(url, json=body))
+        second = await _ok(await mine.put(url, json=body))
+
+    assert program["version"] == first["version"] == second["version"] == 1
+    assert second["days"][0]["start_time"] == "18:00:00"
+    assert await _versions(sessionmaker) == [(alice.id, program["id"], 1)]
+    stored, rows = await _stored_and_rows(sessionmaker, alice, program["id"])
+    assert stored == rows
+    assert stored.days[0].start_time is not None
+    assert stored.days[0].start_time.tzinfo is None
+
+
+async def _without_days(sessionmaker: async_sessionmaker[AsyncSession], account: Account) -> int:
+    """A program without days and its version 1 of `[]`, as migration 0026 writes one for a
+    program that had none; no route can make it (a program needs a day)."""
+    async with sessionmaker.begin() as session:
+        empty = Program(name="Empty", goal="strength", days_per_week=1, weeks=8)
+        await ProgramRepository(session, account.id).add(empty, [])
+        return empty.id
+
+
+async def test_a_revert_to_a_version_without_days_is_refused(
+    app: FastAPI, sessionmaker: async_sessionmaker[AsyncSession], alice: Account
+) -> None:
+    """P9.4's QA finding 2, closed in P9.17: such a content cannot be written (`days_per_week`
+    counts the days), so the revert answers 400 and writes nothing, instead of a 500; a program
+    still without days reverted to that version changes nothing and answers 200."""
+    (bench,) = await _ids(sessionmaker, "bench-press")
+    edited = await _without_days(sessionmaker, alice)
+    still_empty = await _without_days(sessionmaker, alice)
+    async with signed_in(app, alice) as mine:
+        url = f"{PROGRAMS}/{edited}"
+        await _ok(await mine.put(url, json=_body("Empty", [("Day", [bench])])))
+        unchanged = await _ok(await mine.get(url))
+        before = await _versions(sessionmaker)
+
+        refused = await mine.post(f"{url}/revert", json={"version": 1})
+        assert refused.status_code == 400, refused.text
+        assert refused.json() == {"detail": "version has no days"}
+        after = await _ok(await mine.get(url))
+        assert await _versions(sessionmaker) == before
+
+        same = await _ok(await mine.post(f"{PROGRAMS}/{still_empty}/revert", json={"version": 1}))
+
+    assert unchanged["version"] == 2
+    assert after == unchanged
+    assert same["version"] == 1
+    assert same["days"] == []
     assert await _versions(sessionmaker) == before

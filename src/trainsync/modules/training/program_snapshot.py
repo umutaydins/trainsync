@@ -6,11 +6,13 @@ nothing points at a planned exercise. Left out: `active` (a state), `created_at`
 `days_per_week` (the number of days), the exercises' names and details (rows of the library),
 suggestions and the progression's state (computed from the history), workouts.
 
-What is stored is `model_dump(mode="json")`: a weight as a JSON number, a time as `HH:MM:SS`,
-enums as their values. Two contents are equal when their models are: `Decimal("100")` equals
-`Decimal("100.00")`. The models set no length limit, so a limit tightened later never makes a
-stored version unreadable; a write from the API has passed `ProgramIn` first. A new format is a
-new number, read beside the older one.
+What is stored is `model_dump(mode="json")`: a weight as a JSON number, a time as `HH:MM:SS`, enums
+as their values. A start time is kept as the `time` column keeps it, without an offset
+(`18:00:00+03:00` is `18:00:00`), so a body sent with an offset compares equal to the rows it wrote,
+and a version stored with one before P9.17 reads back without it (P9.4's QA finding 1). Two contents
+are equal when their models are: `Decimal("100")` equals `Decimal("100.00")`. The models set no
+length limit, so a limit tightened later never makes a stored version unreadable; a write from the
+API has passed `ProgramIn` first. A new format is a new number, read beside the older one.
 """
 
 from collections.abc import Sequence
@@ -18,7 +20,7 @@ from datetime import time
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
+from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, field_validator
 
 from trainsync.modules.training.models import Program, ProgramDay, ProgramExercise, ProgramGoal
 from trainsync.modules.training.models import Progression as ProgressionKind
@@ -69,6 +71,11 @@ class SnapshotDay(BaseModel):
     weekday: int | None = Field(description="0 = Monday; null = the default spread")
     start_time: time | None = Field(description="Local start time; null = the default")
     exercises: tuple[SnapshotExercise, ...] = Field(description="In order of position")
+
+    @field_validator("start_time")
+    @classmethod
+    def _as_the_column_keeps_it(cls, value: time | None) -> time | None:
+        return None if value is None else value.replace(tzinfo=None)
 
 
 class ProgramSnapshot(BaseModel):

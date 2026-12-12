@@ -13,11 +13,13 @@ date and kind at noon of that date in the user's zone (`body.keys.hevy_entry_val
 is not in the key, so a value changed at Hevy updates its row. A null, or a value the table
 cannot hold (not above 0, not below the kind's limit, not finite), is no value: its row goes.
 
-What a run's read no longer holds goes, within what it read: after a read of every page every
-Hevy row of the user that it lacks, after a newest read those from local midnight of the oldest
-date it read on. Warning: Hevy pages by position, so an entry deleted at Hevy while a run pages
-through the list moves the rest one place forward, and the entry at that page boundary is not
-seen. Its rows are removed and come back with the next read that holds it (A4 of
+What a run's read no longer holds goes, within what it read: after a read of every page every Hevy
+row of the user that it lacks; after a newest read those from local midnight of the oldest date it
+read on, only while the dates fall strictly over every entry it read (page 1's order says nothing of
+later pages: a back-dated entry there would move the bound to its date), else none (P9.16's QA
+finding 1, closed in P9.17). Warning: Hevy pages by position, so an entry deleted at Hevy while a
+run pages through the list moves the rest one place forward, and the entry at that page boundary is
+not seen. Its rows are removed and come back with the next read that holds it (A4 of
 docs/log/P9.16-brief.md).
 
 The write takes the user's connection first (`lock_live`): one user's Hevy writers take turns,
@@ -84,12 +86,14 @@ class BodyRead:
     @property
     def removal(self) -> HevyRemoval:
         """What the write may remove of what the read lacks (A4): every Hevy row after a read of
-        every page; from the oldest date read on after a newest read; nothing when a read in
-        another order stopped at `BODY_MAX_PAGES`, since its oldest date bounds nothing."""
+        every page; from the oldest date read on after any other read, only while the dates fall
+        strictly over every entry read (the oldest is then the last); nothing otherwise, since
+        the oldest date bounds nothing then: a newest read whose later pages hold an earlier
+        date, or a read in another order that stopped at `BODY_MAX_PAGES`."""
         if self.every_page:
             return "all"
-        if self.newest_first and self.entries:
-            return min(entry.date for entry in self.entries)
+        if self.entries and newest_first(self.entries):
+            return self.entries[-1].date
         return "none"
 
 

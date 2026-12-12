@@ -18,7 +18,11 @@ from trainsync.modules.training.program_version_schemas import (
     ProgramVersionPage,
     RevertIn,
 )
-from trainsync.modules.training.repository import ExerciseRepository, ProgramRepository
+from trainsync.modules.training.repository import (
+    ExerciseRepository,
+    ProgramRepository,
+    ProgramWithoutDaysError,
+)
 from trainsync.modules.training.routes.programs import (
     NOT_FOUND,
     PROGRAM_ID_EXAMPLE,
@@ -155,13 +159,16 @@ async def revert_program(
         await _require_program(repo, program_id)
         content = await _content(repo, program_id, body.version)
         await require_exercises(session, principal.user_id, content)
-        written = await repo.change(
-            program_id,
-            content,
-            source=ChangeSource.USER,
-            reason=body.reason,
-            restores=body.version,
-        )
+        try:
+            written = await repo.change(
+                program_id,
+                content,
+                source=ChangeSource.USER,
+                reason=body.reason,
+                restores=body.version,
+            )
+        except ProgramWithoutDaysError:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "version has no days") from None
         if written is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "program not found")  # deleted since
         return await load_program(session, principal.user_id, program_id)

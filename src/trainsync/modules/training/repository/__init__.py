@@ -9,6 +9,7 @@ from trainsync.modules.training.repository.exercises import ExerciseRepository
 from trainsync.modules.training.repository.programs import (
     ProgramRepository,
     ProgramTree,
+    ProgramWithoutDaysError,
     WrittenVersion,
 )
 from trainsync.modules.training.repository.workouts import (
@@ -23,6 +24,7 @@ __all__ = [
     "ImportedWorkout",
     "ProgramRepository",
     "ProgramTree",
+    "ProgramWithoutDaysError",
     "SetValues",
     "WorkoutKeyset",
     "WorkoutRepository",

@@ -1,7 +1,7 @@
 """P9.4, ADR 0043: a program's content as one value, format 1 (`program_snapshot.py`)."""
 
 import json
-from datetime import time
+from datetime import time, timedelta, timezone
 from decimal import Decimal
 
 from trainsync.modules.training.models import Program, ProgramDay, ProgramExercise
@@ -116,6 +116,25 @@ def test_the_stored_form() -> None:
     # A weight's form never makes a difference: 100 equals 100.00.
     assert ProgramSnapshot.model_validate(stored) == snapshot_of(program(), rows)
     assert isinstance(stored["days"][0]["exercises"][0]["start_weight_kg"], float)
+
+
+def test_a_start_time_keeps_no_offset() -> None:
+    """The `time` column drops an offset and keeps the clock time, so a content keeps the time in
+    that form: a body sent with an offset compares equal to the rows it wrote (P9.4's QA finding
+    1, closed in P9.17), and a version stored with one before reads back without it."""
+    plus_3 = timezone(timedelta(hours=3))
+    day = SnapshotDay(
+        name="Upper A", weekday=0, start_time=time(18, 0, tzinfo=plus_3), exercises=()
+    )
+
+    assert day.start_time == time(18, 0)
+    assert day.start_time is not None
+    assert day.start_time.tzinfo is None
+    assert day.model_dump(mode="json")["start_time"] == "18:00:00"
+    stored = {"name": "Upper A", "weekday": 0, "start_time": "18:00:00+03:00", "exercises": []}
+    assert SnapshotDay.model_validate(stored) == SnapshotDay(
+        name="Upper A", weekday=0, start_time=time(18, 0), exercises=()
+    )
 
 
 # The text PostgreSQL gave for version 1 of the program "Upper/Lower" of

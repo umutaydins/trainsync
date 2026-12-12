@@ -1,5 +1,6 @@
-"""P9.16 spec item 2: what the body read takes from Hevy's entries (plan 3.2, A5), and the order
-check of page 1 (A3)."""
+"""P9.16 spec item 2: what the body read takes from Hevy's entries (plan 3.2, A5), the order
+check of page 1 (A3), and what a read may remove (A4; P9.16's QA findings 1 and 2, closed in
+P9.17)."""
 
 from datetime import date
 from decimal import Decimal
@@ -8,8 +9,14 @@ import pytest
 
 from trainsync.integrations.hevy.models import BodyMeasurement
 from trainsync.modules.body.models import MeasurementKind
-from trainsync.modules.body.repository import DayValue
-from trainsync.modules.hevy.body import DayValues, day_values, newest_first
+from trainsync.modules.body.repository import DayValue, HevyRemoval
+from trainsync.modules.hevy.body import (
+    BODY_MAX_PAGES,
+    BodyRead,
+    DayValues,
+    day_values,
+    newest_first,
+)
 
 DAY = date(2026, 12, 1)
 WEIGHT = MeasurementKind.WEIGHT
@@ -108,3 +115,34 @@ def test_page_1_is_newest_first_only_while_its_dates_fall_strictly(
 ) -> None:
     entries = [_entry(date(2026, 12, day), weight_kg=80.0) for day in days]
     assert newest_first(entries) is expected
+
+
+def _read(newest: bool, pages: int, page_count: int, *days: date) -> BodyRead:
+    entries = [_entry(day, weight_kg=80.0) for day in days]
+    return BodyRead(
+        full=False, newest_first=newest, pages=pages, page_count=page_count, entries=entries
+    )
+
+
+# Three pages of a list whose page 1 falls (10 entries a page at Hevy, two here).
+PAGE_1 = (date(2026, 12, 9), date(2026, 12, 8))
+FALLING = (*PAGE_1, date(2026, 12, 5), date(2026, 12, 4), date(2026, 11, 20), date(2026, 11, 12))
+# QA's demo of P9.16's finding 1: page 2 holds an entry back-dated to 2024, page 3 ends later.
+BACK_DATED = (*PAGE_1, date(2026, 12, 5), date(2024, 1, 1), date(2026, 11, 20), date(2026, 11, 12))
+
+
+@pytest.mark.parametrize(
+    ("read", "expected"),
+    [
+        (_read(True, 3, 3, *FALLING), "all"),
+        (_read(True, 3, 9, *FALLING), date(2026, 11, 12)),
+        (_read(True, 3, 9, *BACK_DATED), "none"),
+        (_read(False, BODY_MAX_PAGES, 1200, date(2026, 11, 12), date(2026, 12, 9)), "none"),
+    ],
+    ids=["every_page", "newest", "newest_not_falling_after_page_1", "other_order_capped"],
+)
+def test_the_removal_of_each_kind_of_read(read: BodyRead, expected: HevyRemoval) -> None:
+    """A read of every page removes every row it lacks; a newest read removes from its oldest
+    date on only while every entry it read falls strictly (page 1's order covers no later page);
+    a read in another order that stopped at the page cap removes nothing."""
+    assert read.removal == expected

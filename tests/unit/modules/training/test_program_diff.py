@@ -125,6 +125,18 @@ def ex(exercise_id: int, sets: int = 3) -> dict[str, Any]:
             ],
             id="day_rescheduled",
         ),
+        pytest.param(  # the start time alone (P9.4's QA finding 3, closed in P9.17)
+            {**BASE, "days": [{**UPPER, "start_time": "19:15:00"}, LOWER]},
+            [
+                {
+                    "type": "day_rescheduled",
+                    "day_index": 0,
+                    "before": {"weekday": 0, "start_time": "18:00:00"},
+                    "after": {"weekday": 0, "start_time": "19:15:00"},
+                }
+            ],
+            id="day_rescheduled_by_time",
+        ),
         pytest.param(
             lower(SQUAT, ROW),
             [{"type": "exercise_added", "day_index": 1, "position": 1, "exercise": ROW}],

@@ -32,6 +32,12 @@ class ProgramTree:
     days: list[tuple[ProgramDay, list[ProgramExercise]]]
 
 
+class ProgramWithoutDaysError(Exception):
+    """A content without days cannot be a program's content (`days_per_week` counts its days, 1
+    to 7). No request can send one, but a stored version can hold it: migration 0026 wrote
+    version 1 of a program that had no days as `[]` (P9.4's QA finding 2)."""
+
+
 @dataclass(frozen=True, slots=True)
 class WrittenVersion:
     """The program's version after a change: a new one, or the current one when the content was
@@ -170,7 +176,8 @@ class ProgramRepository:
         program take turns, and the second compares its content with what the first committed:
         nothing is written when they are equal, else the days are written by place and one
         version numbered `current_version + 1` records the content, its source, its reason and,
-        for a revert, the number it restored."""
+        for a revert, the number it restored. A content without days that differs from the
+        current one raises `ProgramWithoutDaysError` before anything is written."""
         program = await self._session.scalar(
             select(Program)
             .where(Program.id == program_id, Program.user_id == self._user_id)
@@ -183,6 +190,8 @@ class ProgramRepository:
         current = snapshot_of(program, days)
         if current == content:
             return WrittenVersion(program.current_version, created=False)
+        if not content.days:
+            raise ProgramWithoutDaysError(program_id)
         program.name, program.goal, program.weeks = content.name, content.goal.value, content.weeks
         program.days_per_week = len(content.days)
         number = program.current_version + 1
