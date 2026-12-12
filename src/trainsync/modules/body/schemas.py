@@ -4,13 +4,18 @@ Units are fixed per kind (`KIND_UNITS`); the server never converts. Every number
 a JSON number.
 """
 
+import base64
+import binascii
+import json
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Any, Self
 
+from fastapi import HTTPException, status
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, PlainSerializer, model_validator
 
 from trainsync.modules.body.models import KIND_LIMITS, MeasurementKind, MeasurementSource
+from trainsync.modules.body.repository import MeasurementKeyset
 
 # Exact decimals in the database and in requests; answers send JSON numbers.
 Number = Annotated[Decimal, PlainSerializer(float, return_type=float, when_used="json")]
@@ -149,3 +154,21 @@ class TrendOut(BaseModel):
     lean_mass: list[LeanMassOut] = Field(
         description="Measured and derived lean masses in `from`..`to`, by `measured_at`"
     )
+
+
+def encode_cursor(keyset: MeasurementKeyset) -> str:
+    """The keyset of a page's last row (ADR 0009), as the activities and workouts encode theirs."""
+    raw = json.dumps({"measured_at": keyset.measured_at.isoformat(), "id": keyset.id})
+    return base64.urlsafe_b64encode(raw.encode()).decode()
+
+
+def decode_cursor(cursor: str) -> MeasurementKeyset:
+    try:
+        data = json.loads(base64.urlsafe_b64decode(cursor.encode()))
+        measured_at = datetime.fromisoformat(data["measured_at"])
+        row_id = data["id"]
+        if not isinstance(row_id, int) or measured_at.tzinfo is None:
+            raise ValueError("bad cursor fields")
+    except (ValueError, KeyError, TypeError, binascii.Error, UnicodeDecodeError) as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid cursor") from exc
+    return MeasurementKeyset(measured_at, row_id)

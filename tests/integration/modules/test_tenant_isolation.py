@@ -74,6 +74,7 @@ class Owned:
     log_client_id: str
     activity_id: int
     session_id: int
+    measurement_id: int
 
 
 @pytest.fixture
@@ -145,6 +146,13 @@ async def _create_everything(
     )
     await _ok(await api.put(f"/v1/checkins/{DAY}", json={"status": "rest"}), 201)
     await _ok(await api.put(f"/v1/training/body-metrics/{DAY}", json={"weight_kg": 64.0}))
+    measurement = await _ok(
+        await api.put(
+            "/v1/body/measurements",
+            json={"kind": "weight", "value": 64.2, "measured_at": f"{DAY}T07:00:00Z"},
+        ),
+        201,
+    )
     food = await _ok(
         await api.post("/v1/nutrition/foods", json={"name": "Alice's granola", "kcal_100g": 450}),
         201,
@@ -184,6 +192,7 @@ async def _create_everything(
         log_client_id=log_client,
         activity_id=777,
         session_id=sessions["items"][0]["id"],
+        measurement_id=measurement["id"],
     )
 
 
@@ -201,6 +210,7 @@ def _path_values(owned: Owned, method: str, path: str) -> dict[str, object]:
         "session_id": owned.session_id,
         "day": DAY,
         "template_id": HEVY_TEMPLATE,
+        "measurement_id": owned.measurement_id,
     }
 
 
@@ -272,6 +282,13 @@ async def test_user_b_gets_404_on_every_one_of_user_a_s_ids(
         food = await _ok(await as_alice.get("/v1/nutrition/foods", params={"q": "granola"}))
         assert [f["name"] for f in food["items"]] == ["Alice's granola"]
         assert (await as_alice.get("/v1/me")).status_code == 200  # B could not end A's session
+        # P9.1: B's weight of the same day is B's own day entry, and B could not delete A's
+        # sample: A's day entry (12:00, the day's latest) and sample (07:00) stay.
+        weights = await _ok(await as_alice.get("/v1/training/body-metrics"))
+        assert weights["items"] == [{"date": DAY, "weight_kg": 64.0}]
+        samples = await _ok(await as_alice.get("/v1/body/measurements"))
+        assert [m["value"] for m in samples["items"]] == [64.0, 64.2]
+        assert samples["items"][1]["id"] == owned.measurement_id
     link = (await links_of(sessionmaker, alice.id))[HEVY_TEMPLATE]
     assert (link["origin"], link["exercise_id"]) == ("builtin", owned.bench_id)
 
@@ -293,6 +310,7 @@ async def test_lists_never_show_another_user_s_rows(
             "/v1/training/prs": "items",
             "/v1/activities": "items",
             "/v1/checkins": "items",
+            "/v1/body/measurements": "items",  # P9.1
         }
         for path, key in empty_lists.items():
             params = {"from": "2026-10-01", "to": "2026-10-31"} if "checkins" in path else None
@@ -316,6 +334,10 @@ async def test_lists_never_show_another_user_s_rows(
         )
         assert stats["totals"]["count"] == 0
         await _nothing_of_alice_in_the_stats(as_bob)
+        trend = await _ok(
+            await as_bob.get("/v1/body/trend", params={"from": "2026-10-01", "to": "2026-10-31"})
+        )
+        assert (trend["points"], trend["latest"], trend["lean_mass"]) == ([], None, [])
 
 
 async def _nothing_of_alice_in_the_stats(as_bob: httpx.AsyncClient) -> None:

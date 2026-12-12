@@ -51,7 +51,10 @@ class BodyMetricList(BaseModel):
 @router.put(
     "/body-metrics/{day}",
     summary="Record body weight for a day",
-    description="Upsert by date (idempotent).",
+    description=(
+        "Upsert by date (idempotent): the weight entry of that local day in your time zone. The "
+        "next writer of the date, this route or a check-in's `body_weight_kg`, replaces it."
+    ),
     response_model=BodyMetricOut,
     responses={**UNAUTHORIZED},
 )
@@ -75,7 +78,11 @@ async def put_body_metric(
 @router.get(
     "/body-metrics",
     summary="List body metrics",
-    description="Oldest first; `from`/`to` inclusive.",
+    description=(
+        "Each local day's weight in your time zone, oldest first; `from`/`to` inclusive. A day's "
+        "weight is its latest measurement, so a later one of the same day "
+        "(`PUT /v1/body/measurements`) is what this lists for it."
+    ),
     response_model=BodyMetricList,
     responses={**UNAUTHORIZED, 400: BAD_RANGE},
 )

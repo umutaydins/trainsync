@@ -22,12 +22,29 @@ SOURCE_RANK: dict[MeasurementSource, int] = {
     MeasurementSource.CHECKIN: 0,
 }
 MIDNIGHT = time(0, 0)
+ONE_DAY = timedelta(days=1)
 
 
 @dataclass(frozen=True, slots=True)
 class DailyValue:
     day: date
     value: Decimal
+
+
+def day_start(day: date, zone: ZoneInfo) -> datetime:
+    """The instant local midnight begins `day` in `zone` (DST-safe)."""
+    return local_moment(day, MIDNIGHT, zone)
+
+
+def day_bounds(
+    zone: ZoneInfo, start: date | None, end: date | None
+) -> tuple[datetime | None, datetime | None]:
+    """The local days `start`..`end` (inclusive) in `zone` as instants: `day_start(start)` and
+    `day_start(end + 1 day)`, the latter exclusive. An open end stays None."""
+    return (
+        None if start is None else day_start(start, zone),
+        None if end is None else day_start(end + ONE_DAY, zone),
+    )
 
 
 def _ranked(
@@ -42,10 +59,11 @@ def _ranked(
         m.user_id == user_id, m.kind == kind.value
     )
     # Bounds as instants (DST-safe), so the index on (user_id, kind, measured_at) serves them.
-    if start is not None:
-        stmt = stmt.where(m.measured_at >= local_moment(start, MIDNIGHT, zone))
-    if end is not None:
-        stmt = stmt.where(m.measured_at < local_moment(end + timedelta(days=1), MIDNIGHT, zone))
+    first, after = day_bounds(zone, start, end)
+    if first is not None:
+        stmt = stmt.where(m.measured_at >= first)
+    if after is not None:
+        stmt = stmt.where(m.measured_at < after)
     return stmt
 
 

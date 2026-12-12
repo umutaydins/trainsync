@@ -261,8 +261,9 @@ async def get_checkin(
     summary="Save a day's check-in (idempotent)",
     description=(
         "Upsert by date: `201` when it created the check-in, `200` when it replaced it. The same "
-        "request twice stores one row. `body_weight_kg` is also written to body metrics for "
-        "that date; leaving it out later does not delete that body metric."
+        "request twice stores one row. `body_weight_kg` is also written as that date's weight "
+        "entry, the one `PUT /v1/training/body-metrics/{day}` writes (the last writer wins); "
+        "leaving it out later does not delete that weight."
     ),
     response_model=CheckinOut,
     responses={

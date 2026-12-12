@@ -80,6 +80,12 @@ async def _seed(
         await api.put("/v1/checkins/2026-10-18", json={"status": "rest"})
         await api.post("/v1/nutrition/foods", json={"name": f"{email} bar", "kcal_100g": 400})
         await api.patch("/v1/me/settings", json={"lang": "tr"})
+        # P9.1: a sample and a day entry.
+        await api.put(
+            "/v1/body/measurements",
+            json={"kind": "body_fat_pct", "value": 18.5, "measured_at": "2026-10-18T07:00:00Z"},
+        )
+        await api.put("/v1/training/body-metrics/2026-10-18", json={"weight_kg": 70 + user_id})
     athlete = await create_athlete(sessionmaker, 4000 + user_id, user_id=user_id)
     async with sessionmaker.begin() as session:
         await ActivityRepository(session).upsert_many(athlete, [strava_activity(9000 + user_id)])
@@ -162,6 +168,10 @@ async def test_export_has_every_row_of_mine_and_no_secret(
     raw = {r["hevy_workout_id"]: r["raw"] for r in document["tables"].get("hevy_workouts", [])}
     assert raw == {hevy_workout(alice.id)["id"]: hevy_workout(alice.id)}
     assert [row["source"] for row in document["tables"]["workouts"]] == ["hevy"]
+    # P9.1: the body measurements, Alice's own; the old table is gone.
+    measured = {(r["kind"], r["source"]) for r in document["tables"].get("body_measurements", [])}
+    assert measured == {("body_fat_pct", "manual"), ("weight", "manual")}
+    assert "body_metrics" not in document["tables"]
     assert hevy_key(alice.id) not in response.text
     assert alice_hevy.decode() not in response.text
 

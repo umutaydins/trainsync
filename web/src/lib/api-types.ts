@@ -284,6 +284,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/body/measurements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List my body measurements
+         * @description Newest first (`measured_at`, then `id`), of one kind or of all; `from` and `to` are local days, both inclusive. Pages are keyset-based: pass `next_cursor` back as `cursor`.
+         */
+        get: operations["list_measurements_v1_body_measurements_get"];
+        /**
+         * Record a body measurement (idempotent)
+         * @description Stores one sample with source `manual`. The server rounds `measured_at` half up to the second and keys the sample by its kind, that second, its value and its source name: the same measurement again is the same row, `201` the first time and `200` with the stored row after that. The unit follows from the kind.
+         */
+        put: operations["put_measurement_v1_body_measurements_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/body/measurements/{measurement_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete one of my body measurements */
+        delete: operations["delete_measurement_v1_body_measurements__measurement_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/body/trend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My trend weight
+         * @description The trend weight is an exponential moving average (alpha 0.1) over each local day's weight, its latest sample: one step per day with a weight, from your first weight on, so a day's trend does not depend on the range asked for; a day without a weight adds no point and keeps the trend. The 7- and 28-day changes are taken at `to`. Lean mass is measured, or derived from a body fat and the nearest weight within 5 minutes. `to` defaults to today, `from` to 89 days before `to`.
+         */
+        get: operations["get_trend_v1_body_trend_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/checkins": {
         parameters: {
             query?: never;
@@ -335,7 +396,7 @@ export interface paths {
         get: operations["get_checkin_v1_checkins__day__get"];
         /**
          * Save a day's check-in (idempotent)
-         * @description Upsert by date: `201` when it created the check-in, `200` when it replaced it. The same request twice stores one row. `body_weight_kg` is also written to body metrics for that date; leaving it out later does not delete that body metric.
+         * @description Upsert by date: `201` when it created the check-in, `200` when it replaced it. The same request twice stores one row. `body_weight_kg` is also written as that date's weight entry, the one `PUT /v1/training/body-metrics/{day}` writes (the last writer wins); leaving it out later does not delete that weight.
          */
         put: operations["put_checkin_v1_checkins__day__put"];
         post?: never;
@@ -1013,7 +1074,7 @@ export interface paths {
         };
         /**
          * List body metrics
-         * @description Oldest first; `from`/`to` inclusive.
+         * @description Each local day's weight in your time zone, oldest first; `from`/`to` inclusive. A day's weight is its latest measurement, so a later one of the same day (`PUT /v1/body/measurements`) is what this lists for it.
          */
         get: operations["list_body_metrics_v1_training_body_metrics_get"];
         put?: never;
@@ -1034,7 +1095,7 @@ export interface paths {
         get?: never;
         /**
          * Record body weight for a day
-         * @description Upsert by date (idempotent).
+         * @description Upsert by date (idempotent): the weight entry of that local day in your time zone. The next writer of the date, this route or a check-in's `body_weight_kg`, replaces it.
          */
         put: operations["put_body_metric_v1_training_body_metrics__day__put"];
         post?: never;
@@ -3389,6 +3450,21 @@ export interface components {
             /** Workout Id */
             workout_id: number;
         };
+        /** LeanMassOut */
+        LeanMassOut: {
+            /**
+             * Derived
+             * @description true: weight x (1 - body fat / 100), from a body fat and the nearest weight within 5 minutes; false: measured
+             */
+            derived: boolean;
+            /** Lean Mass Kg */
+            lean_mass_kg: number;
+            /**
+             * Measured At
+             * Format: date-time
+             */
+            measured_at: string;
+        };
         /**
          * LinkCode
          * @example {
@@ -3609,6 +3685,110 @@ export interface components {
          * @enum {string}
          */
         Meal: "breakfast" | "lunch" | "dinner" | "snack";
+        /**
+         * MeasurementIn
+         * @example {
+         *       "kind": "weight",
+         *       "measured_at": "2026-10-18T07:42:10+03:00",
+         *       "value": 78.4
+         *     }
+         */
+        MeasurementIn: {
+            kind: components["schemas"]["MeasurementKind"];
+            /**
+             * Measured At
+             * Format: date-time
+             * @description With an offset; stored rounded half up to the second
+             */
+            measured_at: string;
+            /**
+             * Value
+             * @description In the kind's unit, above 0 and below the kind's limit: weight and lean_mass_kg 500 kg, body_fat_pct 100 %, height_cm 300 cm, bmi 200 kg/m2, resting_hr 300 bpm
+             */
+            value: number | string;
+        };
+        /**
+         * MeasurementKind
+         * @enum {string}
+         */
+        MeasurementKind: "weight" | "body_fat_pct" | "lean_mass_kg" | "height_cm" | "bmi" | "resting_hr";
+        /**
+         * MeasurementOut
+         * @example {
+         *       "created_at": "2026-10-18T04:45:00Z",
+         *       "id": 42,
+         *       "kind": "weight",
+         *       "measured_at": "2026-10-18T04:42:10Z",
+         *       "source": "apple_health",
+         *       "source_name": "Xiaomi Home",
+         *       "unit": "kg",
+         *       "value": 78.4
+         *     }
+         */
+        MeasurementOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: number;
+            kind: components["schemas"]["MeasurementKind"];
+            /**
+             * Measured At
+             * Format: date-time
+             */
+            measured_at: string;
+            source: components["schemas"]["MeasurementSource"];
+            /**
+             * Source Name
+             * @description The device or app that measured; null if none
+             */
+            source_name: string | null;
+            /**
+             * Unit
+             * @description Fixed per kind: kg, %, cm, kg/m2 or bpm
+             */
+            unit: string;
+            /** Value */
+            value: number;
+        };
+        /**
+         * MeasurementPage
+         * @example {
+         *       "items": [
+         *         {
+         *           "created_at": "2026-10-18T04:45:00Z",
+         *           "id": 42,
+         *           "kind": "weight",
+         *           "measured_at": "2026-10-18T04:42:10Z",
+         *           "source": "apple_health",
+         *           "source_name": "Xiaomi Home",
+         *           "unit": "kg",
+         *           "value": 78.4
+         *         }
+         *       ],
+         *       "next_cursor": "eyJtZWFzdXJlZF9hdCI6ICIyMDI2LTEwLTE4VDA0OjQyOjEwKzAwOjAwIiwgImlkIjogNDJ9"
+         *     }
+         */
+        MeasurementPage: {
+            /**
+             * Items
+             * @description Newest first: `measured_at`, then `id`
+             */
+            items: components["schemas"]["MeasurementOut"][];
+            /**
+             * Next Cursor
+             * @description Pass as `cursor` for the next page; `null` on the last page
+             */
+            next_cursor: string | null;
+        };
+        /**
+         * MeasurementSource
+         * @description Who wrote a sample (ADR 0042). P9.16 is to add `hevy`, ranked below the others.
+         * @enum {string}
+         */
+        MeasurementSource: "manual" | "apple_health" | "apple_health_export" | "checkin";
         /**
          * Metric
          * @enum {string}
@@ -5656,6 +5836,123 @@ export interface components {
             moving_time_s: number;
         };
         /**
+         * TrendOut
+         * @example {
+         *       "alpha": 0.1,
+         *       "change_28d_kg": -0.17,
+         *       "change_7d_kg": -0.2,
+         *       "from": "2026-10-01",
+         *       "latest": {
+         *         "date": "2026-10-29",
+         *         "trend_kg": 79.83,
+         *         "weight_kg": 78
+         *       },
+         *       "lean_mass": [
+         *         {
+         *           "derived": true,
+         *           "lean_mass_kg": 64,
+         *           "measured_at": "2026-10-01T04:00:00Z"
+         *         }
+         *       ],
+         *       "points": [
+         *         {
+         *           "date": "2026-10-01",
+         *           "trend_kg": 80,
+         *           "weight_kg": 80
+         *         },
+         *         {
+         *           "date": "2026-10-02",
+         *           "trend_kg": 80.1,
+         *           "weight_kg": 81
+         *         },
+         *         {
+         *           "date": "2026-10-04",
+         *           "trend_kg": 79.99,
+         *           "weight_kg": 79
+         *         },
+         *         {
+         *           "date": "2026-10-08",
+         *           "trend_kg": 79.98,
+         *           "weight_kg": 79.9
+         *         },
+         *         {
+         *           "date": "2026-10-09",
+         *           "trend_kg": 80.03,
+         *           "weight_kg": 80.5
+         *         },
+         *         {
+         *           "date": "2026-10-29",
+         *           "trend_kg": 79.83,
+         *           "weight_kg": 78
+         *         }
+         *       ],
+         *       "timezone": "Europe/Istanbul",
+         *       "to": "2026-10-29"
+         *     }
+         */
+        TrendOut: {
+            /**
+             * Alpha
+             * @description The smoothing factor of the moving average
+             */
+            alpha: number;
+            /**
+             * Change 28D Kg
+             * @description Trend at `to` minus trend 28 days earlier; null without a weight by then
+             */
+            change_28d_kg: number | null;
+            /**
+             * Change 7D Kg
+             * @description Trend at `to` minus trend 7 days earlier; null without a weight by then
+             */
+            change_7d_kg: number | null;
+            /**
+             * From
+             * Format: date
+             */
+            from: string;
+            /** @description The last weigh-in on or before `to`; null if none */
+            latest: components["schemas"]["TrendPointOut"] | null;
+            /**
+             * Lean Mass
+             * @description Measured and derived lean masses in `from`..`to`, by `measured_at`
+             */
+            lean_mass: components["schemas"]["LeanMassOut"][];
+            /**
+             * Points
+             * @description One per local day with a weight in `from`..`to`, oldest first
+             */
+            points: components["schemas"]["TrendPointOut"][];
+            /**
+             * Timezone
+             * @description Your time zone, which decides the local days
+             */
+            timezone: string;
+            /**
+             * To
+             * Format: date
+             */
+            to: string;
+        };
+        /** TrendPointOut */
+        TrendPointOut: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /**
+             * Trend Kg
+             * @description The trend weight at the end of that day
+             */
+            trend_kg: number;
+            /**
+             * Weight Kg
+             * @description The day's weight: its latest sample
+             */
+            weight_kg: number;
+        };
+        /**
          * UserRole
          * @enum {string}
          */
@@ -7002,6 +7299,248 @@ export interface operations {
                     /**
                      * @example {
                      *       "detail": "the reset link is invalid, used or expired"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_measurements_v1_body_measurements_get: {
+        parameters: {
+            query?: {
+                /** @description Omitted: every kind */
+                kind?: components["schemas"]["MeasurementKind"] | null;
+                /** @description Local day, inclusive */
+                from?: string | null;
+                /** @description Local day, inclusive */
+                to?: string | null;
+                limit?: number;
+                /** @description `next_cursor` of the previous page */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeasurementPage"];
+                };
+            };
+            /** @description `to` before `from`, or an invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "`to` is before `from`"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_measurement_v1_body_measurements_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MeasurementIn"];
+            };
+        };
+        responses: {
+            /** @description The same measurement was stored before: the stored row */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeasurementOut"];
+                };
+            };
+            /** @description Stored: a new measurement */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeasurementOut"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_measurement_v1_body_measurements__measurement_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                measurement_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description No such measurement of yours */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "measurement not found"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_trend_v1_body_trend_get: {
+        parameters: {
+            query?: {
+                /** @description Local day, inclusive */
+                from?: string | null;
+                /** @description Local day, inclusive */
+                to?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrendOut"];
+                };
+            };
+            /** @description `to` before `from` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "`to` is before `from`"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
                      *     }
                      */
                     "application/json": unknown;

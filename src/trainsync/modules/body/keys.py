@@ -50,6 +50,27 @@ def day_key(kind: MeasurementKind, day: date) -> str:
     return _sha256(f"day|{kind}|{day.isoformat()}")
 
 
+def sample_values(
+    user_id: int,
+    kind: MeasurementKind,
+    measured_at: datetime,
+    value: Decimal,
+    source: MeasurementSource,
+    source_name: str | None,
+) -> dict[str, object]:
+    """The columns of a sample: the time and value stored as they are hashed."""
+    return {
+        "user_id": user_id,
+        "measured_at": round_to_second(measured_at),
+        "kind": kind.value,
+        "value": round_value(value),
+        "unit": KIND_UNITS[kind],
+        "source": source.value,
+        "source_name": source_name,
+        "dedup_key": sample_key(kind, measured_at, value, source_name),
+    }
+
+
 def day_entry_values(
     user_id: int,
     kind: MeasurementKind,

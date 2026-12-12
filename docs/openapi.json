@@ -3857,6 +3857,31 @@
         "title": "LastPerformance",
         "type": "object"
       },
+      "LeanMassOut": {
+        "properties": {
+          "derived": {
+            "description": "true: weight x (1 - body fat / 100), from a body fat and the nearest weight within 5 minutes; false: measured",
+            "title": "Derived",
+            "type": "boolean"
+          },
+          "lean_mass_kg": {
+            "title": "Lean Mass Kg",
+            "type": "number"
+          },
+          "measured_at": {
+            "format": "date-time",
+            "title": "Measured At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "measured_at",
+          "lean_mass_kg",
+          "derived"
+        ],
+        "title": "LeanMassOut",
+        "type": "object"
+      },
       "LinkCode": {
         "examples": [
           {
@@ -4302,6 +4327,187 @@
           "snack"
         ],
         "title": "Meal",
+        "type": "string"
+      },
+      "MeasurementIn": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "kind": "weight",
+            "measured_at": "2026-10-18T07:42:10+03:00",
+            "value": 78.4
+          }
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/MeasurementKind"
+          },
+          "measured_at": {
+            "description": "With an offset; stored rounded half up to the second",
+            "format": "date-time",
+            "title": "Measured At",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 500.0,
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "In the kind's unit, above 0 and below the kind's limit: weight and lean_mass_kg 500 kg, body_fat_pct 100 %, height_cm 300 cm, bmi 200 kg/m2, resting_hr 300 bpm",
+            "title": "Value"
+          }
+        },
+        "required": [
+          "kind",
+          "value",
+          "measured_at"
+        ],
+        "title": "MeasurementIn",
+        "type": "object"
+      },
+      "MeasurementKind": {
+        "enum": [
+          "weight",
+          "body_fat_pct",
+          "lean_mass_kg",
+          "height_cm",
+          "bmi",
+          "resting_hr"
+        ],
+        "title": "MeasurementKind",
+        "type": "string"
+      },
+      "MeasurementOut": {
+        "examples": [
+          {
+            "created_at": "2026-10-18T04:45:00Z",
+            "id": 42,
+            "kind": "weight",
+            "measured_at": "2026-10-18T04:42:10Z",
+            "source": "apple_health",
+            "source_name": "Xiaomi Home",
+            "unit": "kg",
+            "value": 78.4
+          }
+        ],
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MeasurementKind"
+          },
+          "measured_at": {
+            "format": "date-time",
+            "title": "Measured At",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/MeasurementSource"
+          },
+          "source_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The device or app that measured; null if none",
+            "title": "Source Name"
+          },
+          "unit": {
+            "description": "Fixed per kind: kg, %, cm, kg/m2 or bpm",
+            "title": "Unit",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "value",
+          "unit",
+          "measured_at",
+          "source",
+          "source_name",
+          "created_at"
+        ],
+        "title": "MeasurementOut",
+        "type": "object"
+      },
+      "MeasurementPage": {
+        "examples": [
+          {
+            "items": [
+              {
+                "created_at": "2026-10-18T04:45:00Z",
+                "id": 42,
+                "kind": "weight",
+                "measured_at": "2026-10-18T04:42:10Z",
+                "source": "apple_health",
+                "source_name": "Xiaomi Home",
+                "unit": "kg",
+                "value": 78.4
+              }
+            ],
+            "next_cursor": "eyJtZWFzdXJlZF9hdCI6ICIyMDI2LTEwLTE4VDA0OjQyOjEwKzAwOjAwIiwgImlkIjogNDJ9"
+          }
+        ],
+        "properties": {
+          "items": {
+            "description": "Newest first: `measured_at`, then `id`",
+            "items": {
+              "$ref": "#/components/schemas/MeasurementOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last page",
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "MeasurementPage",
+        "type": "object"
+      },
+      "MeasurementSource": {
+        "description": "Who wrote a sample (ADR 0042). P9.16 is to add `hevy`, ranked below the others.",
+        "enum": [
+          "manual",
+          "apple_health",
+          "apple_health_export",
+          "checkin"
+        ],
+        "title": "MeasurementSource",
         "type": "string"
       },
       "Metric": {
@@ -8166,6 +8372,174 @@
         "title": "TotalsOut",
         "type": "object"
       },
+      "TrendOut": {
+        "examples": [
+          {
+            "alpha": 0.1,
+            "change_28d_kg": -0.17,
+            "change_7d_kg": -0.2,
+            "from": "2026-10-01",
+            "latest": {
+              "date": "2026-10-29",
+              "trend_kg": 79.83,
+              "weight_kg": 78.0
+            },
+            "lean_mass": [
+              {
+                "derived": true,
+                "lean_mass_kg": 64.0,
+                "measured_at": "2026-10-01T04:00:00Z"
+              }
+            ],
+            "points": [
+              {
+                "date": "2026-10-01",
+                "trend_kg": 80.0,
+                "weight_kg": 80.0
+              },
+              {
+                "date": "2026-10-02",
+                "trend_kg": 80.1,
+                "weight_kg": 81.0
+              },
+              {
+                "date": "2026-10-04",
+                "trend_kg": 79.99,
+                "weight_kg": 79.0
+              },
+              {
+                "date": "2026-10-08",
+                "trend_kg": 79.98,
+                "weight_kg": 79.9
+              },
+              {
+                "date": "2026-10-09",
+                "trend_kg": 80.03,
+                "weight_kg": 80.5
+              },
+              {
+                "date": "2026-10-29",
+                "trend_kg": 79.83,
+                "weight_kg": 78.0
+              }
+            ],
+            "timezone": "Europe/Istanbul",
+            "to": "2026-10-29"
+          }
+        ],
+        "properties": {
+          "alpha": {
+            "description": "The smoothing factor of the moving average",
+            "title": "Alpha",
+            "type": "number"
+          },
+          "change_28d_kg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Trend at `to` minus trend 28 days earlier; null without a weight by then",
+            "title": "Change 28D Kg"
+          },
+          "change_7d_kg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Trend at `to` minus trend 7 days earlier; null without a weight by then",
+            "title": "Change 7D Kg"
+          },
+          "from": {
+            "format": "date",
+            "title": "From",
+            "type": "string"
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrendPointOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last weigh-in on or before `to`; null if none"
+          },
+          "lean_mass": {
+            "description": "Measured and derived lean masses in `from`..`to`, by `measured_at`",
+            "items": {
+              "$ref": "#/components/schemas/LeanMassOut"
+            },
+            "title": "Lean Mass",
+            "type": "array"
+          },
+          "points": {
+            "description": "One per local day with a weight in `from`..`to`, oldest first",
+            "items": {
+              "$ref": "#/components/schemas/TrendPointOut"
+            },
+            "title": "Points",
+            "type": "array"
+          },
+          "timezone": {
+            "description": "Your time zone, which decides the local days",
+            "title": "Timezone",
+            "type": "string"
+          },
+          "to": {
+            "format": "date",
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "timezone",
+          "from",
+          "to",
+          "alpha",
+          "latest",
+          "change_7d_kg",
+          "change_28d_kg",
+          "points",
+          "lean_mass"
+        ],
+        "title": "TrendOut",
+        "type": "object"
+      },
+      "TrendPointOut": {
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "trend_kg": {
+            "description": "The trend weight at the end of that day",
+            "title": "Trend Kg",
+            "type": "number"
+          },
+          "weight_kg": {
+            "description": "The day's weight: its latest sample",
+            "title": "Weight Kg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "date",
+          "weight_kg",
+          "trend_kg"
+        ],
+        "title": "TrendPointOut",
+        "type": "object"
+      },
       "UserRole": {
         "enum": [
           "owner",
@@ -10111,6 +10485,400 @@
         ]
       }
     },
+    "/v1/body/measurements": {
+      "get": {
+        "description": "Newest first (`measured_at`, then `id`), of one kind or of all; `from` and `to` are local days, both inclusive. Pages are keyset-based: pass `next_cursor` back as `cursor`.",
+        "operationId": "list_measurements_v1_body_measurements_get",
+        "parameters": [
+          {
+            "description": "Omitted: every kind",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/MeasurementKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Omitted: every kind",
+              "title": "Kind"
+            }
+          },
+          {
+            "description": "Local day, inclusive",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Local day, inclusive",
+              "examples": [
+                "2026-10-01"
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "description": "Local day, inclusive",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Local day, inclusive",
+              "examples": [
+                "2026-10-31"
+              ],
+              "title": "To"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the previous page",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page",
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeasurementPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "`to` is before `from`"
+                }
+              }
+            },
+            "description": "`to` before `from`, or an invalid cursor"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "List my body measurements",
+        "tags": [
+          "training"
+        ]
+      },
+      "put": {
+        "description": "Stores one sample with source `manual`. The server rounds `measured_at` half up to the second and keys the sample by its kind, that second, its value and its source name: the same measurement again is the same row, `201` the first time and `200` with the stored row after that. The unit follows from the kind.",
+        "operationId": "put_measurement_v1_body_measurements_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MeasurementIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeasurementOut"
+                }
+              }
+            },
+            "description": "The same measurement was stored before: the stored row"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeasurementOut"
+                }
+              }
+            },
+            "description": "Stored: a new measurement"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Record a body measurement (idempotent)",
+        "tags": [
+          "training"
+        ]
+      }
+    },
+    "/v1/body/measurements/{measurement_id}": {
+      "delete": {
+        "operationId": "delete_measurement_v1_body_measurements__measurement_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "measurement_id",
+            "required": true,
+            "schema": {
+              "examples": [
+                42
+              ],
+              "title": "Measurement Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "measurement not found"
+                }
+              }
+            },
+            "description": "No such measurement of yours"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Delete one of my body measurements",
+        "tags": [
+          "training"
+        ]
+      }
+    },
+    "/v1/body/trend": {
+      "get": {
+        "description": "The trend weight is an exponential moving average (alpha 0.1) over each local day's weight, its latest sample: one step per day with a weight, from your first weight on, so a day's trend does not depend on the range asked for; a day without a weight adds no point and keeps the trend. The 7- and 28-day changes are taken at `to`. Lean mass is measured, or derived from a body fat and the nearest weight within 5 minutes. `to` defaults to today, `from` to 89 days before `to`.",
+        "operationId": "get_trend_v1_body_trend_get",
+        "parameters": [
+          {
+            "description": "Local day, inclusive",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Local day, inclusive",
+              "examples": [
+                "2026-10-01"
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "description": "Local day, inclusive",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Local day, inclusive",
+              "examples": [
+                "2026-10-31"
+              ],
+              "title": "To"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrendOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "`to` is before `from`"
+                }
+              }
+            },
+            "description": "`to` before `from`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "My trend weight",
+        "tags": [
+          "training"
+        ]
+      }
+    },
     "/v1/checkins": {
       "get": {
         "description": "Check-ins in `from`..`to` (inclusive, local days); default: the last 12 weeks.",
@@ -10389,7 +11157,7 @@
         ]
       },
       "put": {
-        "description": "Upsert by date: `201` when it created the check-in, `200` when it replaced it. The same request twice stores one row. `body_weight_kg` is also written to body metrics for that date; leaving it out later does not delete that body metric.",
+        "description": "Upsert by date: `201` when it created the check-in, `200` when it replaced it. The same request twice stores one row. `body_weight_kg` is also written as that date's weight entry, the one `PUT /v1/training/body-metrics/{day}` writes (the last writer wins); leaving it out later does not delete that weight.",
         "operationId": "put_checkin_v1_checkins__day__put",
         "parameters": [
           {
@@ -14047,7 +14815,7 @@
     },
     "/v1/training/body-metrics": {
       "get": {
-        "description": "Oldest first; `from`/`to` inclusive.",
+        "description": "Each local day's weight in your time zone, oldest first; `from`/`to` inclusive. A day's weight is its latest measurement, so a later one of the same day (`PUT /v1/body/measurements`) is what this lists for it.",
         "operationId": "list_body_metrics_v1_training_body_metrics_get",
         "parameters": [
           {
@@ -14149,7 +14917,7 @@
     },
     "/v1/training/body-metrics/{day}": {
       "put": {
-        "description": "Upsert by date (idempotent).",
+        "description": "Upsert by date (idempotent): the weight entry of that local day in your time zone. The next writer of the date, this route or a check-in's `body_weight_kg`, replaces it.",
         "operationId": "put_body_metric_v1_training_body_metrics__day__put",
         "parameters": [
           {

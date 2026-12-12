@@ -34,6 +34,7 @@ from trainsync.integrations.strava.client import StravaClient
 from trainsync.modules.activities import router as activities
 from trainsync.modules.admin import router as admin
 from trainsync.modules.auth import router as accounts
+from trainsync.modules.body import router as body
 from trainsync.modules.chat import router as chats
 from trainsync.modules.checkin import router as checkins
 from trainsync.modules.hevy import router as hevy
@@ -114,6 +115,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     for router in nutrition.ROUTERS:
         app.include_router(router)
     app.include_router(checkins.router)
+    app.include_router(body.router)
     _document_validation_errors(app)
 
     @app.get("/metrics", include_in_schema=False)
