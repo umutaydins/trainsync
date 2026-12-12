@@ -19,6 +19,7 @@ is green.
 | 7 — Deploy (Mac backend + Vercel web) | P7.1 – P7.10 |
 | 8 — Multi-user | P8.1 – P8.9 |
 | 9 — Body composition, Apple Health and adaptive programs; Hevy sync | P9.1 – P9.10; Hevy P9.11 – P9.19 |
+| Outside the phases (maintenance) | M1, M2 |
 
 Dependency graph:
 

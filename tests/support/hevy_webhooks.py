@@ -17,7 +17,7 @@ from trainsync.modules.sync.models import WebhookEvent
 WEBHOOK_PATH = "/webhooks/hevy"
 SECRET_PATH = "/v1/me/hevy/webhook-secret"
 # An id of the shape Hevy uses (a UUID), made up; the same for every user where a test says so.
-WORKOUT_ID = "f1085cdb-32b2-4003-967d-53a3af8eaecb"
+WORKOUT_ID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 BODY = {"workoutId": WORKOUT_ID}
 # The one answer to every refused secret, byte for byte.
 REFUSED = b'{"detail":"unauthorized"}'

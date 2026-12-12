@@ -61,7 +61,7 @@ WEBHOOK_SECRET_EXAMPLE: dict[str, Any] = {
     "authorization": "Bearer EXAMPLE-not-a-real-webhook-value-0000000000",
 }
 # Hevy's body: the id of a workout saved in the account the webhook belongs to, and no user.
-WEBHOOK_BODY_EXAMPLE: dict[str, Any] = {"workoutId": "f1085cdb-32b2-4003-967d-53a3af8eaecb"}
+WEBHOOK_BODY_EXAMPLE: dict[str, Any] = {"workoutId": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"}
 # The `workoutId` Hevy sends: 1 to 64 visible ASCII characters, no format guessed beyond that.
 WORKOUT_ID_MAX_LENGTH = 64
 # No example of a link without an exercise: its nulls would be left out, and the example would

@@ -19674,13 +19674,13 @@
           "content": {
             "application/json": {
               "example": {
-                "workoutId": "f1085cdb-32b2-4003-967d-53a3af8eaecb"
+                "workoutId": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
               },
               "schema": {
                 "description": "What Hevy sends to `POST /webhooks/hevy`: the id of a workout saved in the Hevy account\nwhose key the webhook belongs to. Other keys are ignored.",
                 "examples": [
                   {
-                    "workoutId": "f1085cdb-32b2-4003-967d-53a3af8eaecb"
+                    "workoutId": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
                   }
                 ],
                 "properties": {

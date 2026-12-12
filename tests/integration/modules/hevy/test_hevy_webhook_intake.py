@@ -216,14 +216,14 @@ def _padded(size: int) -> bytes:
 
 
 BAD_BODIES = {
-    "not_json": b"workoutId=f1085cdb",
+    "not_json": b"workoutId=aaaaaaaa",
     "not_an_object": json.dumps([WORKOUT_ID]).encode(),
     "empty_body": b"",
     "empty_object": b"{}",
     "number": b'{"workoutId": 12345}',
     "empty_string": b'{"workoutId": ""}',
     "too_long": json.dumps({"workoutId": "w" * 65}).encode(),
-    "not_visible": b'{"workoutId": "f1085cdb 32b2"}',
+    "not_visible": b'{"workoutId": "aaaaaaaa bbbb"}',
     "over_1_kib": _padded(1025),
 }
 

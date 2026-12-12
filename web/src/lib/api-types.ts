@@ -14019,7 +14019,7 @@ export interface operations {
             content: {
                 /**
                  * @example {
-                 *       "workoutId": "f1085cdb-32b2-4003-967d-53a3af8eaecb"
+                 *       "workoutId": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
                  *     }
                  */
                 "application/json": {
