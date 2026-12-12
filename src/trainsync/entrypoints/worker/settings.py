@@ -21,12 +21,12 @@ from trainsync.core.db import create_engine, create_sessionmaker
 from trainsync.core.http import build_http_client
 from trainsync.core.jobs import ArqJobQueue
 from trainsync.core.logging import configure_logging, get_logger, warn_dev_secrets
-from trainsync.core.settings import Settings, get_settings
+from trainsync.core.settings import BotLang, Settings, get_settings
 from trainsync.integrations.hevy.client import build_hevy_client
 from trainsync.integrations.strava.breaker_status import RedisBreakerPublisher, process_name
 from trainsync.integrations.strava.budget import RateBudget
 from trainsync.integrations.strava.client import StravaClient
-from trainsync.modules.coach.packs import messages_for
+from trainsync.modules.coach.packs import NEUTRAL_TEXTS, NeutralKey, messages_for
 from trainsync.modules.coach.voice import build_voice
 from trainsync.modules.hevy.access import HevyAccess
 from trainsync.modules.hevy.tasks import (
@@ -36,7 +36,9 @@ from trainsync.modules.hevy.tasks import (
     hevy_body_cron,
     hevy_disconnect_job,
     hevy_match_activities_job,
+    hevy_push_routines_job,
     hevy_reproject_job,
+    hevy_routines_cron,
     hevy_sync_body_job,
     hevy_sync_cron,
     hevy_sync_job,
@@ -141,6 +143,8 @@ async def startup(ctx: dict[str, Any]) -> None:
         summary_max_age=timedelta(minutes=settings.hevy_summary_max_age_minutes),
         strava_match=timedelta(minutes=settings.hevy_strava_match_minutes),
         body_pages=settings.hevy_body_pages,
+        progression=progression_rules(settings),
+        routine_note=partial(routine_note, settings.bot_lang),
     )
     ctx[HEVY_CTX_KEY] = hevy_deps
     ctx[CTX_KEY] = WorkerContext(
@@ -187,6 +191,13 @@ async def startup(ctx: dict[str, Any]) -> None:
     warn_dev_secrets(settings, log)
 
 
+def routine_note(default: BotLang, lang: str | None) -> str:
+    """The note of a routine the push sends, in the user's language, else `BOT_LANG` (A4 of
+    docs/log/P9.17-brief.md): `hevy` cannot read the message packs."""
+    chosen: BotLang = "tr" if (lang or default) == "tr" else "en"
+    return NEUTRAL_TEXTS[chosen][NeutralKey.HEVY_ROUTINE_NOTE]
+
+
 async def shutdown(ctx: dict[str, Any]) -> None:
     context: WorkerContext | None = ctx.get(CTX_KEY)
     if context is not None:
@@ -215,6 +226,7 @@ class WorkerSettings:
         hevy_sync_job,
         hevy_match_activities_job,
         hevy_sync_body_job,
+        hevy_push_routines_job,
         *COACH_JOBS,
     ]
     cron_jobs: ClassVar[list[Any]] = [
@@ -227,6 +239,7 @@ class WorkerSettings:
         hevy_templates_cron,
         hevy_sync_cron,
         hevy_body_cron,
+        hevy_routines_cron,
     ]
     on_startup = startup
     on_shutdown = shutdown

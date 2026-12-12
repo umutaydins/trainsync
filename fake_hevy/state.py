@@ -6,7 +6,7 @@ Everything runs on one event loop and no method awaits, so no locking is needed.
 import random
 from collections import Counter
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from fake_hevy.config import FakeHevyConfig
 from fake_hevy.schemas import BodyMeasurementChange, RoutineFields, WorkoutChange
@@ -28,6 +28,7 @@ from fake_strava.clock import Clock
 from fake_strava.seed import format_ts
 
 RATE_WINDOW = timedelta(minutes=5)
+AccountWrite = Literal["folder_create", "routine_create", "routine_update"]
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
@@ -56,6 +57,8 @@ class FakeHevyState:
         self.rotations = 0
         self.window_start: datetime | None = None
         self.window_count = 0
+        # (account's username, write kind) -> (window start, writes counted in it)
+        self.account_windows: dict[tuple[str, str], tuple[datetime, int]] = {}
         self.stats: Counter[tuple[str, int]] = Counter()
 
     def update_config(self, changes: dict[str, Any]) -> FakeHevyConfig:
@@ -97,6 +100,41 @@ class FakeHevyState:
         if self.window_count >= self.config.rate_limit_per_5min:
             return False
         self.window_count += 1
+        return True
+
+    def account_limit_reached(self, account: FakeAccount, kind: AccountWrite) -> bool:
+        """The fake's per-account limit on a routine write (the fake's guess, not Hevy's
+        documented behaviour): a window per account and kind that starts with its first counted
+        write and lasts five minutes."""
+        _, count = self._account_window(account, kind)
+        return count >= self._account_limit(kind)
+
+    def count_account_write(self, account: FakeAccount, kind: AccountWrite) -> None:
+        """A write the fake stored; a refused one is not counted."""
+        start, count = self._account_window(account, kind)
+        self.account_windows[account.username, kind] = (start or self.clock.now(), count + 1)
+
+    def _account_window(self, account: FakeAccount, kind: str) -> tuple[datetime | None, int]:
+        now = self.clock.now()
+        start, count = self.account_windows.get((account.username, kind), (None, 0))
+        if start is None or now >= start + RATE_WINDOW:
+            return None, 0
+        return start, count
+
+    def _account_limit(self, kind: AccountWrite) -> int:
+        cfg = self.config
+        limits = {
+            "folder_create": cfg.folder_creates_per_5min,
+            "routine_create": cfg.routine_creates_per_5min,
+            "routine_update": cfg.routine_updates_per_5min,
+        }
+        return limits[kind]
+
+    def lose_answer(self) -> bool:
+        """Whether the answer to a write just stored is lost (`lose_create_answers`)."""
+        if self.config.lose_create_answers <= 0:
+            return False
+        self.update_config({"lose_create_answers": self.config.lose_create_answers - 1})
         return True
 
     def injected_error(self) -> int | None:

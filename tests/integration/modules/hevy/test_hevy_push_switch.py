@@ -279,3 +279,47 @@ async def test_the_counts(
         "pushed_at": LATEST.isoformat().replace("+00:00", "Z"),
     }
     assert alices.json()["push_routines"] is False
+
+
+async def test_a_new_key_queues_the_push_while_it_is_on(
+    app: FastAPI,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: TokenCipher,
+    fake_hevy: FakeHevyState,
+    alice: Account,
+    bob: Account,
+) -> None:
+    """A14 (plan part 3): `PUT /v1/me/hevy` queues the push while it is on, so a push that paused
+    on a refused key resumes with the new one; with the push off (bob's) it queues none."""
+    await _connect(sessionmaker, cipher, fake_hevy, alice, 1, HevyStatus.INVALID)
+    await _connect(sessionmaker, cipher, fake_hevy, bob, 2)
+    async with sessionmaker.begin() as session:
+        await session.execute(
+            update(HevyConnection)
+            .where(HevyConnection.user_id == alice.id)
+            .values(push_routines=True)
+        )
+
+    with structlog.testing.capture_logs() as logs:
+        async with signed_in(app, alice) as api:
+            saved = await api.put(PATH, json={"api_key": KEY_1})
+            assert saved.status_code == 200, saved.text
+        alices = await queued(app)
+        async with signed_in(app, bob) as api:
+            saved = await api.put(PATH, json={"api_key": KEY_2})
+            assert saved.status_code == 200, saved.text
+        both = await queued(app)
+
+    push = ("hevy_push_routines", (alice.id,), f"hevy-push:{alice.id}")
+    assert push in alices
+    assert [job for job in both if job[0] == "hevy_push_routines"] == [push]
+    lines = [line for line in logs if line["event"] == "hevy_push_queued"]
+    assert lines == [
+        {
+            "event": "hevy_push_queued",
+            "log_level": "info",
+            "user_id": alice.id,
+            "path": "connect",
+            "push_enqueued": True,
+        }
+    ]

@@ -28,7 +28,7 @@ from fake_hevy.schemas import (
     WorkoutChange,
 )
 from fake_hevy.seed import FakeAccount
-from fake_hevy.state import EPOCH, FakeHevyState, UnknownReferenceError
+from fake_hevy.state import EPOCH, AccountWrite, FakeHevyState, UnknownReferenceError
 from fake_hevy.webhooks import WebhookDelivery, deliver
 from fake_strava.clock import Clock, SystemClock
 
@@ -36,6 +36,11 @@ API_PREFIX = "/v1"
 CONTROL_PREFIX = "/_control"
 PAGE_SIZE_MAX = 10
 TEMPLATE_PAGE_SIZE_MAX = 100
+
+
+class AccountLimitError(Exception):
+    """A per-account limit on routine writes is reached: answered 429 with an empty body, as the
+    fake's IP limit is. The fake's guess, not Hevy's documented answer."""
 
 
 class HevyHTTPError(Exception):
@@ -80,6 +85,10 @@ def create_app(
     async def _hevy_error(_: Request, exc: HevyHTTPError) -> Response:
         return JSONResponse({"error": exc.error}, status_code=exc.status)
 
+    @app.exception_handler(AccountLimitError)
+    async def _limited(_: Request, exc: AccountLimitError) -> Response:
+        return Response(status_code=429)
+
     @app.exception_handler(RequestValidationError)
     async def _invalid(request: Request, exc: RequestValidationError) -> Response:
         if request.url.path.startswith(API_PREFIX):
@@ -119,6 +128,20 @@ def _route_template(request: Request) -> str:
             path: str = getattr(route, "path", request.url.path)
             return path
     return request.url.path
+
+
+def limit_account(state: FakeHevyState, account: FakeAccount, kind: AccountWrite) -> None:
+    if state.account_limit_reached(account, kind):
+        raise AccountLimitError(kind)
+
+
+def stored(state: FakeHevyState, account: FakeAccount, kind: AccountWrite | None) -> None:
+    """After a write was stored: counted against the account's limit, and its answer lost when
+    `lose_create_answers` says so (the write stays)."""
+    if kind is not None:
+        state.count_account_write(account, kind)
+    if state.lose_answer():
+        raise HevyHTTPError(502, "Bad Gateway")
 
 
 def page_of(
@@ -197,14 +220,18 @@ def _add_template_routes(app: FastAPI) -> None:
         """Answered as Hevy is reported to answer (not as its document says): 200 with the new
         id as bare text, `text/html`."""
         fields = body.exercise
-        template_id = state.create_template(
-            account,
-            title=fields.title,
-            exercise_type=fields.exercise_type,
-            equipment=fields.equipment_category,
-            muscle=fields.muscle_group,
-            other_muscles=fields.other_muscles,
-        )
+        try:
+            template_id = state.create_template(
+                account,
+                title=fields.title,
+                exercise_type=fields.exercise_type,
+                equipment=fields.equipment_category,
+                muscle=fields.muscle_group,
+                other_muscles=fields.other_muscles,
+            )
+        except UnknownReferenceError as exc:
+            raise HevyHTTPError(400, f"Invalid {exc}") from exc
+        stored(state, account, None)
         return Response(template_id, media_type="text/html")
 
 
@@ -222,22 +249,26 @@ def _add_routine_routes(app: FastAPI) -> None:
     async def create_routine(
         state: StateDep, account: AccountDep, body: RoutineBody
     ) -> dict[str, Any]:
+        limit_account(state, account, "routine_create")
         try:
             routine = state.save_routine(account, body.routine)
         except UnknownReferenceError as exc:
             raise HevyHTTPError(400, f"Invalid {exc}") from exc
+        stored(state, account, "routine_create")
         return {"routine": routine.to_json()}
 
     @app.put(f"{API_PREFIX}/routines/{{routine_id}}")
     async def update_routine(
         state: StateDep, account: AccountDep, routine_id: str, body: RoutineBody
     ) -> dict[str, Any]:
+        limit_account(state, account, "routine_update")
         try:
             routine = state.save_routine(account, body.routine, routine_id)
         except KeyError as exc:
             raise HevyHTTPError(404, "Routine doesn't exist or doesn't belong to the user") from exc
         except UnknownReferenceError as exc:
             raise HevyHTTPError(400, f"Invalid {exc}") from exc
+        stored(state, account, "routine_update")
         return {"routine": routine.to_json()}
 
     @app.get(f"{API_PREFIX}/routine_folders")
@@ -253,7 +284,10 @@ def _add_routine_routes(app: FastAPI) -> None:
     async def create_folder(
         state: StateDep, account: AccountDep, body: FolderBody
     ) -> dict[str, Any]:
-        return state.create_folder(account, body.routine_folder.title).to_json()
+        limit_account(state, account, "folder_create")
+        folder = state.create_folder(account, body.routine_folder.title)
+        stored(state, account, "folder_create")
+        return folder.to_json()
 
 
 def _add_control_routes(app: FastAPI) -> None:

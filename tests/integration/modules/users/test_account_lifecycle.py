@@ -22,10 +22,10 @@ from trainsync.core.jobs import ArqJobQueue
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.api.app import create_app
 from trainsync.modules.activities.repository import ActivityRepository
-from trainsync.modules.hevy.models import LinkOrigin
-from trainsync.modules.training.models import Equipment, Muscle, ProgramVersion
+from trainsync.modules.hevy.models import HevyRoutine, LinkOrigin
+from trainsync.modules.training.models import Equipment, Muscle, ProgramDay, ProgramVersion
 from trainsync.modules.training.repository import ExerciseRepository, SetValues
-from trainsync.modules.users.export import SECRET_COLUMNS, owned_tables
+from trainsync.modules.users.export import INTERNAL_COLUMNS, SECRET_COLUMNS, owned_tables
 from trainsync.modules.users.lifecycle import purge
 
 
@@ -146,6 +146,22 @@ async def _seed(
     await link_template(
         sessionmaker, user_id, own_template(user_id), origin=LinkOrigin.CREATED, exercise_id=made
     )
+    # P9.17: the routine trainsync keeps at Hevy for the first day of the program.
+    async with sessionmaker.begin() as session:
+        day = await session.scalar(
+            select(ProgramDay.id).where(ProgramDay.user_id == user_id).order_by(ProgramDay.id)
+        )
+        session.add(
+            HevyRoutine(
+                user_id=user_id,
+                program_day_id=day,
+                hevy_routine_id=f"routine-of-{user_id}",
+                hevy_folder_id=4711,
+                program_version=1,
+                payload_hash=bytes(range(32)),
+                pushed_at=datetime(2026, 11, 2, 18, 0, tzinfo=UTC),
+            )
+        )
     # P9.14: an imported workout with its raw row, a set on a built-in and one on the exercise the
     # template sync made.
     done = datetime(2026, 11, 2, 17, 30, tzinfo=UTC)
@@ -184,13 +200,20 @@ async def test_export_has_every_row_of_mine_and_no_secret(
     for rows in document["tables"].values():
         for row in rows:
             assert row["user_id"] == alice.id
-            assert not SECRET_COLUMNS & set(row)
+            assert not (SECRET_COLUMNS | INTERNAL_COLUMNS) & set(row)
     assert "oauth_tokens" not in document["tables"]
     # Hevy (P9.12): the connection is the user's data, the key is a secret.
     assert [row["hevy_user_id"] for row in document["tables"]["hevy_connections"]] == [
         f"hevy-account-{alice.id}"
     ]
     assert "hevy_api_keys" not in document["tables"]
+    # P9.17: the routine mapping and the push's state on the connection.
+    (routine,) = document["tables"]["hevy_routines"]
+    assert routine["hevy_routine_id"] == f"routine-of-{alice.id}"
+    assert "payload_hash" not in routine
+    assert {"push_routines", "routines_created", "routine_writes"} <= set(
+        document["tables"]["hevy_connections"][0]
+    )
     # P9.13: the exercise links are the user's data too.
     links = {
         (row["hevy_template_id"], row["origin"])

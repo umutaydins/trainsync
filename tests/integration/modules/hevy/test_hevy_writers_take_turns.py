@@ -22,10 +22,10 @@ import httpx
 import pytest
 from arq.worker import Worker
 from fastapi import FastAPI
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from tests.support.accounts import Account, signed_in
+from tests.support.accounts import OWNER_ID, Account, signed_in
 from tests.support.factories import create_athlete
 from tests.support.fake_server import run_fake_hevy
 from tests.support.hevy import NOW
@@ -49,12 +49,14 @@ from trainsync.modules.body.repository import DayValue, HevyDaysWritten
 from trainsync.modules.hevy.apply import AppliedEvent, apply_deleted, apply_updated
 from trainsync.modules.hevy.body import store_body
 from trainsync.modules.hevy.match import STRAVA_MATCH_WINDOW, match_activities
-from trainsync.modules.hevy.models import LinkOrigin
+from trainsync.modules.hevy.models import HevyConnection, HevyRoutine, LinkOrigin
 from trainsync.modules.hevy.repository import HevyConnectionRepository
 from trainsync.modules.hevy.reproject import Reprojected, reproject
+from trainsync.modules.hevy.routine_push import _write as push_write
 from trainsync.modules.hevy.tasks import HEVY_CTX_KEY, HevyDeps
 from trainsync.modules.hevy.templates import store_templates
 from trainsync.modules.training.models import Workout as WorkoutRow
+from trainsync.modules.training.repository import ExerciseRepository
 
 BENCH = "79D0BB3A"  # the built-in bench press
 W1 = "0d3c2b1a-0000-4000-8000-0000000000a1"  # imported before the test
@@ -117,6 +119,10 @@ def _writers(
     async def match(user_id: int) -> object:
         return await match_activities(sessionmaker, user_id, [1], STRAVA_MATCH_WINDOW)
 
+    async def routine_push(user_id: int) -> object:
+        # One of the push's transactions (P9.17): the removal of rows outside the active program.
+        return await push_write(sessionmaker, user_id, lambda rows: rows.remove_except([]))
+
     async def body_sync(user_id: int) -> object:
         weight = DayValue(MeasurementKind.WEIGHT, date(2026, 12, 1), Decimal("80.4"))
         return await store_body(sessionmaker, user_id, [weight], "none", NOW)
@@ -130,6 +136,7 @@ def _writers(
         "disconnect route": (disconnect, 202),
         "match job": (match, 0),
         "body sync": (body_sync, HevyDaysWritten(inserted=1, updated=0, unchanged=0, deleted=0)),
+        "routine push": (routine_push, 0),
     }
 
 
@@ -187,6 +194,7 @@ async def _held_besides_the_connection(engine: AsyncEngine, pid: int) -> list[st
         "disconnect route",
         "match job",
         "body sync",
+        "routine push",
     ],
 )
 async def test_a_second_writer_of_the_user_waits_for_the_first_and_another_user_s_does_not(
@@ -342,3 +350,63 @@ async def test_the_body_read_and_the_sync_s_apply_of_one_user_side_by_side(
     assert [(r["value"], r["source"]) for r in rows if r["measured_at"].year == 2031] == [
         (Decimal("79.60"), "hevy")
     ]
+
+
+async def test_the_routine_push_and_the_sync_s_apply_of_one_user_side_by_side(
+    app: FastAPI,
+    hevy_settings: Settings,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    alice: Account,
+) -> None:
+    """Linux only: arq's `Worker.close` sends SIGUSR1. P9.17, R3: alice's routine push and her
+    incremental sync, whose apply writes a new Hevy workout, run side by side in one burst worker.
+    They take turns at her connection, and no try fails: the workout is stored and every day of
+    her program has its routine. The connect's jobs run first, so nothing is queued late."""
+    async with sessionmaker() as session:
+        bench = await ExerciseRepository(session, OWNER_ID).by_slug("bench-press")
+    assert bench is not None
+    planned = {"exercise_id": bench.id, "sets": 3, "rep_min": 8, "rep_max": 12, "rest_seconds": 90}
+    body = {
+        "name": "Strength Block",
+        "goal": "strength",
+        "weeks": 8,
+        "days": [{"name": name, "exercises": [planned]} for name in ("Upper A", "Upper B")],
+    }
+    async with signed_in(app, alice) as api:
+        created = await api.post("/v1/training/programs", json=body)
+        assert created.status_code == 201, created.text
+        activated = await api.post(f"/v1/training/programs/{created.json()['id']}/activate")
+        assert activated.status_code == 200, activated.text
+        assert (await api.put("/v1/me/hevy", json={"api_key": KEY_1})).status_code == 201
+    with run_fake_hevy(seed_workouts=0) as url:
+        settings = hevy_settings.model_copy(update={"hevy_api_base_url": url})
+        await _run_worker(settings)
+        async with sessionmaker.begin() as session:
+            await session.execute(
+                update(HevyConnection)
+                .where(HevyConnection.user_id == alice.id)
+                .values(push_routines=True)
+            )
+        async with httpx.AsyncClient(base_url=url) as fake:
+            added = await fake.post("/_control/workouts", json={"action": "add", "id": W2})
+            assert added.status_code == 200, added.text
+        pool = create_arq_redis(settings)
+        try:
+            queue = ArqJobQueue(pool)
+            assert await queue.enqueue_hevy_sync(alice.id)
+            assert await queue.enqueue_hevy_push_routines(alice.id)
+        finally:
+            await pool.aclose()
+        await _run_worker(settings)
+
+    async with sessionmaker() as session:
+        workouts = await session.scalars(
+            select(WorkoutRow.id).where(WorkoutRow.user_id == alice.id)
+        )
+        assert len(list(workouts)) == 1
+        routines = await session.scalars(
+            select(HevyRoutine.hevy_routine_id).where(HevyRoutine.user_id == alice.id)
+        )
+        found = list(routines)
+    assert len(found) == 2
+    assert None not in found

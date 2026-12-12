@@ -50,8 +50,14 @@ HEVY_VALUES = (
     "hevy_secondary_muscles",
     "hevy_equipment",
 )
-# `template_for`: the user's own choice first, then the map's, then an exercise the sync made.
-_PREFERRED = {LinkOrigin.MANUAL.value: 0, LinkOrigin.BUILTIN.value: 1, LinkOrigin.CREATED.value: 2}
+# `template_for`: the user's own choice first, then the map's, then an exercise the sync made,
+# then a template the routine push made (P9.17).
+_PREFERRED = {
+    LinkOrigin.MANUAL.value: 0,
+    LinkOrigin.BUILTIN.value: 1,
+    LinkOrigin.CREATED.value: 2,
+    LinkOrigin.PUSHED.value: 3,
+}
 
 
 class ExerciseNotFoundError(Exception):
@@ -174,8 +180,8 @@ class HevyExerciseLinkRepository:
 
     async def template_for(self, exercise_id: int) -> str | None:
         """The Hevy template that stands for this exercise (for P9.17): the user's link (`manual`,
-        then `builtin`, then `created`), else the map's template for a built-in exercise unless
-        the user has a link for that template, else `None`."""
+        then `builtin`, then `created`, then `pushed`), else the map's template for a built-in
+        exercise unless the user has a link for that template, else `None`."""
         linked: str | None = await self._session.scalar(
             select(HevyExerciseLink.hevy_template_id)
             .where(self._mine(), HevyExerciseLink.exercise_id == exercise_id)
@@ -372,6 +378,36 @@ class HevyExerciseLinkRepository:
             WrittenLink(template_id, LinkOrigin(origin), bool(added))
             for template_id, origin, added in rows
         ]
+
+    async def write_pushed(
+        self, exercise_id: int, template: ExerciseTemplate, now: datetime
+    ) -> None:
+        """The link of a template the routine push made, or took from the user's list, for this
+        exercise (`pushed`, P9.17). A `created` link the template sync wrote for it in between
+        (the sync read the new template first) is taken over; any other link stays."""
+        stmt = insert(HevyExerciseLink).values(
+            user_id=self._user_id,
+            hevy_template_id=template.id,
+            exercise_id=exercise_id,
+            hevy_title=template.title,
+            hevy_type=template.type,
+            hevy_primary_muscle=template.primary_muscle_group,
+            hevy_secondary_muscles=list(template.secondary_muscle_groups),
+            hevy_equipment=template.equipment,
+            origin=LinkOrigin.PUSHED.value,
+            updated_at=now,
+        )
+        await self._session.execute(
+            stmt.on_conflict_do_update(
+                index_elements=[HevyExerciseLink.user_id, HevyExerciseLink.hevy_template_id],
+                set_={
+                    "exercise_id": stmt.excluded.exercise_id,
+                    "origin": stmt.excluded.origin,
+                    "updated_at": stmt.excluded.updated_at,
+                },
+                where=HevyExerciseLink.origin == LinkOrigin.CREATED.value,
+            )
+        )
 
     def _views(self) -> Select[*_ViewRow]:
         """The user's links with the name of their exercise."""

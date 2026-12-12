@@ -14147,7 +14147,7 @@
         ]
       },
       "put": {
-        "description": "Checks the key with Hevy (`GET /v1/user/info`), then stores it encrypted, queues the first import of your workouts unless it has finished, queues a sync of your Hevy exercise templates into exercise links, and queues a read of your Hevy body measurements. Saving a new key for the same Hevy account keeps your data, your links and the sync state, and an `invalid` connection is `active` again. `201` for a new connection, `200` for a new key of the existing one.",
+        "description": "Checks the key with Hevy (`GET /v1/user/info`), then stores it encrypted, queues the first import of your workouts unless it has finished, queues a sync of your Hevy exercise templates into exercise links, queues a read of your Hevy body measurements, and queues the routine push while it is on (`PATCH /v1/me/hevy`). Saving a new key for the same Hevy account keeps your data, your links and the sync state, and an `invalid` connection is `active` again. `201` for a new connection, `200` for a new key of the existing one.",
         "operationId": "connect_v1_me_hevy_put",
         "requestBody": {
           "content": {

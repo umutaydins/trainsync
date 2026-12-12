@@ -1,8 +1,9 @@
 """Hevy exercise links written straight into the table, a user's links and exercises as plain
 values, and the ctx of a Hevy job (P9.13)."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any
 
 from sqlalchemy import select
@@ -13,6 +14,7 @@ from tests.support.hevy import NOW
 from trainsync.core.clock import Clock
 from trainsync.core.crypto import TokenCipher
 from trainsync.core.jobs import JobQueue
+from trainsync.entrypoints.worker.settings import routine_note
 from trainsync.integrations.hevy.client import HevyClient
 from trainsync.modules.hevy.access import HevyAccess
 from trainsync.modules.hevy.models import HevyExerciseLink, LinkOrigin
@@ -40,6 +42,10 @@ EXERCISE_COLUMNS = (
     "movement_pattern",
     "is_custom",
 )
+
+
+# The note of a routine as the worker gives it with `BOT_LANG=en` (P9.17).
+ENGLISH_NOTE = partial(routine_note, "en")
 
 
 class NoQueue:
@@ -77,6 +83,7 @@ def job_ctx(
     summary_max_age: timedelta = timedelta(minutes=90),
     strava_match: timedelta = timedelta(minutes=20),
     body_pages: int = 3,
+    note: Callable[[str | None], str] = ENGLISH_NOTE,
 ) -> dict[str, Any]:
     """arq's ctx as the worker's `startup` fills it for the Hevy jobs (the defaults of
     `HEVY_BACKFILL_PAGES_PER_JOB`, `HEVY_SYNC_INTERVAL_MINUTES`, `HEVY_EVENTS_OVERLAP_MINUTES`,
@@ -94,6 +101,7 @@ def job_ctx(
         summary_max_age=summary_max_age,
         strava_match=strava_match,
         body_pages=body_pages,
+        routine_note=note,
     )
     return {HEVY_CTX_KEY: deps, "job_id": job_id}
 

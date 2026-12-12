@@ -429,9 +429,13 @@ async def test_user_b_cannot_see_or_remove_user_a_s_hevy_connection(
                 404,
                 {"detail": "hevy_not_connected"},
             ), (method, path)
+        # P9.17: the switch needs a body, so it is sent with one.
+        switched = await as_bob.patch("/v1/me/hevy", json={"push_routines": True})
+        assert (switched.status_code, switched.json()) == (404, {"detail": "hevy_not_connected"})
     connection = await connection_of(sessionmaker, alice.id)
     assert connection is not None
     assert connection.status == "active"
+    assert connection.push_routines is False
     assert stored is not None
     assert await key_of(sessionmaker, alice.id) == stored
     assert CIPHER.decrypt(stored) == ALICE_HEVY_KEY

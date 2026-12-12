@@ -4,7 +4,8 @@ The worker's `startup` puts a `HevyDeps` under `HEVY_CTX_KEY` in arq's ctx; this
 import `modules/sync`, where the Strava jobs' context lives.
 """
 
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -32,12 +33,26 @@ from trainsync.modules.hevy.incremental import (
 from trainsync.modules.hevy.match import STRAVA_MATCH_WINDOW, match_activities
 from trainsync.modules.hevy.repository import HevyConnectionRepository
 from trainsync.modules.hevy.reproject import REPROJECT, reproject
+from trainsync.modules.hevy.routine_push import (
+    OFF,
+    ROUTINES,
+    PushDeps,
+    PushLimitedError,
+    PushRun,
+    PushStoppedError,
+    pushes_due,
+    run_push,
+)
+from trainsync.modules.hevy.routine_push import (
+    SKIPPED as PUSH_SKIPPED,
+)
 from trainsync.modules.hevy.templates import (
     connections_due,
     has_repairable_skips,
     read_templates,
     store_templates,
 )
+from trainsync.modules.training.progression import Rules
 
 log = get_logger(__name__)
 
@@ -59,6 +74,11 @@ YIELD_DEFER = timedelta(seconds=1)
 SYNC_MAX_TRIES = 5
 # The body read (P9.16): a deferral is a try; once they run out, the next day's run reads again.
 BODY_SYNC_MAX_TRIES = 5
+# The routine push (P9.17): deferrals, waits for Hevy's per-account limits and runs again after
+# a change are tries; once they run out, the next trigger or the daily run queues it again.
+ROUTINE_PUSH_MAX_TRIES = 10
+# A run that saw the user's data change goes again after this long (Q11 of the P9.17 brief).
+RERUN_DEFER = timedelta(seconds=5)
 
 DeferredError = HevyRateLimited | HevyCircuitOpen | HevyUnavailable
 
@@ -84,6 +104,11 @@ class HevyDeps:
     strava_match: timedelta = STRAVA_MATCH_WINDOW
     # `HEVY_BODY_PAGES`: the pages a body read takes while Hevy's list comes newest first (P9.16).
     body_pages: int = 3
+    # The progression's settings, for the weights a routine carries (P9.17).
+    progression: Rules = field(default_factory=Rules)
+    # The note of a routine in the user's language (`user_settings.lang`; None: `BOT_LANG`): text
+    # a user reads, from the message packs, which `hevy` cannot import (A4 of the P9.17 brief).
+    routine_note: Callable[[str | None], str] = field(default=lambda _: "")
 
 
 def hevy_deps(ctx: dict[str, Any]) -> HevyDeps:
@@ -513,3 +538,129 @@ async def hevy_disconnect(ctx: dict[str, Any], user_id: int) -> str:
 # No kept result: arq refuses a job id while its result is kept, and a user who connects and
 # disconnects again within the hour needs this job again.
 hevy_disconnect_job = func(hevy_disconnect, name="hevy_disconnect", max_tries=3, keep_result=0)
+
+
+async def hevy_push_routines(ctx: dict[str, Any], user_id: int) -> str:
+    """Send the user's active program to Hevy as one folder with one routine per day (P9.17;
+    ADR 0040, "Routine push"; `routine_push.py`). Job id `hevy-push:{user_id}`: arq keeps one
+    queued, deferred or running, so many triggers make one push.
+
+    Outcome: pushed (a write went out or a create was settled) / unchanged (no Hevy call) / off
+    (the switch is off: nothing is sent, rows of days outside the active program are removed) /
+    paused (Hevy off, or the key refused) / skipped (no live connection). Deferred through arq's
+    `Retry`: a rate limit, the open breaker or an outage (`deferred`), Hevy's per-account limit
+    (`limited`), and a change of the user's data during the run (`rerun`)."""
+    deps = hevy_deps(ctx)
+    with job_log_context(ctx, "hevy_push_routines", user_id=user_id):
+        if not deps.enabled:  # before any write: no marker for a create that cannot be sent
+            return _push_paused(user_id, "paused")
+        push = PushDeps(
+            deps.sessionmaker, deps.access, deps.clock, deps.progression, deps.routine_note
+        )
+        try:
+            run = await run_push(push, user_id)
+        except HevyPausedError:
+            return _push_paused(user_id, "paused")
+        except PushStoppedError as stop:
+            if stop.outcome == OFF:
+                log.info("hevy_routines_off", user_id=user_id, removed=0)
+                HEVY_SYNC.labels(kind=ROUTINES, outcome=OFF).inc()
+                return OFF
+            return _push_paused(user_id, PUSH_SKIPPED)
+        except PushLimitedError as limited:
+            now = deps.clock()
+            log.info(
+                "hevy_routines_limited",
+                user_id=user_id,
+                write=limited.kind.value,
+                resume_at=limited.resume_at.isoformat(),
+            )
+            HEVY_SYNC.labels(kind=ROUTINES, outcome="limited").inc()
+            raise Retry(defer=max(limited.resume_at - now, timedelta(0))) from None
+        except (HevyRateLimited, HevyCircuitOpen, HevyUnavailable) as exc:
+            now = deps.clock()
+            defer = _defer(exc, now)
+            log.info(
+                "hevy_routines_deferred",
+                user_id=user_id,
+                error=type(exc).__name__,
+                resume_at=(now + defer).isoformat(),
+            )
+            HEVY_SYNC.labels(kind=ROUTINES, outcome="deferred").inc()
+            raise Retry(defer=defer) from None
+        except Exception:
+            # A list the client cannot read, or a failed write (an `error` line from arq); the
+            # next trigger or the daily run tries again.
+            HEVY_SYNC.labels(kind=ROUTINES, outcome="error").inc()
+            raise
+        return _pushed(user_id, run)
+
+
+def _push_paused(user_id: int, outcome: str) -> str:
+    log.info("hevy_routines_paused", user_id=user_id, outcome=outcome)
+    HEVY_SYNC.labels(kind=ROUTINES, outcome=outcome).inc()
+    return outcome
+
+
+def _pushed(user_id: int, run: PushRun) -> str:
+    """The run's line, counts and ids only: no title, name, note or weight."""
+    counts = run.counts
+    if run.outcome == OFF:
+        log.info("hevy_routines_off", user_id=user_id, removed=counts.removed)
+    else:
+        log.info(
+            "hevy_routines_pushed",
+            user_id=user_id,
+            program_id=run.program_id,
+            version=run.version,
+            days=run.days,
+            folder=counts.folder,
+            created=counts.created,
+            taken=counts.taken,
+            updated=counts.updated,
+            unchanged=counts.unchanged,
+            removed=counts.removed,
+            templates_created=counts.templates_created,
+            templates_taken=counts.templates_taken,
+            left_out=counts.left_out,
+            refused=counts.refused,
+        )
+    if run.rerun:
+        log.info("hevy_routines_rerun", user_id=user_id)
+        HEVY_SYNC.labels(kind=ROUTINES, outcome="rerun").inc()
+        raise Retry(defer=RERUN_DEFER)
+    HEVY_SYNC.labels(kind=ROUTINES, outcome=run.outcome).inc()
+    return run.outcome
+
+
+# No kept result: arq refuses a job id while its result is kept, and a trigger right after a run
+# must be able to queue the push again at once.
+hevy_push_routines_job = func(
+    hevy_push_routines,
+    name="hevy_push_routines",
+    max_tries=ROUTINE_PUSH_MAX_TRIES,
+    keep_result=0,
+)
+
+
+async def schedule_hevy_routines(ctx: dict[str, Any]) -> int:
+    """Hourly at minute 53: queue the routine push of the `active` connections with the push on in
+    this hour's bucket (`user_id % 24`, UTC), so each such user's routines are reconciled once a
+    day (P9.17). Nothing while Hevy is off. Answers how many jobs were queued; a user whose push
+    is still queued counts as none."""
+    deps = hevy_deps(ctx)
+    if not deps.enabled:
+        return 0
+    with job_log_context(ctx, "schedule_hevy_routines"):
+        hour = deps.clock().astimezone(UTC).hour
+        queued = 0
+        for user_id in await pushes_due(deps.sessionmaker, hour):
+            queued += await deps.queue.enqueue_hevy_push_routines(user_id)
+        log.info("hevy_routines_scheduled", hour=hour, users=queued)
+        return queued
+
+
+# Minute 53 is no multiple of five and not the template sync's 41 or the body read's 23.
+hevy_routines_cron = cron(
+    schedule_hevy_routines, name="schedule_hevy_routines", minute={53}, run_at_startup=False
+)

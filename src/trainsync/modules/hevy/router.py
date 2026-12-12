@@ -147,8 +147,9 @@ router = APIRouter(
     description=(
         "Checks the key with Hevy (`GET /v1/user/info`), then stores it encrypted, queues the "
         "first import of your workouts unless it has finished, queues a sync of your Hevy "
-        "exercise templates into exercise links, and queues a read of your Hevy body "
-        "measurements. Saving a new key for the same Hevy account "
+        "exercise templates into exercise links, queues a read of your Hevy body "
+        "measurements, and queues the routine push while it is on (`PATCH /v1/me/hevy`). "
+        "Saving a new key for the same Hevy account "
         "keeps your data, your links and the sync state, and an `invalid` connection is `active` "
         "again. `201` for a new connection, `200` for a new key of the existing one."
     ),
@@ -231,6 +232,10 @@ async def connect(
     templates = await queue.enqueue_hevy_sync_templates(user_id)
     # The body read every time: a read that paused on a refused key resumes (P9.16).
     body_read = await queue.enqueue_hevy_sync_body(user_id)
+    if saved.push_routines:
+        # A push that paused on a refused key resumes with the new one (P9.17, A14).
+        pushed = await queue.enqueue_hevy_push_routines(user_id)
+        log.info("hevy_push_queued", user_id=user_id, path="connect", push_enqueued=pushed)
     log.info(
         "hevy_connected",
         user_id=user_id,

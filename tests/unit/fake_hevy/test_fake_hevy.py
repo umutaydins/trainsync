@@ -376,3 +376,101 @@ async def test_routine_of_another_account_is_404(
     assert response.status_code == 404
     own = await fake_hevy_client.put(f"/v1/routines/{other_routine}", json=body, headers=KEY_2)
     assert own.status_code == 200
+
+
+ROUTINE_BODY = {
+    "title": "Day A",
+    "folder_id": None,
+    "notes": None,
+    "exercises": [{"exercise_template_id": "79D0BB3A", "sets": [{"type": "normal", "reps": 5}]}],
+}
+
+
+async def test_per_account_routine_limits_and_another_account(
+    fake_hevy_client: httpx.AsyncClient, fake_hevy: FakeHevyState, fake_clock: FakeClock
+) -> None:
+    """The fake's own limits per account (P9.17; its guess, not Hevy's documented answer): the
+    21st update and the 21st folder create in a window answer 429 with an empty body and store
+    nothing; another account is not limited; the window ends five minutes after its first write."""
+    other = {"api-key": "fake-hevy-key-2"}
+    made = await fake_hevy_client.post(
+        "/v1/routines", json={"routine": ROUTINE_BODY}, headers=KEY_1
+    )
+    assert made.status_code == 201
+    path = f"/v1/routines/{made.json()['routine']['id']}"
+    statuses = [
+        (
+            await fake_hevy_client.put(path, json={"routine": ROUTINE_BODY}, headers=KEY_1)
+        ).status_code
+        for _ in range(21)
+    ]
+    assert statuses == [200] * 20 + [429]
+    folders = [
+        await fake_hevy_client.post(
+            "/v1/routine_folders", json={"routine_folder": {"title": f"F{n}"}}, headers=KEY_1
+        )
+        for n in range(21)
+    ]
+    assert [f.status_code for f in folders] == [201] * 20 + [429]
+    assert folders[-1].content == b""
+    assert len(fake_hevy.account(KEY_1["api-key"]).folders) == 1 + 20  # the seeded one
+    elsewhere = await fake_hevy_client.post(
+        "/v1/routine_folders", json={"routine_folder": {"title": "B"}}, headers=other
+    )
+    assert elsewhere.status_code == 201
+    fake_clock.advance(timedelta(minutes=5))
+    again = await fake_hevy_client.put(path, json={"routine": ROUTINE_BODY}, headers=KEY_1)
+    assert again.status_code == 200
+
+
+@pytest.mark.parametrize("limit", [0, 1])
+async def test_routine_creates_have_their_own_limit(
+    fake_hevy_client: httpx.AsyncClient, fake_hevy: FakeHevyState, limit: int
+) -> None:
+    fake_hevy.update_config({"routine_creates_per_5min": limit})
+    statuses = [
+        (
+            await fake_hevy_client.post(
+                "/v1/routines", json={"routine": ROUTINE_BODY}, headers=KEY_1
+            )
+        ).status_code
+        for _ in range(2)
+    ]
+    assert statuses == [201] * limit + [429] * (2 - limit)
+
+
+async def test_a_lost_answer_is_a_502_after_the_write_is_stored(
+    fake_hevy_client: httpx.AsyncClient, fake_hevy: FakeHevyState
+) -> None:
+    """`lose_create_answers`: the next writes are stored, then answered 502 (a test of a create
+    made once, P9.17); the count runs down."""
+    account = fake_hevy.account(KEY_1["api-key"])
+    assert account is not None
+    before = len(account.routines), len(account.folders), len(account.templates)
+    fake_hevy.update_config({"lose_create_answers": 3})
+    lost = [
+        await fake_hevy_client.post("/v1/routines", json={"routine": ROUTINE_BODY}, headers=KEY_1),
+        await fake_hevy_client.post(
+            "/v1/routine_folders", json={"routine_folder": {"title": "F"}}, headers=KEY_1
+        ),
+        await fake_hevy_client.post(
+            "/v1/exercise_templates",
+            json={
+                "exercise": {
+                    "title": "Landmine Press",
+                    "exercise_type": "weight_reps",
+                    "equipment_category": "barbell",
+                    "muscle_group": "shoulders",
+                }
+            },
+            headers=KEY_1,
+        ),
+    ]
+    assert [r.status_code for r in lost] == [502, 502, 502]
+    after = len(account.routines), len(account.folders), len(account.templates)
+    assert after == (before[0] + 1, before[1] + 1, before[2] + 1)
+    kept = await fake_hevy_client.post(
+        "/v1/routines", json={"routine": ROUTINE_BODY}, headers=KEY_1
+    )
+    assert kept.status_code == 201
+    assert fake_hevy.config.lose_create_answers == 0
