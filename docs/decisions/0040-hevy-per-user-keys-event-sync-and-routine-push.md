@@ -130,6 +130,30 @@ sent to Hevy as routines, and the work is part of Phase 9.
   per program day, each set with its rep range and the weight the progression suggests. trainsync
   wins over edits made in Hevy; a payload hash skips unchanged routines. A workout started from
   such a routine gets its `program_day_id` back through Hevy's `routine_id`.
+  Decided on 2026-12-12 while planning P9.17, by the lead under the Hevy delegation. The mapping
+  is `hevy_routines`, one row per day of the active program, hanging on the connection and on the
+  day (both cascades); a day keeps its routine through every program version (ADR 0043); rows of
+  days outside the active program go, their routines stay in Hevy, and `GET /v1/me/hevy` reports
+  them as `routines_created` less the mapped rows. Every create is made once: the rows exist
+  before any call, a create's marker (`create_sent_at`) commits before the call and its id right
+  after it, and a later run that finds a marker takes the folder or routine from Hevy's list
+  before it creates again; a custom template is looked up by title among the user's unlinked
+  custom templates first; a create is never retried. Hevy's per-account limits (40 routine
+  creates, 20 updates, 20 folder creates per 5 minutes) are paced as sliding logs on the
+  connection, checked under its lock before each write; over a limit the job waits by arq `Retry`.
+  A routine is written only when the SHA-256 of its canonical payload changed, so an edit made in
+  Hevy lasts until trainsync's next change; a payload Hevy refused is not sent again until it
+  changes. Triggers are enqueued by job name (`hevy-push:{user_id}`): an activation, a version of
+  the active program, a finished workout, a Hevy run that wrote workouts, switching push on, a new
+  key and a daily run; a run that saw the user's data version move runs again. The back-link sets
+  a Hevy workout's day and version once; since a Hevy workout can now have a day, every
+  transaction that writes a user's Hevy workouts takes the user's program rows `FOR KEY SHARE` in
+  id order between the connection and the first workout row, and program writers take theirs `FOR
+  UPDATE` first, so the two take turns (a deadlock through the version row of ADR 0038 was shown
+  otherwise). A link the push writes for a template it created has the origin `pushed`. Unchecked
+  on the real API: whether a routine created a moment ago is in the list at once, whether routines
+  and folders carry `created_at`, Hevy's answer at its per-account limits, and `reps_only` for a
+  created bodyweight template; owner checks at the Hevy gate.
 - **Body measurements**: read only, `source='hevy'`, used in the trend only on days without a
   row from another source.
   Decided on 2026-12-12 while planning P9.16, by the lead under the Hevy delegation: the body read
@@ -137,7 +161,8 @@ sent to Hevy as routines, and the work is part of Phase 9.
   that takes its turn by `lock_live` first. It reads every page until one read has finished
   (`hevy_connections.body_synced_at`); later runs check the order of page 1 and read the newest
   `HEVY_BODY_PAGES` pages only while the dates fall strictly, else every page. Hevy rows that a
-  run's read no longer holds are removed, within what it read; a deletion at Hevy during a read
+  run's read no longer holds are removed, within what it read (after a newest read only when
+  the dates fall strictly over every entry read, P9.17); a deletion at Hevy during a read
   can hide a neighbour until a later read. Unchecked on the real API (the owner's account holds no
   body measurement): the list's order, whether the app deletes an entry, and that `weight_kg` and
   `lean_mass_kg` are kilograms; an owner check at the Hevy gate.
