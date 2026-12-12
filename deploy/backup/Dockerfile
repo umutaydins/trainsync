@@ -1,7 +1,7 @@
 # Backup image (P7.4, ADR 0024): the Postgres 16 client tools (and a server, for the scratch
 # restore check) from the official image, plus age, bash and a bare python3 for the retention
 # and scheduling logic in trainsync.ops (standard library only). Build context: the repo root.
-FROM postgres:16.15-alpine3.24
+FROM postgres:16.16-alpine3.24
 
 RUN apk add --no-cache age~1 bash~5 python3~3 \
     && install -d -o postgres -g postgres -m 0750 /backups

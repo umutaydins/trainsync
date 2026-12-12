@@ -42,7 +42,7 @@ def alembic_config(database_url: str) -> Config:
 
 @pytest.fixture(scope="session")
 def pg_url() -> Iterator[str]:
-    with PostgresContainer("postgres:16-alpine", driver="asyncpg") as pg:
+    with PostgresContainer("postgres:16.16-alpine3.24", driver="asyncpg") as pg:
         url = pg.get_connection_url()
         command.upgrade(alembic_config(url), "head")
         yield url

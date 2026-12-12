@@ -112,7 +112,7 @@ def start_postgres() -> None:
         "docker", "run", "-d", "--name", PG, "--network", NETWORK,
         "-p", f"127.0.0.1:{port}:5432",
         "-e", "POSTGRES_USER=trainsync", "-e", "POSTGRES_PASSWORD=" + PG_PASSWORD,
-        "-e", "POSTGRES_DB=trainsync", "postgres:16-alpine",
+        "-e", "POSTGRES_DB=trainsync", "postgres:16.16-alpine3.24",
     )  # fmt: skip
     for _ in range(60):
         ready = ["docker", "exec", PG, "pg_isready", "-U", "trainsync", "-h", "127.0.0.1"]
