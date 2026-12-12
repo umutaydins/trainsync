@@ -1,10 +1,11 @@
-"""Exercises, programs, workouts and sets (Phase 6, ADR 0017). Body weight is in
-`modules/body` since P9.1 (ADR 0042)."""
+"""Exercises, programs and their versions, workouts and sets (Phase 6, ADR 0017, ADR 0043). Body
+weight is in `modules/body` since P9.1 (ADR 0042)."""
 
 import uuid
 from datetime import datetime, time
 from decimal import Decimal
 from enum import StrEnum
+from typing import Any
 
 from sqlalchemy import (
     BigInteger,
@@ -92,6 +93,19 @@ class WorkoutSource(StrEnum):
     HEVY = "hevy"  # imported from Hevy (`hevy_workouts`): read-only here
 
 
+class ChangeSource(StrEnum):
+    """Who made a program version (P9.4, ADR 0043)."""
+
+    USER = "user"  # the user: create, edit, revert
+    ENGINE = "engine"  # an approved proposal of the adaptive engine (P9.5)
+    LLM = "llm"  # an approved proposal of the LLM layer (P9.7)
+
+
+# A version's free text, and the stored snapshot's size in bytes of its JSON text (P9.4).
+MAX_REASON_LENGTH = 500
+MAX_SNAPSHOT_BYTES = 65536
+
+
 class Exercise(Base):
     __tablename__ = "exercises"
     __table_args__ = (
@@ -132,6 +146,7 @@ class Program(Base):
         CheckConstraint(check_in("goal", ProgramGoal), name="goal"),
         CheckConstraint("days_per_week BETWEEN 1 AND 7", name="days_per_week"),
         CheckConstraint("weeks >= 1", name="weeks"),
+        CheckConstraint("current_version >= 1", name="current_version"),
         # At most one active program per user.
         Index("uq_programs_active", "user_id", unique=True, postgresql_where=text("active")),
         Index("ix_programs_user_id", "user_id", "created_at"),
@@ -145,6 +160,9 @@ class Program(Base):
     weeks: Mapped[int] = mapped_column(Integer)
     active: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     created_at: Mapped[datetime] = utc_timestamp(default_now=True)
+    # The latest version's number, and the counter a writer raises under this row's lock
+    # (ADR 0043). No server default: a program inserted without its first version fails here.
+    current_version: Mapped[int] = mapped_column(Integer)
 
 
 class ProgramDay(Base):
@@ -193,6 +211,48 @@ class ProgramExercise(Base):
     progression: Mapped[str] = mapped_column(String(16), server_default=text("'double'"))
 
 
+class ProgramVersion(Base):
+    """One per change of a program's content: the whole content after it (P9.4, ADR 0043).
+
+    Never changed once written; it goes only with its program or its account."""
+
+    __tablename__ = "program_versions"
+    __table_args__ = (
+        # Also the backstop of the program row lock: two writers never get one number.
+        UniqueConstraint("program_id", "version"),
+        CheckConstraint("version >= 1", name="version"),
+        CheckConstraint(check_in("change_source", ChangeSource), name="change_source"),
+        CheckConstraint(
+            "restored_version IS NULL OR (restored_version >= 1 AND restored_version < version)",
+            name="restored_version",
+        ),
+        CheckConstraint(
+            f"reason IS NULL OR char_length(reason) <= {MAX_REASON_LENGTH}", name="reason"
+        ),
+        CheckConstraint(
+            "jsonb_typeof(snapshot) = 'object' AND "
+            f"octet_length(snapshot::text) <= {MAX_SNAPSHOT_BYTES}",
+            name="snapshot",
+        ),
+        Index("ix_program_versions_user_id", "user_id", "program_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = owner_id()
+    program_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("programs.id", ondelete="CASCADE")
+    )
+    version: Mapped[int] = mapped_column(Integer)
+    # `ProgramSnapshot` of `program_snapshot.py` as JSON: format 1, no ids.
+    snapshot: Mapped[dict[str, Any]]
+    change_source: Mapped[str] = mapped_column(String(16))
+    # The user's or the engine's words: never logged.
+    reason: Mapped[str | None] = mapped_column(Text)
+    # A revert: the number whose content it restored.
+    restored_version: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = utc_timestamp(default_now=True)
+
+
 class Workout(Base):
     __tablename__ = "workouts"
     __table_args__ = (
@@ -200,6 +260,11 @@ class Workout(Base):
         Index("ix_workouts_started_at", "user_id", text("started_at DESC"), "id"),
         # Client-generated per user: a retried start is one workout (ADR 0017, 0035).
         UniqueConstraint("user_id", "client_id", name="uq_workouts_user_client_id"),
+        Index(
+            "ix_workouts_program_version_id",
+            "program_version_id",
+            postgresql_where=text("program_version_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -207,6 +272,11 @@ class Workout(Base):
     client_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
     program_day_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("program_days.id", ondelete="SET NULL")
+    )
+    # The program version current when the workout started; a later change never moves it.
+    # Null for a free, an imported and an earlier workout (P9.4, ADR 0043).
+    program_version_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("program_versions.id", ondelete="SET NULL")
     )
     started_at: Mapped[datetime] = utc_timestamp()
     ended_at: Mapped[datetime | None] = utc_timestamp(nullable=True)

@@ -1362,7 +1362,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a program
-         * @description Deletes the program and its days; logged workouts stay.
+         * @description Deletes the program, its days and its versions; logged workouts stay.
          */
         delete: operations["delete_program_v1_training_programs__program_id__delete"];
         options?: never;
@@ -1384,6 +1384,66 @@ export interface paths {
          * @description Makes this the only active program (idempotent).
          */
         post: operations["activate_program_v1_training_programs__program_id__activate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/training/programs/{program_id}/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Compare two versions of a program
+         * @description What changed from version `from` to version `to`, as a typed list: the program's name, goal and weeks, then each day by its place, with its exercises (ADR 0043). `from` equal to `to` gives no changes; `from` above `to` reads the change backwards. `exercises` holds every exercise the changes name.
+         */
+        get: operations["diff_program_versions_v1_training_programs__program_id__diff_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/training/programs/{program_id}/revert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revert a program to an earlier version
+         * @description The content of the given version becomes the program's content as a new version, which records the number it restored: the history only grows. Workouts keep their link to the day at the same place; the link to a removed day becomes null. When the content already equals that version's, nothing is written and the answer holds the current version.
+         */
+        post: operations["revert_program_v1_training_programs__program_id__revert_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/training/programs/{program_id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a program's versions
+         * @description Every version of the program, newest first, keyset-paginated by number: pass `next_before` back as `before`. Each change of the program's content is one version: its creation, an edit that changed something, a revert (ADR 0043).
+         */
+        get: operations["list_program_versions_v1_training_programs__program_id__versions_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1970,6 +2030,12 @@ export interface components {
             value: number | null;
         };
         /**
+         * ChangeSource
+         * @description Who made a program version (P9.4, ADR 0043).
+         * @enum {string}
+         */
+        ChangeSource: "user" | "engine" | "llm";
+        /**
          * ChatOwner
          * @description Who a linked chat belongs to and how the bot should speak to them.
          * @example {
@@ -2304,6 +2370,43 @@ export interface components {
             workout_id: number;
         };
         /**
+         * DayAdded
+         * @description A place only on the `after` side; its exercises have no entries of their own.
+         * @example {
+         *       "day": {
+         *         "exercises": [
+         *           {
+         *             "exercise_id": 1,
+         *             "progression": "double",
+         *             "rep_max": 12,
+         *             "rep_min": 8,
+         *             "rest_seconds": 90,
+         *             "sets": 3,
+         *             "start_weight_kg": 100
+         *           }
+         *         ],
+         *         "name": "Lower B",
+         *         "start_time": "07:30:00",
+         *         "weekday": 4
+         *       },
+         *       "day_index": 2,
+         *       "type": "day_added"
+         *     }
+         */
+        DayAdded: {
+            day: components["schemas"]["SnapshotDay"];
+            /**
+             * Day Index
+             * @description The day's place in the program, from 0
+             */
+            day_index: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "day_added";
+        };
+        /**
          * DayLog
          * @example {
          *       "date": "2026-10-14",
@@ -2340,6 +2443,117 @@ export interface components {
              * @description In meal order, then as logged
              */
             entries: components["schemas"]["LogOut"][];
+        };
+        /**
+         * DayRemoved
+         * @description A place only on the `before` side; its exercises have no entries of their own.
+         * @example {
+         *       "day": {
+         *         "exercises": [
+         *           {
+         *             "exercise_id": 1,
+         *             "progression": "double",
+         *             "rep_max": 12,
+         *             "rep_min": 8,
+         *             "rest_seconds": 90,
+         *             "sets": 3,
+         *             "start_weight_kg": 100
+         *           }
+         *         ],
+         *         "name": "Lower B",
+         *         "start_time": "07:30:00",
+         *         "weekday": 4
+         *       },
+         *       "day_index": 2,
+         *       "type": "day_removed"
+         *     }
+         */
+        DayRemoved: {
+            day: components["schemas"]["SnapshotDay"];
+            /**
+             * Day Index
+             * @description The day's place in the program, from 0
+             */
+            day_index: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "day_removed";
+        };
+        /**
+         * DayRenamed
+         * @example {
+         *       "after": "Push",
+         *       "before": "Upper A",
+         *       "day_index": 0,
+         *       "type": "day_renamed"
+         *     }
+         */
+        DayRenamed: {
+            /** After */
+            after: string;
+            /** Before */
+            before: string;
+            /**
+             * Day Index
+             * @description The day's place in the program, from 0
+             */
+            day_index: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "day_renamed";
+        };
+        /**
+         * DayRescheduled
+         * @example {
+         *       "after": {
+         *         "start_time": "07:30:00",
+         *         "weekday": 1
+         *       },
+         *       "before": {
+         *         "start_time": "18:00:00",
+         *         "weekday": 0
+         *       },
+         *       "day_index": 0,
+         *       "type": "day_rescheduled"
+         *     }
+         */
+        DayRescheduled: {
+            after: components["schemas"]["DaySchedule"];
+            before: components["schemas"]["DaySchedule"];
+            /**
+             * Day Index
+             * @description The day's place in the program, from 0
+             */
+            day_index: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "day_rescheduled";
+        };
+        /**
+         * DaySchedule
+         * @description When the coach expects a day (ADR 0030).
+         * @example {
+         *       "start_time": "18:00:00",
+         *       "weekday": 0
+         *     }
+         */
+        DaySchedule: {
+            /**
+             * Start Time
+             * @description Local start time; null = the default
+             */
+            start_time: string | null;
+            /**
+             * Weekday
+             * @description 0 = Monday; null = the default spread
+             */
+            weekday: number | null;
         };
         /**
          * DaySummary
@@ -2545,6 +2759,41 @@ export interface components {
          */
         EstimateGap: "no_profile" | "no_body_weight";
         /**
+         * ExerciseAdded
+         * @example {
+         *       "day_index": 0,
+         *       "exercise": {
+         *         "exercise_id": 20,
+         *         "progression": "double",
+         *         "rep_max": 12,
+         *         "rep_min": 8,
+         *         "rest_seconds": 90,
+         *         "sets": 3,
+         *         "start_weight_kg": 60
+         *       },
+         *       "position": 2,
+         *       "type": "exercise_added"
+         *     }
+         */
+        ExerciseAdded: {
+            /**
+             * Day Index
+             * @description The day's place in the program, from 0
+             */
+            day_index: number;
+            exercise: components["schemas"]["SnapshotExercise"];
+            /**
+             * Position
+             * @description The exercise's place in the day on the `after` side, from 0
+             */
+            position: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "exercise_added";
+        };
+        /**
          * ExerciseCreate
          * @example {
          *       "equipment": "barbell",
@@ -2679,6 +2928,87 @@ export interface components {
             tonnage_kg: number;
         };
         /**
+         * ExerciseRemoved
+         * @example {
+         *       "day_index": 0,
+         *       "exercise": {
+         *         "exercise_id": 20,
+         *         "progression": "double",
+         *         "rep_max": 12,
+         *         "rep_min": 8,
+         *         "rest_seconds": 90,
+         *         "sets": 3,
+         *         "start_weight_kg": 60
+         *       },
+         *       "position": 1,
+         *       "type": "exercise_removed"
+         *     }
+         */
+        ExerciseRemoved: {
+            /**
+             * Day Index
+             * @description The day's place in the program, from 0
+             */
+            day_index: number;
+            exercise: components["schemas"]["SnapshotExercise"];
+            /**
+             * Position
+             * @description The exercise's place in the day on the `before` side
+             */
+            position: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "exercise_removed";
+        };
+        /**
+         * ExerciseSwapped
+         * @description One exercise put in for another at a place; `after` carries its whole dose.
+         * @example {
+         *       "after": {
+         *         "exercise_id": 22,
+         *         "progression": "double",
+         *         "rep_max": 8,
+         *         "rep_min": 6,
+         *         "rest_seconds": 120,
+         *         "sets": 4,
+         *         "start_weight_kg": 50
+         *       },
+         *       "before": {
+         *         "exercise_id": 20,
+         *         "progression": "double",
+         *         "rep_max": 12,
+         *         "rep_min": 8,
+         *         "rest_seconds": 90,
+         *         "sets": 3,
+         *         "start_weight_kg": 60
+         *       },
+         *       "day_index": 0,
+         *       "position": 0,
+         *       "type": "exercise_swapped"
+         *     }
+         */
+        ExerciseSwapped: {
+            after: components["schemas"]["SnapshotExercise"];
+            before: components["schemas"]["SnapshotExercise"];
+            /**
+             * Day Index
+             * @description The day's place in the program, from 0
+             */
+            day_index: number;
+            /**
+             * Position
+             * @description The exercise's place in the day on the `after` side, from 0
+             */
+            position: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "exercise_swapped";
+        };
+        /**
          * ExerciseUpdate
          * @description Only the fields that are sent change; the slug stays.
          * @example {
@@ -2693,6 +3023,44 @@ export interface components {
             primary_muscle?: components["schemas"]["Muscle"] | null;
             /** Secondary Muscles */
             secondary_muscles?: components["schemas"]["Muscle"][] | null;
+        };
+        /**
+         * ExercisesReordered
+         * @description The exercises paired across both sides stand in another order.
+         * @example {
+         *       "after": [
+         *         1,
+         *         20
+         *       ],
+         *       "before": [
+         *         20,
+         *         1
+         *       ],
+         *       "day_index": 0,
+         *       "type": "exercises_reordered"
+         *     }
+         */
+        ExercisesReordered: {
+            /**
+             * After
+             * @description The same ids in `after`'s order
+             */
+            after: number[];
+            /**
+             * Before
+             * @description The paired exercise ids in `before`'s order
+             */
+            before: number[];
+            /**
+             * Day Index
+             * @description The day's place in the program, from 0
+             */
+            day_index: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "exercises_reordered";
         };
         /**
          * FoodGroup
@@ -2960,6 +3328,23 @@ export interface components {
              * @default 8
              */
             weeks: number;
+        };
+        /**
+         * GoalChanged
+         * @example {
+         *       "after": "strength",
+         *       "before": "hypertrophy",
+         *       "type": "goal_changed"
+         *     }
+         */
+        GoalChanged: {
+            after: components["schemas"]["ProgramGoal"];
+            before: components["schemas"]["ProgramGoal"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "goal_changed";
         };
         /**
          * GoalIn
@@ -4667,6 +5052,108 @@ export interface components {
             weekday?: number | null;
         };
         /**
+         * ProgramDiffOut
+         * @description `before` in an entry is version `from_version`'s value, `after` version `to_version`'s.
+         * @example {
+         *       "changes": [
+         *         {
+         *           "after": {
+         *             "exercise_id": 22,
+         *             "progression": "double",
+         *             "rep_max": 8,
+         *             "rep_min": 6,
+         *             "rest_seconds": 120,
+         *             "sets": 4,
+         *             "start_weight_kg": 50
+         *           },
+         *           "before": {
+         *             "exercise_id": 20,
+         *             "progression": "double",
+         *             "rep_max": 12,
+         *             "rep_min": 8,
+         *             "rest_seconds": 90,
+         *             "sets": 3,
+         *             "start_weight_kg": 60
+         *           },
+         *           "day_index": 0,
+         *           "position": 0,
+         *           "type": "exercise_swapped"
+         *         },
+         *         {
+         *           "after": 90,
+         *           "before": 100,
+         *           "day_index": 1,
+         *           "exercise_id": 1,
+         *           "position": 0,
+         *           "type": "weight_changed"
+         *         }
+         *       ],
+         *       "exercises": [
+         *         {
+         *           "equipment": "barbell",
+         *           "id": 1,
+         *           "is_custom": false,
+         *           "movement_pattern": "squat",
+         *           "name": "Back Squat",
+         *           "primary_muscle": "quads",
+         *           "secondary_muscles": [
+         *             "glutes",
+         *             "hamstrings",
+         *             "core"
+         *           ],
+         *           "slug": "back-squat"
+         *         },
+         *         {
+         *           "equipment": "barbell",
+         *           "id": 20,
+         *           "is_custom": false,
+         *           "movement_pattern": "horizontal_push",
+         *           "name": "Bench Press",
+         *           "primary_muscle": "chest",
+         *           "secondary_muscles": [
+         *             "triceps",
+         *             "shoulders"
+         *           ],
+         *           "slug": "bench-press"
+         *         },
+         *         {
+         *           "equipment": "dumbbell",
+         *           "id": 22,
+         *           "is_custom": false,
+         *           "movement_pattern": "horizontal_push",
+         *           "name": "Dumbbell Bench Press",
+         *           "primary_muscle": "chest",
+         *           "secondary_muscles": [
+         *             "triceps",
+         *             "shoulders"
+         *           ],
+         *           "slug": "dumbbell-bench-press"
+         *         }
+         *       ],
+         *       "from_version": 2,
+         *       "program_id": 3,
+         *       "to_version": 3
+         *     }
+         */
+        ProgramDiffOut: {
+            /**
+             * Changes
+             * @description What changed, in order: the program, then each day by place (ADR 0043)
+             */
+            changes: (components["schemas"]["ProgramRenamed"] | components["schemas"]["GoalChanged"] | components["schemas"]["WeeksChanged"] | components["schemas"]["DayAdded"] | components["schemas"]["DayRemoved"] | components["schemas"]["DayRenamed"] | components["schemas"]["DayRescheduled"] | components["schemas"]["ExerciseAdded"] | components["schemas"]["ExerciseRemoved"] | components["schemas"]["ExerciseSwapped"] | components["schemas"]["ExercisesReordered"] | components["schemas"]["SetsChanged"] | components["schemas"]["RepsChanged"] | components["schemas"]["RestChanged"] | components["schemas"]["WeightChanged"] | components["schemas"]["ProgressionChanged"])[];
+            /**
+             * Exercises
+             * @description Every exercise the changes name, by id, so they can be shown by name
+             */
+            exercises: components["schemas"]["ExerciseOut"][];
+            /** From Version */
+            from_version: number;
+            /** Program Id */
+            program_id: number;
+            /** To Version */
+            to_version: number;
+        };
+        /**
          * ProgramGoal
          * @enum {string}
          */
@@ -4784,6 +5271,7 @@ export interface components {
          *           "goal": "hypertrophy",
          *           "id": 3,
          *           "name": "Upper/Lower",
+         *           "version": 3,
          *           "weeks": 8
          *         }
          *       ]
@@ -4836,6 +5324,7 @@ export interface components {
          *       "goal": "hypertrophy",
          *       "id": 3,
          *       "name": "Upper/Lower",
+         *       "version": 3,
          *       "weeks": 8
          *     }
          */
@@ -4856,6 +5345,11 @@ export interface components {
             id: number;
             /** Name */
             name: string;
+            /**
+             * Version
+             * @description The program's current version: each change of its content is the next one (`GET /v1/training/programs/{program_id}/versions`)
+             */
+            version?: number;
             /** Weeks */
             weeks: number;
         };
@@ -4922,6 +5416,25 @@ export interface components {
             template: components["schemas"]["Template"];
         };
         /**
+         * ProgramRenamed
+         * @example {
+         *       "after": "Upper/Lower, heavy",
+         *       "before": "Upper/Lower",
+         *       "type": "program_renamed"
+         *     }
+         */
+        ProgramRenamed: {
+            /** After */
+            after: string;
+            /** Before */
+            before: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "program_renamed";
+        };
+        /**
          * ProgramSummary
          * @example {
          *       "active": true,
@@ -4930,6 +5443,7 @@ export interface components {
          *       "goal": "hypertrophy",
          *       "id": 3,
          *       "name": "Upper/Lower",
+         *       "version": 3,
          *       "weeks": 8
          *     }
          */
@@ -4948,14 +5462,128 @@ export interface components {
             id: number;
             /** Name */
             name: string;
+            /**
+             * Version
+             * @description The program's current version: each change of its content is the next one (`GET /v1/training/programs/{program_id}/versions`)
+             */
+            version?: number;
             /** Weeks */
             weeks: number;
+        };
+        /**
+         * ProgramVersionOut
+         * @example {
+         *       "change_source": "user",
+         *       "created_at": "2026-12-12T09:30:00Z",
+         *       "reason": "Back to the heavier start",
+         *       "restored_version": 2,
+         *       "version": 4
+         *     }
+         */
+        ProgramVersionOut: {
+            /** @description Who made it: `user` (created, edited or reverted the program). `engine` and `llm` are kept for approved proposals of the adaptive engine and of the assistant, which nothing makes yet */
+            change_source: components["schemas"]["ChangeSource"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Reason
+             * @description Why, as given with the change
+             */
+            reason?: string | null;
+            /**
+             * Restored Version
+             * @description A revert: the version whose content it restored
+             */
+            restored_version?: number | null;
+            /**
+             * Version
+             * @description Its number: 1 for the program as created, then one up
+             */
+            version: number;
+        };
+        /**
+         * ProgramVersionPage
+         * @description One page of a program's versions, newest first.
+         * @example {
+         *       "current_version": 4,
+         *       "items": [
+         *         {
+         *           "change_source": "user",
+         *           "created_at": "2026-12-12T09:30:00Z",
+         *           "reason": "Back to the heavier start",
+         *           "restored_version": 2,
+         *           "version": 4
+         *         },
+         *         {
+         *           "change_source": "engine",
+         *           "created_at": "2026-12-06T19:00:00Z",
+         *           "reason": "Bench press stalled for three sessions",
+         *           "version": 3
+         *         }
+         *       ],
+         *       "next_before": 3,
+         *       "program_id": 3
+         *     }
+         */
+        ProgramVersionPage: {
+            /**
+             * Current Version
+             * @description The program's version now, the newest
+             */
+            current_version: number;
+            /** Items */
+            items: components["schemas"]["ProgramVersionOut"][];
+            /**
+             * Next Before
+             * @description Pass as `before` for the next page; null on the last page
+             */
+            next_before: number | null;
+            /** Program Id */
+            program_id: number;
         };
         /**
          * Progression
          * @enum {string}
          */
         Progression: "double" | "none";
+        /**
+         * ProgressionChanged
+         * @example {
+         *       "after": "none",
+         *       "before": "double",
+         *       "day_index": 0,
+         *       "exercise_id": 20,
+         *       "position": 0,
+         *       "type": "progression_changed"
+         *     }
+         */
+        ProgressionChanged: {
+            after: components["schemas"]["Progression"];
+            before: components["schemas"]["Progression"];
+            /**
+             * Day Index
+             * @description The day's place in the program, from 0
+             */
+            day_index: number;
+            /**
+             * Exercise Id
+             * @description The exercise of the library on both sides
+             */
+            exercise_id: number;
+            /**
+             * Position
+             * @description The exercise's place in the day on the `after` side, from 0
+             */
+            position: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "progression_changed";
+        };
         /**
          * PrsOut
          * @example {
@@ -5205,6 +5833,60 @@ export interface components {
             mode: "invite" | "open" | "closed";
         };
         /**
+         * RepRange
+         * @example {
+         *       "rep_max": 12,
+         *       "rep_min": 8
+         *     }
+         */
+        RepRange: {
+            /** Rep Max */
+            rep_max: number;
+            /** Rep Min */
+            rep_min: number;
+        };
+        /**
+         * RepsChanged
+         * @example {
+         *       "after": {
+         *         "rep_max": 10,
+         *         "rep_min": 6
+         *       },
+         *       "before": {
+         *         "rep_max": 12,
+         *         "rep_min": 8
+         *       },
+         *       "day_index": 0,
+         *       "exercise_id": 20,
+         *       "position": 0,
+         *       "type": "reps_changed"
+         *     }
+         */
+        RepsChanged: {
+            after: components["schemas"]["RepRange"];
+            before: components["schemas"]["RepRange"];
+            /**
+             * Day Index
+             * @description The day's place in the program, from 0
+             */
+            day_index: number;
+            /**
+             * Exercise Id
+             * @description The exercise of the library on both sides
+             */
+            exercise_id: number;
+            /**
+             * Position
+             * @description The exercise's place in the day on the `after` side, from 0
+             */
+            position: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "reps_changed";
+        };
+        /**
          * ResetIn
          * @example {
          *       "password": "a brand new password",
@@ -5232,6 +5914,68 @@ export interface components {
             expires_at: string;
             /** Url */
             url: string;
+        };
+        /**
+         * RestChanged
+         * @example {
+         *       "after": 120,
+         *       "before": 90,
+         *       "day_index": 0,
+         *       "exercise_id": 20,
+         *       "position": 0,
+         *       "type": "rest_changed"
+         *     }
+         */
+        RestChanged: {
+            /**
+             * After
+             * @description Seconds
+             */
+            after: number;
+            /**
+             * Before
+             * @description Seconds
+             */
+            before: number;
+            /**
+             * Day Index
+             * @description The day's place in the program, from 0
+             */
+            day_index: number;
+            /**
+             * Exercise Id
+             * @description The exercise of the library on both sides
+             */
+            exercise_id: number;
+            /**
+             * Position
+             * @description The exercise's place in the day on the `after` side, from 0
+             */
+            position: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "rest_changed";
+        };
+        /**
+         * RevertIn
+         * @example {
+         *       "reason": "Back to the heavier start",
+         *       "version": 2
+         *     }
+         */
+        RevertIn: {
+            /**
+             * Reason
+             * @description Why; stored with the new version
+             */
+            reason?: string | null;
+            /**
+             * Version
+             * @description The version whose content becomes the program's
+             */
+            version: number;
         };
         /**
          * Role
@@ -5483,6 +6227,43 @@ export interface components {
             workout_id: number;
         };
         /**
+         * SetsChanged
+         * @example {
+         *       "after": 4,
+         *       "before": 3,
+         *       "day_index": 0,
+         *       "exercise_id": 20,
+         *       "position": 0,
+         *       "type": "sets_changed"
+         *     }
+         */
+        SetsChanged: {
+            /** After */
+            after: number;
+            /** Before */
+            before: number;
+            /**
+             * Day Index
+             * @description The day's place in the program, from 0
+             */
+            day_index: number;
+            /**
+             * Exercise Id
+             * @description The exercise of the library on both sides
+             */
+            exercise_id: number;
+            /**
+             * Position
+             * @description The exercise's place in the day on the `after` side, from 0
+             */
+            position: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "sets_changed";
+        };
+        /**
          * SettingsOut
          * @description Effective values; `custom` names the ones the user set (the rest follow the defaults).
          * @example {
@@ -5618,6 +6399,76 @@ export interface components {
          * @enum {string}
          */
         SkipReason: "no_link" | "unknown_type" | "not_projected_type" | "no_reps" | "reps_out_of_range" | "weight_out_of_range" | "untracked";
+        /**
+         * SnapshotDay
+         * @description A day of a version; its place is its index in the version's list of days.
+         * @example {
+         *       "exercises": [
+         *         {
+         *           "exercise_id": 20,
+         *           "progression": "double",
+         *           "rep_max": 12,
+         *           "rep_min": 8,
+         *           "rest_seconds": 90,
+         *           "sets": 3,
+         *           "start_weight_kg": 60
+         *         }
+         *       ],
+         *       "name": "Upper A",
+         *       "start_time": "18:00:00",
+         *       "weekday": 0
+         *     }
+         */
+        SnapshotDay: {
+            /**
+             * Exercises
+             * @description In order of position
+             */
+            exercises: components["schemas"]["SnapshotExercise"][];
+            /** Name */
+            name: string;
+            /**
+             * Start Time
+             * @description Local start time; null = the default
+             */
+            start_time: string | null;
+            /**
+             * Weekday
+             * @description 0 = Monday; null = the default spread
+             */
+            weekday: number | null;
+        };
+        /**
+         * SnapshotExercise
+         * @description A planned exercise of a version: the library's exercise and its dose.
+         * @example {
+         *       "exercise_id": 20,
+         *       "progression": "double",
+         *       "rep_max": 12,
+         *       "rep_min": 8,
+         *       "rest_seconds": 90,
+         *       "sets": 3,
+         *       "start_weight_kg": 60
+         *     }
+         */
+        SnapshotExercise: {
+            /** Exercise Id */
+            exercise_id: number;
+            progression: components["schemas"]["Progression"];
+            /** Rep Max */
+            rep_max: number;
+            /** Rep Min */
+            rep_min: number;
+            /** Rest Seconds */
+            rest_seconds: number;
+            /** Sets */
+            sets: number;
+            /**
+             * Start Weight Kg
+             * @description kg; null: no start weight
+             */
+            start_weight_kg: number | null;
+        };
         /**
          * SportGroup
          * @enum {string}
@@ -6403,6 +7254,68 @@ export interface components {
              * @description By week, then muscle; weeks without sets omitted
              */
             items: components["schemas"]["MuscleWeek"][];
+        };
+        /**
+         * WeeksChanged
+         * @example {
+         *       "after": 12,
+         *       "before": 8,
+         *       "type": "weeks_changed"
+         *     }
+         */
+        WeeksChanged: {
+            /** After */
+            after: number;
+            /** Before */
+            before: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "weeks_changed";
+        };
+        /**
+         * WeightChanged
+         * @example {
+         *       "after": 90,
+         *       "before": 100,
+         *       "day_index": 1,
+         *       "exercise_id": 1,
+         *       "position": 0,
+         *       "type": "weight_changed"
+         *     }
+         */
+        WeightChanged: {
+            /**
+             * After
+             * @description Start weight in kg; null: none
+             */
+            after: number | null;
+            /**
+             * Before
+             * @description Start weight in kg; null: none
+             */
+            before: number | null;
+            /**
+             * Day Index
+             * @description The day's place in the program, from 0
+             */
+            day_index: number;
+            /**
+             * Exercise Id
+             * @description The exercise of the library on both sides
+             */
+            exercise_id: number;
+            /**
+             * Position
+             * @description The exercise's place in the day on the `after` side, from 0
+             */
+            position: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "weight_changed";
         };
         /** WindowOut */
         WindowOut: {
@@ -12072,6 +12985,210 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProgramOut"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Unknown program */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "program not found"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    diff_program_versions_v1_training_programs__program_id__diff_get: {
+        parameters: {
+            query: {
+                /** @description The version to start from */
+                from: number;
+                /** @description The version to go to */
+                to: number;
+            };
+            header?: never;
+            path: {
+                program_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramDiffOut"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Unknown program, or no such version of it */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "version not found"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revert_program_v1_training_programs__program_id__revert_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                program_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevertIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramOut"];
+                };
+            };
+            /** @description A planned exercise does not exist */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "unknown exercise ids: [999]"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Unknown program, or no such version of it */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "version not found"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_program_versions_v1_training_programs__program_id__versions_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description Versions below this number: `next_before` of the page before */
+                before?: number | null;
+            };
+            header?: never;
+            path: {
+                program_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramVersionPage"];
                 };
             };
             /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */

@@ -252,7 +252,16 @@ def _body(method: str, path: str, owned: Owned) -> dict[str, Any] | None:
         return {"exercise_id": owned.bench_id}
     if path == "/v1/goals/{goal_id}":  # a valid change, so the answer is the 404, not a 422
         return {"active": False}
+    if path == "/v1/training/programs/{program_id}/revert":  # A's version 1 exists (P9.4)
+        return {"version": 1}
     return {"name": "stolen"} if method == "PATCH" else {}
+
+
+def _params(path: str) -> dict[str, Any] | None:
+    """Required query parameters, so that the answer is the 404, not a 422."""
+    if path == "/v1/training/programs/{program_id}/diff":  # versions A's program has (P9.4)
+        return {"from": 1, "to": 1}
+    return None
 
 
 def _user_routes(spec: dict[str, Any]) -> list[tuple[str, str]]:
@@ -277,7 +286,9 @@ async def test_user_b_gets_404_on_every_one_of_user_a_s_ids(
         for method, template in routes:
             values = _path_values(owned, method, template)
             path = template.format(**values)
-            response = await as_bob.request(method, path, json=_body(method, template, owned))
+            response = await as_bob.request(
+                method, path, json=_body(method, template, owned), params=_params(template)
+            )
             if (method, template) in CREATES_OWN:
                 assert response.status_code in (200, 201), (method, path, response.text)
                 continue

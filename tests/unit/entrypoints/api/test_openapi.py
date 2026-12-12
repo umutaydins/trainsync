@@ -84,6 +84,10 @@ EXAMPLES_KEEP_REQUIRED = (
     "HevySyncOut",
     "HevyWebhookAck",
     "HevyWebhookSecretOut",
+    "ProgramDiffOut",
+    "ProgramOut",
+    "ProgramVersionPage",
+    "RevertIn",
     "WorkoutSummary",
 )
 
@@ -125,6 +129,7 @@ def test_examples_keep_their_required_fields(spec: dict[str, Any]) -> None:
     assert missing == []
     # The nested models were checked through the examples that hold them.
     assert {"HevyImportOut", "HevyBudgetOut", "CircuitOut", "HevyLinkCounts"} <= seen
+    assert {"ProgramDayOut", "PlannedExerciseOut", "ProgramVersionOut", "ExerciseOut"} <= seen
 
 
 def test_the_hevy_webhook_body_examples_are_bodies_the_route_takes(spec: dict[str, Any]) -> None:
@@ -218,6 +223,9 @@ def test_every_endpoint_is_documented(spec: dict[str, Any]) -> None:
         "GET /v1/training/programs/{program_id}",
         "PUT /v1/training/programs/{program_id}",
         "POST /v1/training/programs/{program_id}/activate",
+        "GET /v1/training/programs/{program_id}/versions",
+        "GET /v1/training/programs/{program_id}/diff",
+        "POST /v1/training/programs/{program_id}/revert",
         "GET /v1/training/plates",
         "POST /v1/training/programs/generate",
         "GET /v1/training/prs",

@@ -20,7 +20,9 @@ from trainsync.entrypoints.demo.store import DemoModeRequiredError, reset
 from trainsync.entrypoints.demo.worker import DemoWorkerSettings
 from trainsync.modules.activities.models import Activity
 from trainsync.modules.nutrition.models import FoodLog
-from trainsync.modules.training.models import Exercise, Workout
+from trainsync.modules.training.models import Exercise, Program, ProgramVersion, Workout
+from trainsync.modules.training.program_snapshot import ProgramSnapshot, snapshot_of
+from trainsync.modules.training.repository import ProgramRepository
 
 NOW = datetime(2026, 10, 18, 9, 30, tzinfo=UTC)
 KEY = {"X-API-Key": "test-api-key"}
@@ -68,6 +70,29 @@ async def test_reset_wipes_and_seeds_the_same_data_twice(
     assert await _count(sessionmaker, Exercise) == library
 
 
+async def test_the_demo_program_has_its_first_version_and_its_workouts_follow_it(
+    demo_settings: Settings, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    """P9.4: the seed writes its program through `ProgramRepository.add`."""
+    summary = await reset(demo_settings, sessionmaker, lambda: NOW)
+    async with sessionmaker() as session:
+        program = (await session.scalars(select(Program))).one()
+        versions = list(await session.scalars(select(ProgramVersion)))
+        tree = await ProgramRepository(session, program.user_id).tree(program.id)
+        workouts = list(await session.scalars(select(Workout)))
+    assert tree is not None
+    assert program.current_version == 1
+    assert [(v.user_id, v.program_id, v.version, v.change_source) for v in versions] == [
+        (program.user_id, program.id, 1, "user")
+    ]
+    assert ProgramSnapshot.model_validate(versions[0].snapshot) == snapshot_of(
+        tree.program, tree.days
+    )
+    assert len(tree.days) == 4
+    assert len(workouts) == summary.workouts > 0
+    assert {w.program_version_id for w in workouts} == {versions[0].id}
+
+
 @pytest.fixture
 async def demo_api(
     demo_settings: Settings, sessionmaker: async_sessionmaker[AsyncSession]
@@ -90,6 +115,7 @@ async def test_the_demo_api_serves_the_seed_and_refuses_writes(
     assert len(workouts["items"]) > 0
     active = await demo_api.get("/v1/training/programs/active", headers=KEY)
     assert active.json()["name"] == "Upper/Lower 4-day"
+    assert active.json()["version"] == 1
     checkins = await demo_api.get(
         "/v1/checkins", params={"from": "2026-10-01", "to": "2026-10-17"}, headers=KEY
     )

@@ -29,6 +29,7 @@ TABLES = {
     "programs",
     "program_days",
     "program_exercises",
+    "program_versions",
     "workouts",
     "workout_sets",
     "body_measurements",

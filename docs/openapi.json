@@ -815,6 +815,16 @@
         "title": "Change",
         "type": "object"
       },
+      "ChangeSource": {
+        "description": "Who made a program version (P9.4, ADR 0043).",
+        "enum": [
+          "user",
+          "engine",
+          "llm"
+        ],
+        "title": "ChangeSource",
+        "type": "string"
+      },
       "ChatOwner": {
         "description": "Who a linked chat belongs to and how the bot should speak to them.",
         "examples": [
@@ -1450,6 +1460,53 @@
         "title": "CurrentRecord",
         "type": "object"
       },
+      "DayAdded": {
+        "description": "A place only on the `after` side; its exercises have no entries of their own.",
+        "examples": [
+          {
+            "day": {
+              "exercises": [
+                {
+                  "exercise_id": 1,
+                  "progression": "double",
+                  "rep_max": 12,
+                  "rep_min": 8,
+                  "rest_seconds": 90,
+                  "sets": 3,
+                  "start_weight_kg": 100.0
+                }
+              ],
+              "name": "Lower B",
+              "start_time": "07:30:00",
+              "weekday": 4
+            },
+            "day_index": 2,
+            "type": "day_added"
+          }
+        ],
+        "properties": {
+          "day": {
+            "$ref": "#/components/schemas/SnapshotDay"
+          },
+          "day_index": {
+            "description": "The day's place in the program, from 0",
+            "title": "Day Index",
+            "type": "integer"
+          },
+          "type": {
+            "const": "day_added",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "day_index",
+          "day"
+        ],
+        "title": "DayAdded",
+        "type": "object"
+      },
       "DayLog": {
         "examples": [
           {
@@ -1496,6 +1553,175 @@
           "entries"
         ],
         "title": "DayLog",
+        "type": "object"
+      },
+      "DayRemoved": {
+        "description": "A place only on the `before` side; its exercises have no entries of their own.",
+        "examples": [
+          {
+            "day": {
+              "exercises": [
+                {
+                  "exercise_id": 1,
+                  "progression": "double",
+                  "rep_max": 12,
+                  "rep_min": 8,
+                  "rest_seconds": 90,
+                  "sets": 3,
+                  "start_weight_kg": 100.0
+                }
+              ],
+              "name": "Lower B",
+              "start_time": "07:30:00",
+              "weekday": 4
+            },
+            "day_index": 2,
+            "type": "day_removed"
+          }
+        ],
+        "properties": {
+          "day": {
+            "$ref": "#/components/schemas/SnapshotDay"
+          },
+          "day_index": {
+            "description": "The day's place in the program, from 0",
+            "title": "Day Index",
+            "type": "integer"
+          },
+          "type": {
+            "const": "day_removed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "day_index",
+          "day"
+        ],
+        "title": "DayRemoved",
+        "type": "object"
+      },
+      "DayRenamed": {
+        "examples": [
+          {
+            "after": "Push",
+            "before": "Upper A",
+            "day_index": 0,
+            "type": "day_renamed"
+          }
+        ],
+        "properties": {
+          "after": {
+            "title": "After",
+            "type": "string"
+          },
+          "before": {
+            "title": "Before",
+            "type": "string"
+          },
+          "day_index": {
+            "description": "The day's place in the program, from 0",
+            "title": "Day Index",
+            "type": "integer"
+          },
+          "type": {
+            "const": "day_renamed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "day_index",
+          "before",
+          "after"
+        ],
+        "title": "DayRenamed",
+        "type": "object"
+      },
+      "DayRescheduled": {
+        "examples": [
+          {
+            "after": {
+              "start_time": "07:30:00",
+              "weekday": 1
+            },
+            "before": {
+              "start_time": "18:00:00",
+              "weekday": 0
+            },
+            "day_index": 0,
+            "type": "day_rescheduled"
+          }
+        ],
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/DaySchedule"
+          },
+          "before": {
+            "$ref": "#/components/schemas/DaySchedule"
+          },
+          "day_index": {
+            "description": "The day's place in the program, from 0",
+            "title": "Day Index",
+            "type": "integer"
+          },
+          "type": {
+            "const": "day_rescheduled",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "day_index",
+          "before",
+          "after"
+        ],
+        "title": "DayRescheduled",
+        "type": "object"
+      },
+      "DaySchedule": {
+        "description": "When the coach expects a day (ADR 0030).",
+        "examples": [
+          {
+            "start_time": "18:00:00",
+            "weekday": 0
+          }
+        ],
+        "properties": {
+          "start_time": {
+            "anyOf": [
+              {
+                "format": "time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Local start time; null = the default",
+            "title": "Start Time"
+          },
+          "weekday": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "0 = Monday; null = the default spread",
+            "title": "Weekday"
+          }
+        },
+        "required": [
+          "weekday",
+          "start_time"
+        ],
+        "title": "DaySchedule",
         "type": "object"
       },
       "DaySummary": {
@@ -1927,6 +2153,52 @@
         "title": "EstimateGap",
         "type": "string"
       },
+      "ExerciseAdded": {
+        "examples": [
+          {
+            "day_index": 0,
+            "exercise": {
+              "exercise_id": 20,
+              "progression": "double",
+              "rep_max": 12,
+              "rep_min": 8,
+              "rest_seconds": 90,
+              "sets": 3,
+              "start_weight_kg": 60.0
+            },
+            "position": 2,
+            "type": "exercise_added"
+          }
+        ],
+        "properties": {
+          "day_index": {
+            "description": "The day's place in the program, from 0",
+            "title": "Day Index",
+            "type": "integer"
+          },
+          "exercise": {
+            "$ref": "#/components/schemas/SnapshotExercise"
+          },
+          "position": {
+            "description": "The exercise's place in the day on the `after` side, from 0",
+            "title": "Position",
+            "type": "integer"
+          },
+          "type": {
+            "const": "exercise_added",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "day_index",
+          "position",
+          "exercise"
+        ],
+        "title": "ExerciseAdded",
+        "type": "object"
+      },
       "ExerciseCreate": {
         "examples": [
           {
@@ -2179,6 +2451,112 @@
         "title": "ExerciseProgressOut",
         "type": "object"
       },
+      "ExerciseRemoved": {
+        "examples": [
+          {
+            "day_index": 0,
+            "exercise": {
+              "exercise_id": 20,
+              "progression": "double",
+              "rep_max": 12,
+              "rep_min": 8,
+              "rest_seconds": 90,
+              "sets": 3,
+              "start_weight_kg": 60.0
+            },
+            "position": 1,
+            "type": "exercise_removed"
+          }
+        ],
+        "properties": {
+          "day_index": {
+            "description": "The day's place in the program, from 0",
+            "title": "Day Index",
+            "type": "integer"
+          },
+          "exercise": {
+            "$ref": "#/components/schemas/SnapshotExercise"
+          },
+          "position": {
+            "description": "The exercise's place in the day on the `before` side",
+            "title": "Position",
+            "type": "integer"
+          },
+          "type": {
+            "const": "exercise_removed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "day_index",
+          "position",
+          "exercise"
+        ],
+        "title": "ExerciseRemoved",
+        "type": "object"
+      },
+      "ExerciseSwapped": {
+        "description": "One exercise put in for another at a place; `after` carries its whole dose.",
+        "examples": [
+          {
+            "after": {
+              "exercise_id": 22,
+              "progression": "double",
+              "rep_max": 8,
+              "rep_min": 6,
+              "rest_seconds": 120,
+              "sets": 4,
+              "start_weight_kg": 50.0
+            },
+            "before": {
+              "exercise_id": 20,
+              "progression": "double",
+              "rep_max": 12,
+              "rep_min": 8,
+              "rest_seconds": 90,
+              "sets": 3,
+              "start_weight_kg": 60.0
+            },
+            "day_index": 0,
+            "position": 0,
+            "type": "exercise_swapped"
+          }
+        ],
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/SnapshotExercise"
+          },
+          "before": {
+            "$ref": "#/components/schemas/SnapshotExercise"
+          },
+          "day_index": {
+            "description": "The day's place in the program, from 0",
+            "title": "Day Index",
+            "type": "integer"
+          },
+          "position": {
+            "description": "The exercise's place in the day on the `after` side, from 0",
+            "title": "Position",
+            "type": "integer"
+          },
+          "type": {
+            "const": "exercise_swapped",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "day_index",
+          "position",
+          "before",
+          "after"
+        ],
+        "title": "ExerciseSwapped",
+        "type": "object"
+      },
       "ExerciseUpdate": {
         "description": "Only the fields that are sent change; the slug stays.",
         "examples": [
@@ -2246,6 +2624,59 @@
           }
         },
         "title": "ExerciseUpdate",
+        "type": "object"
+      },
+      "ExercisesReordered": {
+        "description": "The exercises paired across both sides stand in another order.",
+        "examples": [
+          {
+            "after": [
+              1,
+              20
+            ],
+            "before": [
+              20,
+              1
+            ],
+            "day_index": 0,
+            "type": "exercises_reordered"
+          }
+        ],
+        "properties": {
+          "after": {
+            "description": "The same ids in `after`'s order",
+            "items": {
+              "type": "integer"
+            },
+            "title": "After",
+            "type": "array"
+          },
+          "before": {
+            "description": "The paired exercise ids in `before`'s order",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Before",
+            "type": "array"
+          },
+          "day_index": {
+            "description": "The day's place in the program, from 0",
+            "title": "Day Index",
+            "type": "integer"
+          },
+          "type": {
+            "const": "exercises_reordered",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "day_index",
+          "before",
+          "after"
+        ],
+        "title": "ExercisesReordered",
         "type": "object"
       },
       "FoodGroup": {
@@ -2845,6 +3276,35 @@
           "goal"
         ],
         "title": "GenerateIn",
+        "type": "object"
+      },
+      "GoalChanged": {
+        "examples": [
+          {
+            "after": "strength",
+            "before": "hypertrophy",
+            "type": "goal_changed"
+          }
+        ],
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/ProgramGoal"
+          },
+          "before": {
+            "$ref": "#/components/schemas/ProgramGoal"
+          },
+          "type": {
+            "const": "goal_changed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "before",
+          "after"
+        ],
+        "title": "GoalChanged",
         "type": "object"
       },
       "GoalIn": {
@@ -6256,6 +6716,200 @@
         "title": "ProgramDayOut",
         "type": "object"
       },
+      "ProgramDiffOut": {
+        "description": "`before` in an entry is version `from_version`'s value, `after` version `to_version`'s.",
+        "examples": [
+          {
+            "changes": [
+              {
+                "after": {
+                  "exercise_id": 22,
+                  "progression": "double",
+                  "rep_max": 8,
+                  "rep_min": 6,
+                  "rest_seconds": 120,
+                  "sets": 4,
+                  "start_weight_kg": 50.0
+                },
+                "before": {
+                  "exercise_id": 20,
+                  "progression": "double",
+                  "rep_max": 12,
+                  "rep_min": 8,
+                  "rest_seconds": 90,
+                  "sets": 3,
+                  "start_weight_kg": 60.0
+                },
+                "day_index": 0,
+                "position": 0,
+                "type": "exercise_swapped"
+              },
+              {
+                "after": 90.0,
+                "before": 100.0,
+                "day_index": 1,
+                "exercise_id": 1,
+                "position": 0,
+                "type": "weight_changed"
+              }
+            ],
+            "exercises": [
+              {
+                "equipment": "barbell",
+                "id": 1,
+                "is_custom": false,
+                "movement_pattern": "squat",
+                "name": "Back Squat",
+                "primary_muscle": "quads",
+                "secondary_muscles": [
+                  "glutes",
+                  "hamstrings",
+                  "core"
+                ],
+                "slug": "back-squat"
+              },
+              {
+                "equipment": "barbell",
+                "id": 20,
+                "is_custom": false,
+                "movement_pattern": "horizontal_push",
+                "name": "Bench Press",
+                "primary_muscle": "chest",
+                "secondary_muscles": [
+                  "triceps",
+                  "shoulders"
+                ],
+                "slug": "bench-press"
+              },
+              {
+                "equipment": "dumbbell",
+                "id": 22,
+                "is_custom": false,
+                "movement_pattern": "horizontal_push",
+                "name": "Dumbbell Bench Press",
+                "primary_muscle": "chest",
+                "secondary_muscles": [
+                  "triceps",
+                  "shoulders"
+                ],
+                "slug": "dumbbell-bench-press"
+              }
+            ],
+            "from_version": 2,
+            "program_id": 3,
+            "to_version": 3
+          }
+        ],
+        "properties": {
+          "changes": {
+            "description": "What changed, in order: the program, then each day by place (ADR 0043)",
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "day_added": "#/components/schemas/DayAdded",
+                  "day_removed": "#/components/schemas/DayRemoved",
+                  "day_renamed": "#/components/schemas/DayRenamed",
+                  "day_rescheduled": "#/components/schemas/DayRescheduled",
+                  "exercise_added": "#/components/schemas/ExerciseAdded",
+                  "exercise_removed": "#/components/schemas/ExerciseRemoved",
+                  "exercise_swapped": "#/components/schemas/ExerciseSwapped",
+                  "exercises_reordered": "#/components/schemas/ExercisesReordered",
+                  "goal_changed": "#/components/schemas/GoalChanged",
+                  "program_renamed": "#/components/schemas/ProgramRenamed",
+                  "progression_changed": "#/components/schemas/ProgressionChanged",
+                  "reps_changed": "#/components/schemas/RepsChanged",
+                  "rest_changed": "#/components/schemas/RestChanged",
+                  "sets_changed": "#/components/schemas/SetsChanged",
+                  "weeks_changed": "#/components/schemas/WeeksChanged",
+                  "weight_changed": "#/components/schemas/WeightChanged"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/ProgramRenamed"
+                },
+                {
+                  "$ref": "#/components/schemas/GoalChanged"
+                },
+                {
+                  "$ref": "#/components/schemas/WeeksChanged"
+                },
+                {
+                  "$ref": "#/components/schemas/DayAdded"
+                },
+                {
+                  "$ref": "#/components/schemas/DayRemoved"
+                },
+                {
+                  "$ref": "#/components/schemas/DayRenamed"
+                },
+                {
+                  "$ref": "#/components/schemas/DayRescheduled"
+                },
+                {
+                  "$ref": "#/components/schemas/ExerciseAdded"
+                },
+                {
+                  "$ref": "#/components/schemas/ExerciseRemoved"
+                },
+                {
+                  "$ref": "#/components/schemas/ExerciseSwapped"
+                },
+                {
+                  "$ref": "#/components/schemas/ExercisesReordered"
+                },
+                {
+                  "$ref": "#/components/schemas/SetsChanged"
+                },
+                {
+                  "$ref": "#/components/schemas/RepsChanged"
+                },
+                {
+                  "$ref": "#/components/schemas/RestChanged"
+                },
+                {
+                  "$ref": "#/components/schemas/WeightChanged"
+                },
+                {
+                  "$ref": "#/components/schemas/ProgressionChanged"
+                }
+              ]
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "exercises": {
+            "description": "Every exercise the changes name, by id, so they can be shown by name",
+            "items": {
+              "$ref": "#/components/schemas/ExerciseOut"
+            },
+            "title": "Exercises",
+            "type": "array"
+          },
+          "from_version": {
+            "title": "From Version",
+            "type": "integer"
+          },
+          "program_id": {
+            "title": "Program Id",
+            "type": "integer"
+          },
+          "to_version": {
+            "title": "To Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "program_id",
+          "from_version",
+          "to_version",
+          "changes",
+          "exercises"
+        ],
+        "title": "ProgramDiffOut",
+        "type": "object"
+      },
       "ProgramGoal": {
         "enum": [
           "strength",
@@ -6424,6 +7078,7 @@
                 "goal": "hypertrophy",
                 "id": 3,
                 "name": "Upper/Lower",
+                "version": 3,
                 "weeks": 8
               }
             ]
@@ -6487,6 +7142,7 @@
             "goal": "hypertrophy",
             "id": 3,
             "name": "Upper/Lower",
+            "version": 3,
             "weeks": 8
           }
         ],
@@ -6521,6 +7177,11 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "version": {
+            "description": "The program's current version: each change of its content is the next one (`GET /v1/training/programs/{program_id}/versions`)",
+            "title": "Version",
+            "type": "integer"
           },
           "weeks": {
             "title": "Weeks",
@@ -6619,6 +7280,37 @@
         "title": "ProgramPreview",
         "type": "object"
       },
+      "ProgramRenamed": {
+        "examples": [
+          {
+            "after": "Upper/Lower, heavy",
+            "before": "Upper/Lower",
+            "type": "program_renamed"
+          }
+        ],
+        "properties": {
+          "after": {
+            "title": "After",
+            "type": "string"
+          },
+          "before": {
+            "title": "Before",
+            "type": "string"
+          },
+          "type": {
+            "const": "program_renamed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "before",
+          "after"
+        ],
+        "title": "ProgramRenamed",
+        "type": "object"
+      },
       "ProgramSummary": {
         "examples": [
           {
@@ -6628,6 +7320,7 @@
             "goal": "hypertrophy",
             "id": 3,
             "name": "Upper/Lower",
+            "version": 3,
             "weeks": 8
           }
         ],
@@ -6656,6 +7349,11 @@
             "title": "Name",
             "type": "string"
           },
+          "version": {
+            "description": "The program's current version: each change of its content is the next one (`GET /v1/training/programs/{program_id}/versions`)",
+            "title": "Version",
+            "type": "integer"
+          },
           "weeks": {
             "title": "Weeks",
             "type": "integer"
@@ -6673,6 +7371,127 @@
         "title": "ProgramSummary",
         "type": "object"
       },
+      "ProgramVersionOut": {
+        "examples": [
+          {
+            "change_source": "user",
+            "created_at": "2026-12-12T09:30:00Z",
+            "reason": "Back to the heavier start",
+            "restored_version": 2,
+            "version": 4
+          }
+        ],
+        "properties": {
+          "change_source": {
+            "$ref": "#/components/schemas/ChangeSource",
+            "description": "Who made it: `user` (created, edited or reverted the program). `engine` and `llm` are kept for approved proposals of the adaptive engine and of the assistant, which nothing makes yet"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why, as given with the change",
+            "title": "Reason"
+          },
+          "restored_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A revert: the version whose content it restored",
+            "title": "Restored Version"
+          },
+          "version": {
+            "description": "Its number: 1 for the program as created, then one up",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "change_source",
+          "created_at"
+        ],
+        "title": "ProgramVersionOut",
+        "type": "object"
+      },
+      "ProgramVersionPage": {
+        "description": "One page of a program's versions, newest first.",
+        "examples": [
+          {
+            "current_version": 4,
+            "items": [
+              {
+                "change_source": "user",
+                "created_at": "2026-12-12T09:30:00Z",
+                "reason": "Back to the heavier start",
+                "restored_version": 2,
+                "version": 4
+              },
+              {
+                "change_source": "engine",
+                "created_at": "2026-12-06T19:00:00Z",
+                "reason": "Bench press stalled for three sessions",
+                "version": 3
+              }
+            ],
+            "next_before": 3,
+            "program_id": 3
+          }
+        ],
+        "properties": {
+          "current_version": {
+            "description": "The program's version now, the newest",
+            "title": "Current Version",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProgramVersionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass as `before` for the next page; null on the last page",
+            "title": "Next Before"
+          },
+          "program_id": {
+            "title": "Program Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "program_id",
+          "current_version",
+          "items",
+          "next_before"
+        ],
+        "title": "ProgramVersionPage",
+        "type": "object"
+      },
       "Progression": {
         "enum": [
           "double",
@@ -6680,6 +7499,56 @@
         ],
         "title": "Progression",
         "type": "string"
+      },
+      "ProgressionChanged": {
+        "examples": [
+          {
+            "after": "none",
+            "before": "double",
+            "day_index": 0,
+            "exercise_id": 20,
+            "position": 0,
+            "type": "progression_changed"
+          }
+        ],
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/Progression"
+          },
+          "before": {
+            "$ref": "#/components/schemas/Progression"
+          },
+          "day_index": {
+            "description": "The day's place in the program, from 0",
+            "title": "Day Index",
+            "type": "integer"
+          },
+          "exercise_id": {
+            "description": "The exercise of the library on both sides",
+            "title": "Exercise Id",
+            "type": "integer"
+          },
+          "position": {
+            "description": "The exercise's place in the day on the `after` side, from 0",
+            "title": "Position",
+            "type": "integer"
+          },
+          "type": {
+            "const": "progression_changed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "day_index",
+          "position",
+          "exercise_id",
+          "before",
+          "after"
+        ],
+        "title": "ProgressionChanged",
+        "type": "object"
       },
       "PrsOut": {
         "examples": [
@@ -7109,6 +7978,86 @@
         "title": "RegistrationOut",
         "type": "object"
       },
+      "RepRange": {
+        "examples": [
+          {
+            "rep_max": 12,
+            "rep_min": 8
+          }
+        ],
+        "properties": {
+          "rep_max": {
+            "title": "Rep Max",
+            "type": "integer"
+          },
+          "rep_min": {
+            "title": "Rep Min",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rep_min",
+          "rep_max"
+        ],
+        "title": "RepRange",
+        "type": "object"
+      },
+      "RepsChanged": {
+        "examples": [
+          {
+            "after": {
+              "rep_max": 10,
+              "rep_min": 6
+            },
+            "before": {
+              "rep_max": 12,
+              "rep_min": 8
+            },
+            "day_index": 0,
+            "exercise_id": 20,
+            "position": 0,
+            "type": "reps_changed"
+          }
+        ],
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/RepRange"
+          },
+          "before": {
+            "$ref": "#/components/schemas/RepRange"
+          },
+          "day_index": {
+            "description": "The day's place in the program, from 0",
+            "title": "Day Index",
+            "type": "integer"
+          },
+          "exercise_id": {
+            "description": "The exercise of the library on both sides",
+            "title": "Exercise Id",
+            "type": "integer"
+          },
+          "position": {
+            "description": "The exercise's place in the day on the `after` side, from 0",
+            "title": "Position",
+            "type": "integer"
+          },
+          "type": {
+            "const": "reps_changed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "day_index",
+          "position",
+          "exercise_id",
+          "before",
+          "after"
+        ],
+        "title": "RepsChanged",
+        "type": "object"
+      },
       "ResetIn": {
         "examples": [
           {
@@ -7160,6 +8109,95 @@
           "expires_at"
         ],
         "title": "ResetLinkOut",
+        "type": "object"
+      },
+      "RestChanged": {
+        "examples": [
+          {
+            "after": 120,
+            "before": 90,
+            "day_index": 0,
+            "exercise_id": 20,
+            "position": 0,
+            "type": "rest_changed"
+          }
+        ],
+        "properties": {
+          "after": {
+            "description": "Seconds",
+            "title": "After",
+            "type": "integer"
+          },
+          "before": {
+            "description": "Seconds",
+            "title": "Before",
+            "type": "integer"
+          },
+          "day_index": {
+            "description": "The day's place in the program, from 0",
+            "title": "Day Index",
+            "type": "integer"
+          },
+          "exercise_id": {
+            "description": "The exercise of the library on both sides",
+            "title": "Exercise Id",
+            "type": "integer"
+          },
+          "position": {
+            "description": "The exercise's place in the day on the `after` side, from 0",
+            "title": "Position",
+            "type": "integer"
+          },
+          "type": {
+            "const": "rest_changed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "day_index",
+          "position",
+          "exercise_id",
+          "before",
+          "after"
+        ],
+        "title": "RestChanged",
+        "type": "object"
+      },
+      "RevertIn": {
+        "examples": [
+          {
+            "reason": "Back to the heavier start",
+            "version": 2
+          }
+        ],
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why; stored with the new version",
+            "title": "Reason"
+          },
+          "version": {
+            "description": "The version whose content becomes the program's",
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "RevertIn",
         "type": "object"
       },
       "Role": {
@@ -7678,6 +8716,58 @@
         "title": "SetOut",
         "type": "object"
       },
+      "SetsChanged": {
+        "examples": [
+          {
+            "after": 4,
+            "before": 3,
+            "day_index": 0,
+            "exercise_id": 20,
+            "position": 0,
+            "type": "sets_changed"
+          }
+        ],
+        "properties": {
+          "after": {
+            "title": "After",
+            "type": "integer"
+          },
+          "before": {
+            "title": "Before",
+            "type": "integer"
+          },
+          "day_index": {
+            "description": "The day's place in the program, from 0",
+            "title": "Day Index",
+            "type": "integer"
+          },
+          "exercise_id": {
+            "description": "The exercise of the library on both sides",
+            "title": "Exercise Id",
+            "type": "integer"
+          },
+          "position": {
+            "description": "The exercise's place in the day on the `after` side, from 0",
+            "title": "Position",
+            "type": "integer"
+          },
+          "type": {
+            "const": "sets_changed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "day_index",
+          "position",
+          "exercise_id",
+          "before",
+          "after"
+        ],
+        "title": "SetsChanged",
+        "type": "object"
+      },
       "SettingsOut": {
         "description": "Effective values; `custom` names the ones the user set (the rest follow the defaults).",
         "examples": [
@@ -8012,6 +9102,136 @@
         ],
         "title": "SkipReason",
         "type": "string"
+      },
+      "SnapshotDay": {
+        "description": "A day of a version; its place is its index in the version's list of days.",
+        "examples": [
+          {
+            "exercises": [
+              {
+                "exercise_id": 20,
+                "progression": "double",
+                "rep_max": 12,
+                "rep_min": 8,
+                "rest_seconds": 90,
+                "sets": 3,
+                "start_weight_kg": 60.0
+              }
+            ],
+            "name": "Upper A",
+            "start_time": "18:00:00",
+            "weekday": 0
+          }
+        ],
+        "properties": {
+          "exercises": {
+            "description": "In order of position",
+            "items": {
+              "$ref": "#/components/schemas/SnapshotExercise"
+            },
+            "title": "Exercises",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "start_time": {
+            "anyOf": [
+              {
+                "format": "time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Local start time; null = the default",
+            "title": "Start Time"
+          },
+          "weekday": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "0 = Monday; null = the default spread",
+            "title": "Weekday"
+          }
+        },
+        "required": [
+          "name",
+          "weekday",
+          "start_time",
+          "exercises"
+        ],
+        "title": "SnapshotDay",
+        "type": "object"
+      },
+      "SnapshotExercise": {
+        "description": "A planned exercise of a version: the library's exercise and its dose.",
+        "examples": [
+          {
+            "exercise_id": 20,
+            "progression": "double",
+            "rep_max": 12,
+            "rep_min": 8,
+            "rest_seconds": 90,
+            "sets": 3,
+            "start_weight_kg": 60.0
+          }
+        ],
+        "properties": {
+          "exercise_id": {
+            "title": "Exercise Id",
+            "type": "integer"
+          },
+          "progression": {
+            "$ref": "#/components/schemas/Progression"
+          },
+          "rep_max": {
+            "title": "Rep Max",
+            "type": "integer"
+          },
+          "rep_min": {
+            "title": "Rep Min",
+            "type": "integer"
+          },
+          "rest_seconds": {
+            "title": "Rest Seconds",
+            "type": "integer"
+          },
+          "sets": {
+            "title": "Sets",
+            "type": "integer"
+          },
+          "start_weight_kg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "kg; null: no start weight",
+            "title": "Start Weight Kg"
+          }
+        },
+        "required": [
+          "exercise_id",
+          "sets",
+          "rep_min",
+          "rep_max",
+          "rest_seconds",
+          "start_weight_kg",
+          "progression"
+        ],
+        "title": "SnapshotExercise",
+        "type": "object"
       },
       "SportGroup": {
         "enum": [
@@ -9285,6 +10505,105 @@
           "items"
         ],
         "title": "WeeklyVolume",
+        "type": "object"
+      },
+      "WeeksChanged": {
+        "examples": [
+          {
+            "after": 12,
+            "before": 8,
+            "type": "weeks_changed"
+          }
+        ],
+        "properties": {
+          "after": {
+            "title": "After",
+            "type": "integer"
+          },
+          "before": {
+            "title": "Before",
+            "type": "integer"
+          },
+          "type": {
+            "const": "weeks_changed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "before",
+          "after"
+        ],
+        "title": "WeeksChanged",
+        "type": "object"
+      },
+      "WeightChanged": {
+        "examples": [
+          {
+            "after": 90.0,
+            "before": 100.0,
+            "day_index": 1,
+            "exercise_id": 1,
+            "position": 0,
+            "type": "weight_changed"
+          }
+        ],
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Start weight in kg; null: none",
+            "title": "After"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Start weight in kg; null: none",
+            "title": "Before"
+          },
+          "day_index": {
+            "description": "The day's place in the program, from 0",
+            "title": "Day Index",
+            "type": "integer"
+          },
+          "exercise_id": {
+            "description": "The exercise of the library on both sides",
+            "title": "Exercise Id",
+            "type": "integer"
+          },
+          "position": {
+            "description": "The exercise's place in the day on the `after` side, from 0",
+            "title": "Position",
+            "type": "integer"
+          },
+          "type": {
+            "const": "weight_changed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "day_index",
+          "position",
+          "exercise_id",
+          "before",
+          "after"
+        ],
+        "title": "WeightChanged",
         "type": "object"
       },
       "WindowOut": {
@@ -16688,7 +18007,7 @@
     },
     "/v1/training/programs/{program_id}": {
       "delete": {
-        "description": "Deletes the program and its days; logged workouts stay.",
+        "description": "Deletes the program, its days and its versions; logged workouts stay.",
         "operationId": "delete_program_v1_training_programs__program_id__delete",
         "parameters": [
           {
@@ -16986,6 +18305,312 @@
           }
         ],
         "summary": "Activate a program",
+        "tags": [
+          "training"
+        ]
+      }
+    },
+    "/v1/training/programs/{program_id}/diff": {
+      "get": {
+        "description": "What changed from version `from` to version `to`, as a typed list: the program's name, goal and weeks, then each day by its place, with its exercises (ADR 0043). `from` equal to `to` gives no changes; `from` above `to` reads the change backwards. `exercises` holds every exercise the changes name.",
+        "operationId": "diff_program_versions_v1_training_programs__program_id__diff_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "program_id",
+            "required": true,
+            "schema": {
+              "examples": [
+                3
+              ],
+              "title": "Program Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The version to start from",
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "description": "The version to start from",
+              "examples": [
+                2
+              ],
+              "minimum": 1,
+              "title": "From",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The version to go to",
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "schema": {
+              "description": "The version to go to",
+              "examples": [
+                3
+              ],
+              "minimum": 1,
+              "title": "To",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgramDiffOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "version not found"
+                }
+              }
+            },
+            "description": "Unknown program, or no such version of it"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Compare two versions of a program",
+        "tags": [
+          "training"
+        ]
+      }
+    },
+    "/v1/training/programs/{program_id}/revert": {
+      "post": {
+        "description": "The content of the given version becomes the program's content as a new version, which records the number it restored: the history only grows. Workouts keep their link to the day at the same place; the link to a removed day becomes null. When the content already equals that version's, nothing is written and the answer holds the current version.",
+        "operationId": "revert_program_v1_training_programs__program_id__revert_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "program_id",
+            "required": true,
+            "schema": {
+              "examples": [
+                3
+              ],
+              "title": "Program Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevertIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgramOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "unknown exercise ids: [999]"
+                }
+              }
+            },
+            "description": "A planned exercise does not exist"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "version not found"
+                }
+              }
+            },
+            "description": "Unknown program, or no such version of it"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Revert a program to an earlier version",
+        "tags": [
+          "training"
+        ]
+      }
+    },
+    "/v1/training/programs/{program_id}/versions": {
+      "get": {
+        "description": "Every version of the program, newest first, keyset-paginated by number: pass `next_before` back as `before`. Each change of the program's content is one version: its creation, an edit that changed something, a revert (ADR 0043).",
+        "operationId": "list_program_versions_v1_training_programs__program_id__versions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "program_id",
+            "required": true,
+            "schema": {
+              "examples": [
+                3
+              ],
+              "title": "Program Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Versions below this number: `next_before` of the page before",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Versions below this number: `next_before` of the page before",
+              "examples": [
+                3
+              ],
+              "title": "Before"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgramVersionPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "program not found"
+                }
+              }
+            },
+            "description": "Unknown program"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "List a program's versions",
         "tags": [
           "training"
         ]

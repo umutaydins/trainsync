@@ -27,6 +27,7 @@ from trainsync.modules.training.models import (
     Workout,
     WorkoutSet,
 )
+from trainsync.modules.training.repository import ProgramRepository
 
 _ids = itertools.count(700_000)
 
@@ -171,9 +172,24 @@ class Seeder:
     async def program(
         self, created: datetime, days: list[tuple[int | None, list[tuple[str, int]]]]
     ) -> list[int]:
-        """An active program: per day its weekday (or None) and (exercise slug, sets)."""
+        """An active program: per day its weekday (or None) and (exercise slug, sets). Through
+        `ProgramRepository.add`, so it has its version 1 (ADR 0043)."""
+        rows: list[tuple[ProgramDay, list[ProgramExercise]]] = []
+        for index, (weekday, exercises) in enumerate(days):
+            planned = [
+                ProgramExercise(
+                    exercise_id=await self.exercise_id(slug),
+                    sets=sets,
+                    rep_min=5,
+                    rep_max=8,
+                    rest_seconds=120,
+                )
+                for slug, sets in exercises
+            ]
+            rows.append(
+                (ProgramDay(day_index=index, name=f"Day {index + 1}", weekday=weekday), planned)
+            )
         program = Program(
-            user_id=self.user_id,
             name="Plan",
             goal="strength",
             days_per_week=len(days),
@@ -181,34 +197,8 @@ class Seeder:
             active=True,
             created_at=created,
         )
-        self.session.add(program)
-        await self.session.flush()
-        day_ids: list[int] = []
-        for index, (weekday, exercises) in enumerate(days):
-            day = ProgramDay(
-                user_id=self.user_id,
-                program_id=program.id,
-                day_index=index,
-                name=f"Day {index + 1}",
-                weekday=weekday,
-            )
-            self.session.add(day)
-            await self.session.flush()
-            day_ids.append(day.id)
-            for position, (slug, sets) in enumerate(exercises):
-                self.session.add(
-                    ProgramExercise(
-                        user_id=self.user_id,
-                        program_day_id=day.id,
-                        exercise_id=await self.exercise_id(slug),
-                        position=position,
-                        sets=sets,
-                        rep_min=5,
-                        rep_max=8,
-                        rest_seconds=120,
-                    )
-                )
-        return day_ids
+        await ProgramRepository(self.session, self.user_id).add(program, rows)
+        return [day.id for day, _ in rows]
 
     def weight(self, day: date, kg: float) -> None:
         kind, source = MeasurementKind.WEIGHT, MeasurementSource.MANUAL

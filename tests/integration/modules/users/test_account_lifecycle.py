@@ -1,5 +1,6 @@
 """P8.6, ADR 0037: the data export and account deletion (soft delete now, purge in the worker)."""
 
+import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -22,7 +23,7 @@ from trainsync.core.settings import Settings
 from trainsync.entrypoints.api.app import create_app
 from trainsync.modules.activities.repository import ActivityRepository
 from trainsync.modules.hevy.models import LinkOrigin
-from trainsync.modules.training.models import Equipment, Muscle
+from trainsync.modules.training.models import Equipment, Muscle, ProgramVersion
 from trainsync.modules.training.repository import ExerciseRepository, SetValues
 from trainsync.modules.users.export import SECRET_COLUMNS, owned_tables
 from trainsync.modules.users.lifecycle import purge
@@ -76,8 +77,26 @@ async def _seed(
 ) -> bytes:
     """One of everything for the account; returns the ciphertext of its Hevy key."""
     user_id, email = account.id, account.email
+    bench = await builtin_id(sessionmaker, "bench-press")
     async with signed_in(app, account) as api:
         await api.put("/v1/checkins/2026-10-18", json={"status": "rest"})
+        # P9.4: a program, which has its version 1, and a workout started from its first day.
+        planned = {"exercise_id": bench, "sets": 3, "rep_min": 5, "rep_max": 8, "rest_seconds": 90}
+        program = await api.post(
+            "/v1/training/programs",
+            json={
+                "name": f"Plan {user_id}",
+                "goal": "strength",
+                "days": [{"name": "A", "exercises": [planned]}],
+            },
+        )
+        assert program.status_code == 201, program.text
+        day = program.json()["days"][0]["id"]
+        started = await api.put(
+            f"/v1/training/workouts/{uuid.uuid4()}",
+            json={"started_at": "2026-10-18T17:00:00Z", "program_day_id": day},
+        )
+        assert started.status_code == 201, started.text
         await api.post("/v1/nutrition/foods", json={"name": f"{email} bar", "kcal_100g": 400})
         await api.patch("/v1/me/settings", json={"lang": "tr"})
         # P9.1: a sample and a day entry.
@@ -106,7 +125,6 @@ async def _seed(
             secondary_muscles=[Muscle.TRICEPS],
             equipment=Equipment.MACHINE,
         )
-    bench = await builtin_id(sessionmaker, "bench-press")
     # P9.1: an `e1rm` goal on the exercise the template sync made: the user's own, so the purge
     # deletes the goal and the exercise it names in one statement.
     async with signed_in(app, account) as api:
@@ -172,7 +190,22 @@ async def test_export_has_every_row_of_mine_and_no_secret(
     # P9.14: the imported workouts, with the raw copy as Hevy sent it.
     raw = {r["hevy_workout_id"]: r["raw"] for r in document["tables"].get("hevy_workouts", [])}
     assert raw == {hevy_workout(alice.id)["id"]: hevy_workout(alice.id)}
-    assert [row["source"] for row in document["tables"]["workouts"]] == ["hevy"]
+    workouts = {row["source"]: row for row in document["tables"]["workouts"]}
+    assert sorted(workouts) == ["app", "hevy"]
+    # P9.4: the program's versions as stored, Alice's only, and the version her workout started
+    # under; an imported workout has none.
+    async with sessionmaker() as session:
+        mine = list(
+            await session.scalars(select(ProgramVersion).where(ProgramVersion.user_id == alice.id))
+        )
+    assert len(mine) == 1
+    assert [
+        (r["id"], r["program_id"], r["version"], r["change_source"], r["snapshot"])
+        for r in document["tables"]["program_versions"]
+    ] == [(v.id, v.program_id, v.version, v.change_source, v.snapshot) for v in mine]
+    assert [r["id"] for r in document["tables"]["programs"]] == [mine[0].program_id]
+    assert workouts["app"]["program_version_id"] == mine[0].id
+    assert workouts["hevy"]["program_version_id"] is None
     # P9.1: the body measurements, Alice's own; the old table is gone.
     measured = {(r["kind"], r["source"]) for r in document["tables"].get("body_measurements", [])}
     assert measured == {("body_fat_pct", "manual"), ("weight", "manual")}
@@ -196,6 +229,8 @@ async def test_delete_ends_access_at_once_and_the_purge_removes_everything(
     # P9.1: both have measurements and a goal, so the purge below has them to remove.
     for rows in (bob_rows, await _rows_of(sessionmaker, alice.id)):
         assert {"body_measurements": 2, "goals": 1}.items() <= rows.items()
+        # P9.4: a program with its version, and a workout started under it.
+        assert {"programs": 1, "program_versions": 1, "workouts": 2}.items() <= rows.items()
     async with signed_in(app, alice) as api:
         assert (
             await api.request("DELETE", "/v1/me", json={"password": "wrong!"})

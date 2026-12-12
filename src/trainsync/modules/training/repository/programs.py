@@ -1,4 +1,5 @@
-"""Programs with their days and planned exercises; one active program per user."""
+"""Programs with their days and planned exercises, and their versions (ADR 0043); one active
+program per user."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -6,7 +7,14 @@ from dataclasses import dataclass
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from trainsync.modules.training.models import Program, ProgramDay, ProgramExercise
+from trainsync.modules.training.models import (
+    ChangeSource,
+    Program,
+    ProgramDay,
+    ProgramExercise,
+    ProgramVersion,
+)
+from trainsync.modules.training.program_snapshot import snapshot_of
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,14 +81,35 @@ class ProgramRepository:
             grouped.setdefault(row.program_day_id, []).append(row)
         return grouped
 
+    async def version(self, program_id: int, number: int) -> ProgramVersion | None:
+        return await self._session.scalar(
+            select(ProgramVersion).where(
+                ProgramVersion.program_id == program_id,
+                ProgramVersion.version == number,
+                ProgramVersion.user_id == self._user_id,
+            )
+        )
+
     async def add(
         self, program: Program, days: Sequence[tuple[ProgramDay, Sequence[ProgramExercise]]]
     ) -> Program:
-        """Insert a program with its days and exercises (ids are assigned on flush)."""
+        """Insert a program with its days and exercises (ids are assigned on flush), and its
+        version 1: the content of these rows, made by the user (ADR 0043)."""
         program.user_id = self._user_id
+        program.current_version = 1
         self._session.add(program)
         await self._session.flush()
         await self._add_days(program.id, days)
+        self._session.add(
+            ProgramVersion(
+                user_id=self._user_id,
+                program_id=program.id,
+                version=program.current_version,
+                snapshot=snapshot_of(program, days).model_dump(mode="json"),
+                change_source=ChangeSource.USER.value,
+            )
+        )
+        await self._session.flush()
         return program
 
     async def replace_days(

@@ -75,6 +75,12 @@ def test_the_spec_has_writes_and_reads() -> None:
     assert {("GET", "/v1/goals"), ("GET", "/v1/goals/1"), ("GET", "/v1/goals/1/progress")} <= set(
         READS
     )
+    # P9.4: a revert is a write; a program's versions and their diff are reads.
+    assert ("POST", "/v1/training/programs/1/revert") in WRITES
+    assert {
+        ("GET", "/v1/training/programs/1/versions"),
+        ("GET", "/v1/training/programs/1/diff"),
+    } <= set(READS)
 
 
 async def _client(demo: bool) -> AsyncIterator[httpx.AsyncClient]:

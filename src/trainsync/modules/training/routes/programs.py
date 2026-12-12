@@ -186,7 +186,7 @@ async def replace_program(
 @router.delete(
     "/programs/{program_id}",
     summary="Delete a program",
-    description="Deletes the program and its days; logged workouts stay.",
+    description="Deletes the program, its days and its versions; logged workouts stay.",
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
     responses={**UNAUTHORIZED, 404: NOT_FOUND},

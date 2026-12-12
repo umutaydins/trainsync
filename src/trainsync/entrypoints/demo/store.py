@@ -37,6 +37,7 @@ from trainsync.modules.training.models import (
     Workout,
     WorkoutSet,
 )
+from trainsync.modules.training.repository import ProgramRepository
 
 log = get_logger(__name__)
 
@@ -177,42 +178,46 @@ async def _write_training(
     missing = slugs - exercise_ids.keys()
     if missing:
         raise RuntimeError(f"exercise library is missing {sorted(missing)}: run the migrations")
-    program = Program(
-        user_id=user_id,
-        name=seed.PROGRAM_NAME,
-        goal=seed.PROGRAM_GOAL,
-        days_per_week=len(seed.PROGRAM_DAYS),
-        weeks=seed.WEEKS,
-        active=True,
-    )
-    session.add(program)
-    await session.flush()
-    day_ids: list[int] = []
-    for index, (name, _, exercises) in enumerate(seed.PROGRAM_DAYS):
-        day = ProgramDay(user_id=user_id, program_id=program.id, day_index=index, name=name)
-        session.add(day)
-        await session.flush()
-        day_ids.append(day.id)
-        session.add_all(
-            ProgramExercise(
-                user_id=user_id,
-                program_day_id=day.id,
-                exercise_id=exercise_ids[p.slug],
-                position=position,
-                sets=p.sets,
-                rep_min=p.rep_min,
-                rep_max=p.rep_max,
-                rest_seconds=p.rest_seconds,
-                start_weight_kg=p.start_kg,
-            )
-            for position, p in enumerate(exercises)
+    days = [
+        (
+            ProgramDay(day_index=index, name=name),
+            [
+                ProgramExercise(
+                    exercise_id=exercise_ids[p.slug],
+                    sets=p.sets,
+                    rep_min=p.rep_min,
+                    rep_max=p.rep_max,
+                    rest_seconds=p.rest_seconds,
+                    start_weight_kg=p.start_kg,
+                )
+                for p in exercises
+            ],
         )
+        for index, (name, _, exercises) in enumerate(seed.PROGRAM_DAYS)
+    ]
+    # Through the repository, so the program has its version 1 (ADR 0043).
+    programs = ProgramRepository(session, user_id)
+    program = await programs.add(
+        Program(
+            name=seed.PROGRAM_NAME,
+            goal=seed.PROGRAM_GOAL,
+            days_per_week=len(days),
+            weeks=seed.WEEKS,
+            active=True,
+        ),
+        days,
+    )
+    version = await programs.version(program.id, program.current_version)
+    if version is None:  # pragma: no cover - `add` wrote it
+        raise LookupError(program.id)
+    day_ids = [day.id for day, _ in days]
     workout_ids: dict[uuid.UUID, int] = {}
     for w in data.workouts:
         workout = Workout(
             user_id=user_id,
             client_id=w.client_id,
             program_day_id=day_ids[w.day_index],
+            program_version_id=version.id,
             started_at=w.started_at,
             ended_at=w.ended_at,
             notes=w.notes,

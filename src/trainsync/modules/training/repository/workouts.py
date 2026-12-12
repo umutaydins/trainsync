@@ -10,6 +10,7 @@ from decimal import Decimal
 from sqlalchemy import (
     Boolean,
     ColumnElement,
+    ScalarSelect,
     Select,
     and_,
     delete,
@@ -24,7 +25,14 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from trainsync.modules.hevy.models import HevyWorkout
-from trainsync.modules.training.models import Workout, WorkoutSet, WorkoutSource
+from trainsync.modules.training.models import (
+    Program,
+    ProgramDay,
+    ProgramVersion,
+    Workout,
+    WorkoutSet,
+    WorkoutSource,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,7 +114,7 @@ class WorkoutRepository:
         notes: str = "",
     ) -> tuple[Workout, bool]:
         """Idempotent start by `client_id`: (workout, created). The first start wins; a repeat
-        returns that workout unchanged."""
+        returns that workout unchanged, with the program version it started under (ADR 0043)."""
         stmt = (
             insert(Workout)
             .values(
@@ -114,6 +122,9 @@ class WorkoutRepository:
                 client_id=client_id,
                 started_at=started_at,
                 program_day_id=program_day_id,
+                program_version_id=(
+                    None if program_day_id is None else self._current_version(program_day_id)
+                ),
                 notes=notes,
             )
             .on_conflict_do_nothing(index_elements=[Workout.user_id, Workout.client_id])
@@ -128,6 +139,22 @@ class WorkoutRepository:
         if workout is None:  # pragma: no cover - inserted or already there
             raise LookupError(client_id)
         return workout, created
+
+    def _current_version(self, program_day_id: int) -> ScalarSelect[int]:
+        """The version of the day's program that is current when the statement runs."""
+        return (
+            select(ProgramVersion.id)
+            .join(
+                Program,
+                and_(
+                    Program.id == ProgramVersion.program_id,
+                    Program.current_version == ProgramVersion.version,
+                ),
+            )
+            .join(ProgramDay, ProgramDay.program_id == Program.id)
+            .where(ProgramDay.id == program_day_id, ProgramDay.user_id == self._user_id)
+            .scalar_subquery()
+        )
 
     async def open_workout(self) -> Workout | None:
         """The latest unfinished workout, if any."""
