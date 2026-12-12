@@ -1,18 +1,24 @@
 """P9.12, ADR 0040 "Leaving": `DELETE /v1/me/hevy` ends access at once, `hevy_disconnect` removes
-the connection and the user's Hevy workouts (P9.14), and nothing of another user is touched."""
+the connection, the user's Hevy workouts (P9.14) and the user's Hevy body measurements (P9.16),
+and nothing of another user is touched."""
 
 import uuid
-from datetime import UTC, datetime
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import structlog
 from arq.worker import Worker
 from fastapi import FastAPI
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy import event
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fake_hevy.state import FakeHevyState
 from tests.support.accounts import Account, create_user, signed_in
+from tests.support.hevy_body import body_rows_of
 from tests.support.hevy_connections import (
     KEY_1,
     KEY_2,
@@ -35,6 +41,8 @@ from trainsync.core.jobs import redis_settings
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.worker.settings import WorkerSettings
 from trainsync.integrations.hevy.client import HevyClient
+from trainsync.modules.body.models import MeasurementKind, MeasurementSource
+from trainsync.modules.body.repository import BodyMeasurementRepository, DayValue
 from trainsync.modules.hevy.models import HevyStatus, LinkOrigin
 from trainsync.modules.hevy.tasks import hevy_disconnect
 from trainsync.modules.training.models import Workout, WorkoutSet
@@ -43,6 +51,10 @@ from trainsync.modules.training.repository import SetValues
 PATH = "/v1/me/hevy"
 DISCONNECTING = {"status": "disconnecting", "deleted_at_hevy": False}
 DONE_AT = datetime(2026, 11, 2, 17, 30, tzinfo=UTC)
+ZONE = ZoneInfo("UTC")  # the zone of the users of this file
+DAYS = (date(2026, 11, 1), date(2026, 11, 2), date(2026, 11, 3))
+WEIGHT = MeasurementKind.WEIGHT
+BODY_FAT = MeasurementKind.BODY_FAT_PCT
 
 
 async def _app_workout(
@@ -81,6 +93,58 @@ async def _hevy_workout(
     one_set = SetValues(exercise_id, 0, 8, Decimal("60.00"), DONE_AT)
     raw = hevy_workout_json(f"0d3c2b1a-0000-4000-8000-{user_id:012d}", sets=1)
     return await store_hevy_workout(sessionmaker, user_id, raw, sets=[one_set])
+
+
+async def _hevy_body(
+    sessionmaker: async_sessionmaker[AsyncSession], user_id: int, weight: str
+) -> None:
+    """Hevy's weight and body fat on each of `DAYS`, as the body read writes them (P9.16)."""
+    values = [
+        DayValue(kind, day, Decimal(start) + step)
+        for step, day in enumerate(DAYS)
+        for kind, start in ((WEIGHT, weight), (BODY_FAT, "20.5"))
+    ]
+    async with sessionmaker.begin() as session:
+        await BodyMeasurementRepository(session, user_id).replace_hevy_days(values, ZONE, "none")
+
+
+async def _other_body(
+    sessionmaker: async_sessionmaker[AsyncSession], user_id: int, weight: str
+) -> None:
+    """On the days of the Hevy rows: a weight entered by hand, one from a check-in and a body fat
+    from Apple Health."""
+    async with sessionmaker.begin() as session:
+        repo = BodyMeasurementRepository(session, user_id)
+        await repo.put_day_entry(WEIGHT, DAYS[0], Decimal(weight), MeasurementSource.MANUAL, ZONE)
+        await repo.put_day_entry(WEIGHT, DAYS[1], Decimal(weight), MeasurementSource.CHECKIN, ZONE)
+        await repo.put_sample(
+            BODY_FAT,
+            datetime(2026, 11, 3, 7, 0, tzinfo=UTC),
+            Decimal("19.8"),
+            MeasurementSource.APPLE_HEALTH,
+            "Apple Health",
+        )
+
+
+@contextmanager
+def _statements(engine: AsyncEngine) -> Iterator[list[str]]:
+    seen: list[str] = []
+
+    def record(*args: Any) -> None:
+        seen.append(args[2])  # (connection, cursor, statement, parameters, context, many)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", record)
+    try:
+        yield seen
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", record)
+
+
+def _first(seen: list[str], *parts: str) -> int:
+    """The first statement with every part; past the end when there is none."""
+    return next(
+        (i for i, statement in enumerate(seen) if all(p in statement for p in parts)), len(seen)
+    )
 
 
 def _ctx(
@@ -207,6 +271,71 @@ async def test_the_job_removes_only_this_user_s_connection(
     assert others.status == "active"
 
 
+async def test_the_job_removes_the_user_s_hevy_body_measurements_and_nothing_else(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: TokenCipher,
+    hevy_client: HevyClient,
+    alice: Account,
+    bob: Account,
+    fake_hevy: FakeHevyState,
+) -> None:
+    """P9.16, R6: every `hevy` row of the user goes; her rows of every other source of the same
+    days stay, and so does every row of another user, his Hevy rows of the same dates and kinds
+    (the same keys) included."""
+    await connect_hevy(
+        sessionmaker,
+        cipher,
+        alice.id,
+        hevy_user_id=fake_hevy.account_number(1).id,
+        key=KEY_1,
+        status=HevyStatus.DISCONNECTING,
+    )
+    await connect_hevy(
+        sessionmaker, cipher, bob.id, hevy_user_id=fake_hevy.account_number(2).id, key=KEY_2
+    )
+    for user, weight in ((alice, "62.40"), (bob, "91.10")):
+        await _hevy_body(sessionmaker, user.id, weight)
+        await _other_body(sessionmaker, user.id, weight)
+    before = {user.id: await body_rows_of(sessionmaker, user.id) for user in (alice, bob)}
+    sources = [row["source"] for row in before[alice.id]]
+    assert sources == ["hevy"] * 6 + ["manual", "checkin", "apple_health"]
+    assert [row["source"] for row in before[bob.id]] == sources
+
+    ctx = _ctx(sessionmaker, cipher, hevy_client, alice.id)
+    assert await hevy_disconnect(ctx, alice.id) == "removed"
+
+    kept = [row for row in before[alice.id] if row["source"] != "hevy"]
+    assert await body_rows_of(sessionmaker, alice.id) == kept
+    assert await body_rows_of(sessionmaker, bob.id) == before[bob.id]
+
+
+async def test_the_job_deletes_the_connection_before_the_body_measurements(
+    engine: AsyncEngine,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: TokenCipher,
+    hevy_client: HevyClient,
+    alice: Account,
+    fake_hevy: FakeHevyState,
+) -> None:
+    """R4: the connection goes first, as every writer of the user's Hevy rows takes it first
+    (`lock_live`): the job waits for a body read that holds it before it deletes a row."""
+    await connect_hevy(
+        sessionmaker,
+        cipher,
+        alice.id,
+        hevy_user_id=fake_hevy.account_number(1).id,
+        key=KEY_1,
+        status=HevyStatus.DISCONNECTING,
+    )
+    await _hevy_body(sessionmaker, alice.id, "62.40")
+    ctx = _ctx(sessionmaker, cipher, hevy_client, alice.id)
+    with _statements(engine) as seen:
+        assert await hevy_disconnect(ctx, alice.id) == "removed"
+    connection = _first(seen, "DELETE FROM hevy_connections")
+    body = _first(seen, "DELETE FROM body_measurements")
+    assert connection < body < len(seen)
+
+
 async def test_the_job_twice_changes_nothing_and_does_not_fail(
     sessionmaker: async_sessionmaker[AsyncSession],
     cipher: TokenCipher,
@@ -238,13 +367,18 @@ async def test_the_job_leaves_a_connection_that_is_not_disconnecting(
     alice: Account,
     fake_hevy: FakeHevyState,
 ) -> None:
-    """A late or repeated job after the user connected again removes nothing."""
+    """A late or repeated job after the user connected again removes nothing, the Hevy body
+    measurements the new connection read included (P9.16)."""
     await connect_hevy(
         sessionmaker, cipher, alice.id, hevy_user_id=fake_hevy.account_number(1).id, key=KEY_1
     )
+    await _hevy_body(sessionmaker, alice.id, "62.40")
+    before = await body_rows_of(sessionmaker, alice.id)
+    assert len(before) == 6
     ctx = _ctx(sessionmaker, cipher, hevy_client, alice.id)
     assert await hevy_disconnect(ctx, alice.id) == "nothing_to_do"
     assert await hevy_rows(sessionmaker, alice.id) == (1, 1)
+    assert await body_rows_of(sessionmaker, alice.id) == before
 
 
 async def test_a_second_delete_answers_202_again_with_one_job(

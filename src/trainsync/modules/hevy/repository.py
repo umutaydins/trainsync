@@ -7,6 +7,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from trainsync.modules.body.models import MeasurementSource
+from trainsync.modules.body.repository import BodyMeasurementRepository
 from trainsync.modules.hevy.models import HevyApiKey, HevyConnection, HevyStatus
 from trainsync.modules.training.models import WorkoutSource
 from trainsync.modules.training.repository import WorkoutRepository
@@ -130,9 +132,10 @@ class HevyConnectionRepository:
     async def finish_disconnect(self) -> bool:
         """Delete a `disconnecting` connection, and with it the key, the exercise links and the
         raw copies of the Hevy workouts (cascade); then the user's Hevy workouts and their sets
-        (P9.14). The exercises the links made stay the user's, and so do the workouts logged here
-        (ADR 0040, "Leaving"). `False` when there is none: removed already, or connected again,
-        and then nothing is deleted."""
+        (P9.14), and the user's Hevy body measurements (P9.16). The exercises the links made stay
+        the user's, and so do the workouts logged here and the body measurements of every other
+        source (ADR 0040, "Leaving"). `False` when there is none: removed already, or connected
+        again, and then nothing is deleted."""
         removed = await self._session.scalar(
             delete(HevyConnection)
             .where(
@@ -145,6 +148,9 @@ class HevyConnectionRepository:
             return False
         # The connection first, as every Hevy writer of the user takes it first (A39).
         await WorkoutRepository(self._session, self._user_id).delete_from(WorkoutSource.HEVY)
+        await BodyMeasurementRepository(self._session, self._user_id).delete_source(
+            MeasurementSource.HEVY
+        )
         return True
 
     async def start_import(self, now: datetime) -> HevyConnection | None:
