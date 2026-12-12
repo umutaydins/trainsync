@@ -346,7 +346,7 @@ default. The `/link` code lives in Redis, not in a table. `user_data_versions` (
 ADR 0038) gets its row from a trigger on `users`; `bump_user_data_version` increments it on every
 insert, update and delete in the tables of `stats/models.py` `VERSIONED_TABLES` (activities,
 workouts, sets, exercises, programs and their days and exercises, food logs, nutrition profile,
-body metrics, check-ins). The statistics cache key carries it.
+body measurements, goals, check-ins). The statistics cache key carries it.
 
 ### Strava, sync and nutrition
 
@@ -482,7 +482,8 @@ erDiagram
 ```
 
 Nutrition (P6.4, ADR 0019) has no `athlete_id`; it belongs to the user. Body weight for the BMR
-estimate comes from `body_metrics` (training), exercise energy from `activities.raw`.
+estimate is the latest daily weight of `body_measurements` (P9.1), exercise energy comes from
+`activities.raw`.
 
 `notifications.object_id` has no foreign key: a row is the idempotency claim for one message
 (ADR 0012), kept even if the activity is deleted later; only `user_id` is a foreign key.
@@ -497,7 +498,6 @@ erDiagram
     users |o--o{ exercises : "custom (null = built-in)"
     users ||--o{ programs : "owns"
     users ||--o{ workouts : "logs"
-    users ||--o{ body_metrics : "enters"
     users ||--o{ daily_checkins : "reports"
     programs ||--o{ program_days : "has"
     program_days ||--o{ program_exercises : "plans"
@@ -579,11 +579,6 @@ erDiagram
         timestamptz completed_at
         int rest_seconds "nullable, actual rest"
     }
-    body_metrics {
-        bigint user_id PK, FK
-        date date PK
-        numeric weight_kg
-    }
     daily_checkins {
         bigint id PK
         bigint user_id FK
@@ -593,7 +588,51 @@ erDiagram
         text reason_note "nullable"
         numeric sleep_hours "nullable"
         int energy_1_5 "nullable"
-        numeric body_weight_kg "nullable, also in body_metrics"
+        numeric body_weight_kg "nullable, also the day's weight in body_measurements"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+```
+
+### Body and goals (Phase 9, P9.1, ADR 0042)
+
+`body_measurements` replaced `body_metrics` (migration 0024). A sample is keyed by its kind, time,
+value and source name, a day entry (the web's and the bot's weight of a date, the check-in's) by
+its kind and local date; both keys are unique per user. A goal's start value and progress are
+computed, never stored.
+
+```mermaid
+erDiagram
+    users ||--o{ body_measurements : "measures"
+    users ||--o{ goals : "sets"
+    exercises |o--o{ goals : "e1rm of"
+
+    users {
+        bigint id PK
+    }
+    exercises {
+        int id PK
+    }
+    body_measurements {
+        bigint id PK
+        bigint user_id FK "UK with dedup_key"
+        timestamptz measured_at "to the second"
+        varchar kind "weight | body_fat_pct | lean_mass_kg | height_cm | bmi | resting_hr"
+        numeric value
+        varchar unit "one per kind"
+        varchar source "manual | apple_health | apple_health_export | checkin"
+        varchar source_name "nullable"
+        varchar dedup_key "sample key or day key"
+        timestamptz created_at
+    }
+    goals {
+        bigint id PK
+        bigint user_id FK
+        varchar kind "weight | body_fat_pct | e1rm | weekly_volume | running_km"
+        numeric target
+        date target_date "nullable"
+        int exercise_id FK "e1rm only"
+        boolean active "one active per kind, per exercise for e1rm"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -1809,6 +1848,8 @@ Imports only point down. import-linter checks the layer order, the independence 
 entrypoints, the module order and that `ops` stays standard-library only (`make lint`). Every
 module may import any module's `models.py`. `stats` has its own layer between `chat` and
 `admin | users` because it reads check-ins, nutrition rules and user settings (ADR 0038).
+`body` (P9.1, ADR 0042) has its own layer between `training` and `activities`, so every module
+that reads or writes a weight (`training`, `checkin`, `nutrition`, `stats`) sits above it.
 Dotted arrows: a module that reads a table of a module it may not import otherwise (P9.14:
 `training` and `sync` read `hevy_workouts`).
 
@@ -1825,6 +1866,8 @@ flowchart TB
     users & admin --> coach & checkin & nutrition & sync & hevy
     coach & checkin & nutrition --> training
     training & nutrition & sync --> activities
+    training --> body
+    body --> auth
     activities --> strava
     sync --> strava
     strava --> auth

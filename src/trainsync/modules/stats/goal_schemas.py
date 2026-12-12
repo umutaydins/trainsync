@@ -190,17 +190,19 @@ class GoalProgressOut(BaseModel):
     )
     rate_per_week: Number | None = Field(
         description="The slope of a least-squares line through `points`, per week; null with "
-        "fewer than 2 points"
+        "`insufficient_data` or with fewer than 2 points"
     )
     projected_value: Number | None = Field(
-        description="The line's value at `target_date`; null without a target date or a rate"
+        description="`current` plus the line's slope per day times the days from the day of "
+        "`current` (the last day with a value; for weekly kinds the Monday of the last complete "
+        "week) to `target_date`; null without a target date or a rate"
     )
     projected_date: date | None = Field(
         description="When the line reaches the target; null when it points away or is achieved"
     )
     on_track: bool | None = Field(
         description="Whether `projected_value` reaches the target; true when achieved; null "
-        "without a target date"
+        "without a target date or with `insufficient_data`"
     )
     points: list[GoalPointOut] = Field(
         description="The series the line was fitted to: the last 28 days, or the 8 complete ISO "

@@ -80,6 +80,9 @@ src/trainsync/
                    #   sync, re-projection), the webhook and its secret, the Strava match
                    #   (/v1/me/hevy, /webhooks/hevy)
     training/      #   exercises, programs, workouts, sets, progression, plates (/v1/training)
+    body/          #   body measurements (sample and day keys), the value per local day, trend
+                   #   weight, lean mass (/v1/body); own layer between training and activities
+                   #   (ADR 0042)
     checkin/       #   daily check-ins, streaks (/v1/checkins)
     nutrition/     #   foods, favourites, logs, energy balance (/v1/nutrition)
     coach/         #   voice, guardrails, savage lines; packs/ = message packs (tr/en, tones)
@@ -87,7 +90,8 @@ src/trainsync/
     admin/         #   owner-only /v1/admin: invites, accounts, reset links
     stats/         #   weekly totals and progress statistics (/v1/stats), SQL per local day,
                    #   Redis cache keyed by the trigger-bumped user_data_versions (ADR 0038);
-                   #   own layer between chat and admin|users
+                   #   goals and their progress (/v1/goals, ADR 0042); own layer between chat
+                   #   and admin|users
     chat/          #   Telegram conversation over the read API (bot features, read-API client),
                    #   chat links (/v1/me/telegram, /v1/telegram/chats)
     notifications/ #   worker senders per user: new activity, Hevy workout summary, check-in,

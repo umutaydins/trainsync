@@ -541,6 +541,18 @@ curl -s -H 'X-API-Key: dev-key-1' 'http://localhost:8000/v1/stats/heatmap?year=2
 # e1RM records with the value they beat, newest first (default period all)
 curl -s -H 'X-API-Key: dev-key-1' 'http://localhost:8000/v1/stats/prs?period=year&exercise_id=1'
 
+# Body measurements and goals (P9.1, ADR 0042; in the API only, the web shows them from P9.8).
+# One sample, idempotent: 201 the first time, 200 with the same row again
+curl -s -X PUT -H 'X-API-Key: dev-key-1' -H 'Content-Type: application/json' \
+  -d '{"kind":"weight","value":78.4,"measured_at":"2026-10-18T07:42:10+03:00"}' \
+  http://localhost:8000/v1/body/measurements
+# Trend weight (EMA, alpha 0.1, over each local day's weight), its 7- and 28-day change, lean mass
+curl -s -H 'X-API-Key: dev-key-1' 'http://localhost:8000/v1/body/trend?from=2026-10-01&to=2026-10-31'
+# A goal (one active per kind, per exercise for e1rm), then its projected progress
+curl -s -H 'X-API-Key: dev-key-1' -H 'Content-Type: application/json' \
+  -d '{"kind":"weight","target":78,"target_date":"2026-12-31"}' http://localhost:8000/v1/goals
+curl -s -H 'X-API-Key: dev-key-1' http://localhost:8000/v1/goals/<id>/progress
+
 # Sync health: runs per athlete, webhook backlog and dead letters, rate-limit usage, circuit state
 curl -s -H 'X-API-Key: dev-key-1' http://localhost:8000/v1/sync/status
 

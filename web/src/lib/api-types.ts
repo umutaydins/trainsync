@@ -3154,7 +3154,7 @@ export interface components {
             kind: components["schemas"]["GoalKind"];
             /**
              * On Track
-             * @description Whether `projected_value` reaches the target; true when achieved; null without a target date
+             * @description Whether `projected_value` reaches the target; true when achieved; null without a target date or with `insufficient_data`
              */
             on_track: boolean | null;
             /**
@@ -3174,12 +3174,12 @@ export interface components {
             projected_date: string | null;
             /**
              * Projected Value
-             * @description The line's value at `target_date`; null without a target date or a rate
+             * @description `current` plus the line's slope per day times the days from the day of `current` (the last day with a value; for weekly kinds the Monday of the last complete week) to `target_date`; null without a target date or a rate
              */
             projected_value: number | null;
             /**
              * Rate Per Week
-             * @description The slope of a least-squares line through `points`, per week; null with fewer than 2 points
+             * @description The slope of a least-squares line through `points`, per week; null with `insufficient_data` or with fewer than 2 points
              */
             rate_per_week: number | null;
             /**

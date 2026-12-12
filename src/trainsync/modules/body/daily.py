@@ -11,6 +11,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import Date, Select, case, cast, func, select
+from sqlalchemy.dialects.postgresql import distinct_on
 
 from trainsync.core.localtime import local_moment
 from trainsync.modules.body.models import BodyMeasurement, MeasurementKind, MeasurementSource
@@ -81,6 +82,6 @@ def daily_values(
     day_order = s.c.day.desc() if newest_first else s.c.day
     return (
         select(s.c.day, s.c.value)
-        .distinct(s.c.day)
+        .ext(distinct_on(s.c.day))
         .order_by(day_order, s.c.rank, s.c.measured_at.desc(), s.c.id.desc())
     )

@@ -85,6 +85,8 @@ flowchart TB
     users & admin --> coach & checkin & nutrition & sync & hevy
     coach & checkin & nutrition --> training
     training & sync & nutrition --> activities
+    training --> body
+    body --> auth
     sync --> strava
     activities -.tables.-> strava
     strava --> auth
@@ -118,15 +120,16 @@ flowchart TB
 | `modules/auth/` | users, sessions, invites, password resets: argon2id hashing, login limits (Redis), `CurrentUser` dependency (Bearer / API key / service key + `X-Acting-User`), `/v1/auth` | `core` |
 | `modules/strava/` | OAuth routes bound to the signed-in user, athletes, encrypted tokens, `TokenManager`, `/v1/me/strava` | `auth`, `core`, `integrations` |
 | `modules/activities/` | activity upserts, reads, `/v1/activities`; `STRENGTH_SPORT_TYPES`, the sport types of a gym session (P9.15) | `strava` tables |
+| `modules/body/` | body measurements per user (P9.1, ADR 0042, flow 7f): `body_measurements` (`models.py`), the sample key and the day key (`keys.py`), a kind's value per local day with the rank by source (`daily.py`, `SOURCE_RANK`), the trend weight (`trend.py`) and derived lean mass (`lean_mass.py`), both pure, `BodyMeasurementRepository`, `/v1/body`. A layer of its own between `training` and `activities`: every module that reads or writes a weight sits above it | `core`, `auth` (`CurrentUser`) |
 | `modules/sync/` | backfill, incremental, webhook intake/processing/retry, deauthorization, `/v1/sync/status`; since P9.15 the dispatch of an event of another source to the handler the worker injects (`SourceHandler`, flow 1e), and the callback after an upsert of a strength activity that queues `hevy_match_activities` by name | `activities`, `strava` |
 | `modules/hevy/` | the Hevy connection per user (ADR 0040): connection and encrypted key, `/v1/me/hevy`, the `hevy_disconnect` job, `HevyAccess` (the one way a job calls Hevy for a user) (P9.12); the exercise links (`/v1/me/hevy/exercises`), the committed map of Hevy's built-in templates (`builtin_map.json`), the muscle and equipment tables (`mapping.py`), the `hevy_sync_templates` job and its daily cron, `template_for` and `resolve` (P9.13); the workout import (P9.14, flow 1d): `hevy_workouts` (`workout_repository.py`), the pure projection of a Hevy workout (`projection.py`), the apply of one event and of one read of the events feed (`apply.py`, with `apply_updated` for P9.15), the re-projection and its `hevy_reproject` job (`reproject.py`), the first import and its `hevy_backfill` job (`backfill.py`), the incremental sync, its `hevy_sync` job and the `schedule_hevy_sync` cron (`incremental.py`); the webhook (P9.15, flow 1e): the secret (`webhook_secret.py`, `POST` and `DELETE /v1/me/hevy/webhook-secret`), the intake `POST /webhooks/hevy` (`webhook_router.py`), the processing of a Hevy event (`webhook.py`, the handler the worker injects into `sync`), which new workouts get a summary (`summary.py`), the Strava match and its `hevy_match_activities` job (`match.py`) | `auth`, `core`, `integrations`; by its layer `training` (exercises: `ExerciseRepository.ensure_custom`; workouts and sets: `WorkoutRepository`), `activities`, `strava`; never `sync`, only its table `webhook_events` (P9.15) |
-| `modules/training/` | exercises, programs, workouts, sets, generator, progression, plates, `/v1/training` | `activities` |
-| `modules/checkin/` | daily check-ins, streaks, `/v1/checkins` | `training` |
-| `modules/nutrition/` | foods, logs, energy balance, free sugar, `/v1/nutrition` | `training`, `activities` |
+| `modules/training/` | exercises, programs, workouts, sets, generator, progression, plates, `/v1/training` (its body-metric routes write and read through `body`) | `body`, `activities` |
+| `modules/checkin/` | daily check-ins, streaks, `/v1/checkins` | `training`, `body` |
+| `modules/nutrition/` | foods, logs, energy balance, free sugar, `/v1/nutrition` | `training`, `body`, `activities` |
 | `modules/coach/` | voice, intensity, guardrails, savage lines, schedule, message packs (`packs/`) | `training` |
 | `modules/users/` | `/v1/me`: profile, password, sessions, per-user settings (`user_settings`), export, deletion and the `purge_user` job | every module below it |
 | `modules/admin/` | owner-only `/v1/admin`: invites, account list, reset links | every module below it |
-| `modules/stats/` | `/v1/stats`: weekly totals and progress statistics (periods, endurance, strength, adherence, consistency, food, body, series, heatmap, PRs), the versioned cache and `user_data_versions` (ADR 0038) | every module below it (reads check-ins, nutrition rules, user settings) |
+| `modules/stats/` | `/v1/stats`: weekly totals and progress statistics (periods, endurance, strength, adherence, consistency, food, body, series, heatmap, PRs), the versioned cache and `user_data_versions` (ADR 0038); goals (P9.1, ADR 0042, flow 7f): the `goals` table, `/v1/goals` (`goal_router.py`, `goals.py`), a goal's series (`goal_series.py`) and its projection (`projection.py`, pure) | every module below it (reads check-ins, nutrition rules, user settings, body measurements) |
 | `modules/chat/` | the Telegram conversation over the read API: command features, parsing, formatting, assistant loop (daily limit per user), chat links (`telegram_chats`), `/v1/me/telegram` and the service-key-only `/v1/telegram/chats` | every module below it |
 | `modules/notifications/` | worker senders: new activity, the Hevy workout summary (`hevy_summary.py`, P9.15), check-in, coach, progress digests, stack alerts | everything below it |
 | `entrypoints/` | `api/app.py`, `worker/settings.py`, `bot/main.py`, `demo/`, `cli/` (owner tools: `invite`, `owner`) | everything |
@@ -205,12 +208,13 @@ accessibility (P8.17, a manual run recorded in ADR 0039).
 Tenancy (Phase 8, ADR 0035): every user-owned table has `user_id bigint NOT NULL REFERENCES
 users ON DELETE CASCADE` and an index led by it; repositories take the user id in their
 constructor and add it to every statement, and not-yours answers 404 like missing. Uniqueness is
-per user (`(user_id, client_id)`, `(user_id, date)`, one active program and one nutrition profile
-per user). Shared rows have `user_id NULL`: built-in exercises and the food catalogue / Open Food
-Facts cache; custom exercises and manual foods carry their owner's id and only the owner sees them.
-`webhook_events` has no user column: a Strava event is routed through the athlete, and a Hevy
-event (P9.15) holds in its payload the user id that its secret named. Migrations 0015–0017 turn a
-single-user database into this one and give every existing row to `OWNER_EMAIL`.
+per user (`(user_id, client_id)`, `(user_id, date)`, `(user_id, dedup_key)`, one active program,
+one active goal per kind and one nutrition profile per user). Shared rows have `user_id NULL`:
+built-in exercises and the food catalogue / Open Food Facts cache; custom exercises and manual
+foods carry their owner's id and only the owner sees them. `webhook_events` has no user column:
+a Strava event is routed through the athlete, and a Hevy event (P9.15) holds in its payload the
+user id that its secret named. Migrations 0015–0017 turn a single-user database into this one and
+give every existing row to `OWNER_EMAIL`.
 
 Accounts (Phase 8, ADR 0034, ADR 0036):
 
@@ -221,7 +225,7 @@ Accounts (Phase 8, ADR 0034, ADR 0036):
 | `invites` | `id`, `code_hash` (unique), `note`, `created_by`, `created_at`, `expires_at`, `used_at`, `used_by`, `revoked_at` | single use, `INVITE_TTL_DAYS` |
 | `password_resets` | `id`, `user_id`, `token_hash` (unique), `created_at`, `expires_at`, `used_at` | owner-generated links, `RESET_TTL_MINUTES` |
 | `user_settings` | `user_id` (PK), `tone`, `intensity`, `profanity`, `lang`, `checkin_enabled`, `checkin_time`, `checkin_reminder_minutes`, `quiet_hours`, `workout_reminder_time`, `sugar_limit_g`, `country`, `stats_digest_enabled`, `updated_at` | NULL = the environment default (`BOT_TONE`, `CHECKIN_TIME`, `STATS_DIGEST_ENABLED`, …); `country` picks the emergency number; replaces `chat_settings` |
-| `user_data_versions` | `user_id` (PK, FK cascade), `version` (bigint) | one row per user, created by a trigger on `users`; bumped by the `bump_user_data_version` row trigger on every table in `stats/models.py` `VERSIONED_TABLES` (activities, training, food, body, check-ins; migration 0018); the statistics cache key (ADR 0038) |
+| `user_data_versions` | `user_id` (PK, FK cascade), `version` (bigint) | one row per user, created by a trigger on `users`; bumped by the `bump_user_data_version` row trigger on every table in `stats/models.py` `VERSIONED_TABLES` (activities, training, food, check-ins: migration 0018; body measurements and goals: migration 0024); the statistics cache key (ADR 0038) |
 | `telegram_chats` | `chat_id` (PK), `user_id` (unique), `linked_at` | one chat per user; `/link CODE` writes it, the code itself lives in Redis |
 
 Strava and sync:
@@ -257,8 +261,7 @@ Training (Phase 6, per user since Phase 8, no `athlete_id`; every table below ha
 | `program_exercises` | `id`, `program_day_id` (FK cascade), `exercise_id`, `position`, `sets`, `rep_min`, `rep_max`, `rest_seconds`, `start_weight_kg`, `progression` | |
 | `workouts` | `id`, `client_id` (uuid, unique per user), `program_day_id` (nullable, set null), `started_at`, `ended_at`, `notes`, `strava_activity_id` (link, no FK), `source` (`app` / `hevy`, default `app`; migration 0022) | started with `PUT` by `client_id`: a retried start is one workout (ADR 0017); a `hevy` workout is imported from Hevy (`hevy_workouts`) and read-only here (ADR 0040). A `hevy` workout's `strava_activity_id` is written by the match (P9.15, flow 1e): its Strava strength twin, no unique index; an app workout's is never written by it (the demo seed writes its own). The consistency statistics leave out an activity that any workout of the user links to (flow 7e) |
 | `workout_sets` | `id`, `client_id` (uuid, unique per user), `workout_id` (FK cascade), `exercise_id`, `set_index`, `reps`, `weight_kg` numeric(6,2), `rpe`, `is_warmup`, `completed_at`, `rest_seconds` | upsert on `client_id`: a retried log is one row |
-| `body_metrics` | (`user_id`, `date`) PK, `weight_kg` | only what the user enters |
-| `daily_checkins` | `id`, `date` (unique per user, local day), `status` (done / partial / skipped / rest / sick_or_injured), `workout_id` (nullable, set null), `reason_note`, `sleep_hours`, `energy_1_5`, `body_weight_kg`, `created_at`, `updated_at` | upsert on (`user_id`, `date`); a body weight is also written to `body_metrics` (P6.9, ADR 0020) |
+| `daily_checkins` | `id`, `date` (unique per user, local day), `status` (done / partial / skipped / rest / sick_or_injured), `workout_id` (nullable, set null), `reason_note`, `sleep_hours`, `energy_1_5`, `body_weight_kg`, `created_at`, `updated_at` | upsert on (`user_id`, `date`); a body weight is also written as that date's day entry in `body_measurements` (source `checkin`, in the user's zone), the row `PUT /v1/training/body-metrics/{day}` writes too (P6.9, ADR 0020, ADR 0042) |
 
 Index `workout_sets (user_id, completed_at)` (migration 0018) serves the statistics' set ranges.
 
@@ -267,6 +270,19 @@ reps (none above); records per exercise for weight at a rep count, e1RM and sess
 progress statistics use sets of at most `STATS_E1RM_MAX_REPS` (10) for their e1RM trend and PRs
 (ADR 0038).
 
+Body and goals (Phase 9, P9.1, ADR 0042, migration 0024; flow 7f):
+
+| Table | Key columns | Notes |
+|---|---|---|
+| `body_measurements` | `id`, `user_id`, `measured_at` (timestamptz, to the second), `kind` (weight / body_fat_pct / lean_mass_kg / height_cm / bmi / resting_hr), `value` numeric(7,2), `unit` (one per kind: kg, %, kg, cm, kg/m2, bpm), `source` (manual / apple_health / apple_health_export / checkin), `source_name` (nullable), `dedup_key`, `created_at`; unique (`user_id`, `dedup_key`); index (`user_id`, `kind`, `measured_at`) | one row per sample, a value above 0 and below its kind's limit (checks). Two forms of the key (`body/keys.py`): the sample key, `sha256(kind|measured_at|value|source_name)`, for a sample (`PUT /v1/body/measurements`: insert, or nothing); the day key, `sha256(day|kind|date)`, for a day entry at 12:00 local time (`PUT /v1/training/body-metrics/{day}` and the check-in: an upsert, the last writer of the date wins). Migration 0024 moved every `body_metrics` row here as a day entry (`manual`, 12:00 of its date in the user's zone) and dropped that table; its downgrade keeps each local day's latest weight. No code writes `apple_health` or `apple_health_export` yet (P9.2, P9.3); P9.16 adds `hevy` to the check |
+| `goals` | `id`, `user_id` (indexed), `kind` (weight / body_fat_pct / e1rm / weekly_volume / running_km), `target` numeric(9,2), `target_date` (nullable), `exercise_id` (FK `exercises`, plain key), `active`, `created_at`, `updated_at` | `exercise_id` set for `e1rm` and only for it (check); the target above 0 and below its kind's limit; at most one active goal per user and kind, and per exercise for `e1rm` (partial unique indexes `uq_goals_active_kind`, `uq_goals_active_exercise`); the start value is computed from the data, never stored. `goals` and `exercises` both hang on `users`, so the purge's one `DELETE FROM users` passes without a deferred key |
+
+A kind's value on a local day (`body/daily.py`, the one place that decides it) is the latest sample
+of that day in the user's zone, after a rank by source (`SOURCE_RANK`, a lower rank wins; every
+source of P9.1 ranks equal, P9.16 adds `hevy` last); a tie in time goes to the later row. Every
+weight the service shows is such a daily value: `GET /v1/training/body-metrics`, the BMR, the
+statistics' body block and weight series, the trend and goal progress.
+
 Nutrition (Phase 6, P6.4, per user since Phase 8, no `athlete_id`; ADR 0019):
 
 | Table | Key columns | Notes |
@@ -274,14 +290,15 @@ Nutrition (Phase 6, P6.4, per user since Phase 8, no `athlete_id`; ADR 0019):
 | `foods` | `id`, `user_id` (NULL = shared catalogue / Open Food Facts cache), `name`, `brand`, `barcode` (unique among shared rows, and per user; nullable), `kcal_100g` numeric(6,1), `protein_100g` / `carbs_100g` / `fat_100g` (numeric(5,1), nullable = unknown), `source` (manual / openfoodfacts), `created_at` | Open Food Facts results are cached here as shared rows, upserted on `barcode`; a shared row the owner edits turns `manual`, so later lookups leave it alone; a user sees the shared rows plus their own |
 | `food_favorites` | (`user_id`, `food_id`) PK | a user's favourites, shared or own foods (replaces `foods.favorite`) |
 | `food_logs` | `id`, `user_id`, `client_id` (uuid, unique per user), `date`, `meal` (breakfast / lunch / dinner / snack), `food_id` (FK), `grams` numeric(6,1), `kcal_100g`, `protein_100g`, `carbs_100g`, `fat_100g` (snapshot of the food at log time), `created_at` | upsert on `client_id`: a retried log is one row; summaries read the snapshot, so editing a food never changes past days; index (`user_id`, `date`, `meal`) |
-| `nutrition_profile` | `user_id` (PK), `sex`, `birth_year`, `height_cm`, `activity_baseline` (sedentary / light / moderate), `kcal_target`, `protein_target_g`, `updated_at` | one row per user; body weight is not here, it comes from `body_metrics` |
+| `nutrition_profile` | `user_id` (PK), `sex`, `birth_year`, `height_cm`, `activity_baseline` (sedentary / light / moderate), `kcal_target`, `protein_target_g`, `updated_at` | one row per user; body weight is not here, it is the latest daily weight of `body_measurements` |
 
 Energy balance (`nutrition/energy.py`, pure, all values are estimates; `nutrition/summary.py` reads
 the tables):
 - **Days are UTC days**, like the rest of the read API: an activity counts on the UTC date of its
   `start_date`; a food log on the `date` the client sent.
-- **BMR**: Mifflin–St Jeor (`10w + 6.25h − 5a + 5`, female `− 161`), `w` = latest `body_metrics`
-  weight on or before the day, `a` = day's year − birth year. No profile or no weight → BMR,
+- **BMR**: Mifflin–St Jeor (`10w + 6.25h − 5a + 5`, female `− 161`), `w` = the latest daily
+  weight on or before the day (its date a local date in the user's zone, the date the user wrote
+  it under; ADR 0042), `a` = day's year − birth year. No profile or no weight → BMR,
   baseline, expenditure and balance are null and `estimate_unavailable_reason` says why
   (`no_profile` / `no_body_weight`). Nothing is guessed.
 - **Baseline** = BMR × 1.2 / 1.375 / 1.55 (everyday activity, logged exercise excluded).
@@ -756,7 +773,10 @@ RPE 1–10 in 0.5 steps) and JSON numbers in responses.
 - Progress: `GET /exercises/{id}/progress` (best set, e1RM and volume per workout),
   `GET /volume/weekly` (working sets and kg per ISO week and primary muscle), `GET /prs` (standing
   records, found by replaying workouts oldest first through `detect_prs`).
-- Body metrics: `PUT /body-metrics/{date}`, `GET /body-metrics?from=&to=`.
+- Body metrics: `PUT /body-metrics/{date}` writes the day entry of that local date in
+  `body_measurements` (the next writer of the date, this route or a check-in, replaces it),
+  `GET /body-metrics?from=&to=` lists each local day's weight (flow 7f). Paths and answers are
+  those from before P9.1.
 - Planning (ADR 0018, all pure functions in `training/`): `POST /programs/generate` returns a
   deterministic rule-based preview (`generator.py`), and its `program` field is the body to `POST
   /programs` to save it. Each `planned` exercise of a workout has a `suggestion` from double
@@ -823,15 +843,16 @@ The bot stays an API client (read and write, its service key acting as the linke
 - **Local days in SQL**: a period is inclusive local dates in the user's zone; the bounds are the
   UTC instants of the local midnights (`zoneinfo`, DST-safe), so the `(user_id, …)` indexes serve
   the range, and rows are grouped by `date(timezone(:tz, start_date))`. Date columns (food logs,
-  body metrics, check-ins) are already local. Sums, counts and e1RM maxima are computed in
-  Postgres, one query per block; Python only shapes the result.
+  check-ins) are already local; a weight's day is the local date of its `measured_at` (flow 7f).
+  Sums, counts and e1RM maxima are computed in Postgres, one query per block; Python only shapes
+  the result.
 - **Blocks** of `GET /v1/stats/summary`: endurance per sport group (run, ride, walk, swim, other;
   time-weighted average heart rate, longest and fastest); strength (sessions, working sets, reps,
   tonnage, volume per muscle and exercise, best e1RM per lift, PR count, adherence to the active
   program); consistency (active days, training streak in ISO weeks, check-in streak in days,
   check-in rate); nutrition (average kcal vs target, macros, days over the sugar limit, logged
-  days); body (weight first / last / change, 7-day moving average, rate per week;
-  `body_fat_pct` null until Phase 9).
+  days); body (the daily weights of flow 7f: first / last / change, 7-day moving average, rate
+  per week; `body_fat_pct` null, P9.8 decides what it shows).
 - **Series, heatmap, PRs**: `GET /v1/stats/series?metric=&period=&bucket=day|week|month&sport=`
   gives one zero-filled point per bucket (weight: the mean, null without entries; kcal with the
   target); the default bucket is day up to 31 days, week up to 183, month beyond.
@@ -865,6 +886,61 @@ The bot stays an API client (read and write, its service key acting as the linke
   `notifications` (`stats_digest_week` / `stats_digest_month`, object id = first day of the
   period) before it is built; an empty period is claimed and not sent. Off without a bot token,
   with `STATS_DIGEST_ENABLED=false`, or with the user's `stats_digest_enabled=false`.
+
+### 7f. Body measurements, trend weight and goals (Phase 9, P9.1, ADR 0042)
+- **Measurements** (`/v1/body`, signed in, per user, `modules/body`): `PUT /measurements` stores
+  one sample with source `manual`; the server rounds `measured_at` half up to the second and keys
+  the sample by its kind, that second, its value and its source name, so the same measurement
+  again is the same row: `201` with the new row, `200` with the stored one (`ON CONFLICT DO
+  NOTHING`, then the stored row is read). `GET /measurements?kind=&from=&to=&limit=&cursor=`:
+  newest first, keyset on (`measured_at`, `id`) (ADR 0009). `DELETE /measurements/{id}`: `204`.
+  `from` and `to` are local days in the user's zone, inclusive; another user's row answers `404`
+  like a missing one (ADR 0035).
+- **Daily values** (`body/daily.py`): one query, the one place that decides a day's value (Data
+  model, "Body and goals"); `daily` and `latest_daily` of `BodyMeasurementRepository` read it.
+- **Trend** (`GET /v1/body/trend?from=&to=`, `body/trend.py`, pure): an exponential moving
+  average with α = 0.1 over the daily weights, one step per local day with a weight, seeded at the
+  user's first weight and run over the whole history, so a day's trend does not depend on the
+  range asked for; a day without a weight adds no point and keeps the trend. `change_7d_kg` and
+  `change_28d_kg` are the trend at `to` minus the trend 7 or 28 days before, each carried
+  forward from the last weight on or before its day, null when there is none. `to` defaults to
+  today in the user's zone, `from` to 89 days before it. `Decimal` arithmetic, rounded half up to
+  0.01 kg only in the answer. `lean_mass`
+  holds the measured lean masses of the range and the derived ones (`body/lean_mass.py`, pure):
+  for a body fat, the nearest weight within ±5 minutes (a tie goes to the earlier weight, then the
+  lower id) gives `weight × (1 − body fat / 100)` at the weight's time, unless a measured lean
+  mass lies within 5 minutes of that weight; a derived value is never stored.
+- **Goals** (`/v1/goals`, signed in, per user, `modules/stats`): `POST` (`201`; an `e1rm` goal
+  names a built-in exercise or one of the caller's, otherwise `400`; a second active goal of a
+  kind, or of an exercise for `e1rm`, is `409`, decided by the partial unique indexes, so two
+  requests at once cannot both pass), `GET` (by `id`, `?active=` filters), `GET`, `PATCH` and
+  `DELETE /{id}`. `PATCH` changes the target (checked against the goal's kind), the target date
+  (null clears it) and `active`; an explicit null for `target` or `active` is `422`; the kind and
+  the exercise never change.
+- **Progress** (`GET /v1/goals/{id}/progress`; `stats/goal_series.py`, `stats/projection.py`,
+  pure): the series of the goal's kind as of today in the user's zone. `weight` and
+  `body_fat_pct`: the trend above, on the days with a value in the last 28 days. `e1rm`: the best
+  e1RM of the exercise per local day of the last 28 days, from working sets of 1 to
+  `STATS_E1RM_MAX_REPS` reps as the statistics count them (`strength.daily_best_e1rm`).
+  `weekly_volume` and `running_km`: the tonnage of working sets and the distance of the `run`
+  group in km per ISO week of the 8 complete weeks before this one, a week without data counting
+  0, from the activities `/v1/stats` counts. A least-squares line through the points gives
+  `rate_per_week`, `projected_value` (carried from the day of the current value to `target_date`)
+  and `projected_date`; `on_track` says whether the projected value reaches the target. `start`
+  is the series' value as of the local day of the goal's `created_at`, computed, never stored.
+  `status` is `achieved` once the current value reached the target, `insufficient_data` without a
+  current value or with fewer than 2 points that hold data (the rate, the projected numbers and
+  `on_track` are then null), else `ok`. Values are rounded only in the answer (0.01, the progress
+  0.1). No cache.
+- **Isolation, export, deletion**: both tables carry `user_id` with `ON DELETE CASCADE`; every read
+  and write is scoped to the caller; `GET /v1/me/export` holds both tables, the purge removes them
+  with the user (ADR 0037). Both are in `VERSIONED_TABLES`, so a write invalidates the statistics
+  cache (flow 7e).
+- **Not built yet**: no screen shows `/v1/body` or `/v1/goals` (the web's progress hub is P9.8,
+  the bot's weekly review P9.9); the web and the bot read their weights through
+  `/v1/training/body-metrics`, the nutrition answers and the statistics, as before. Apple Health
+  samples come with P9.2 and P9.3, Hevy's with P9.16, measurements and goals in the demo seed
+  with P9.10.
 
 ### 8. Operations
 - `GET /health/live` (process up), `GET /health/ready` (DB + Redis reachable).
@@ -909,3 +985,5 @@ The bot stays an API client (read and write, its service key acting as the linke
 | Missed Hevy webhook (P9.15) | the incremental sync imports the workout within its interval and queues its summary when it ended less than `HEVY_SUMMARY_MAX_AGE_MINUTES` before the run (a workout logged later gets none); the summary is sent once, and neither the next sync nor a late delivery of the same workout queues another | [`tests/fault/test_hevy_missed_webhook.py`](../tests/fault/test_hevy_missed_webhook.py) |
 | A Hevy webhook fetch that keeps failing (P9.15) | an outage fails the event, the retry cron tries it again with the backoff of ADR 0008, and after 8 attempts it is a dead letter, as a Strava event is, counted in `/v1/sync/status`; a rate limit or the open breaker puts it back to `pending`, not `failed`, and arq tries it again when the window or the breaker opens, as for a Strava event | no fault test; integration: `test_a_failing_fetch_ends_as_a_dead_letter_after_the_attempts_of_a_strava_event` and `test_a_rate_limit_or_the_open_breaker_defers_without_failing` in [`tests/integration/modules/hevy/test_hevy_webhook_processing.py`](../tests/integration/modules/hevy/test_hevy_webhook_processing.py) |
 | A gym session in Hevy and in Strava (P9.15) | whichever arrives second, the Hevy workout links its Strava strength twin (`HEVY_STRAVA_MATCH_MINUTES`); the heatmap, the active minutes and the active days count one session with the workout's minutes, and the new-activity message is skipped when the Hevy workout came first; without a twin nothing changes | no fault test; integration: [`tests/integration/modules/stats/test_one_session_once.py`](../tests/integration/modules/stats/test_one_session_once.py), [`tests/integration/modules/hevy/test_hevy_strava_match.py`](../tests/integration/modules/hevy/test_hevy_strava_match.py), [`tests/integration/modules/notifications/test_notifications.py`](../tests/integration/modules/notifications/test_notifications.py) |
+| The same body measurement sent twice, or by two users (P9.1) | the sample key is unique per user (`ON CONFLICT DO NOTHING`): a repeat is the same row, answered `200`, and writes nothing (the data version stays); the same measurement of another user is a row of their own | no fault test; integration: `test_the_same_measurement_twice_is_one_row` and `test_two_users_with_the_same_measurement_have_a_row_each` in [`tests/integration/modules/body/test_body_api.py`](../tests/integration/modules/body/test_body_api.py) |
+| A user's time zone that PostgreSQL does not know, at migration 0024 (P9.1) | the move of `body_metrics` fails as a whole in the migration's transaction: no row moved, no table dropped, the database stays at 0023; a count guard stops it the same way if a row did not arrive | no fault test; integration: `test_0024_stops_on_an_unknown_zone_before_any_row_moves` in [`tests/integration/migrations/test_body_measurements_migration.py`](../tests/integration/migrations/test_body_measurements_migration.py) |
