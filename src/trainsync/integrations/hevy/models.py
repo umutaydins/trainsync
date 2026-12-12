@@ -218,7 +218,8 @@ class RoutineFoldersPage(Page):
 
 
 class BodyMeasurement(HevyModel):
-    """One entry per date. Hevy's order of these is not documented; nothing relies on it."""
+    """One entry per date. Hevy's order of these is not documented: the body read (P9.16) checks
+    the dates of page 1 on every run and reads every page unless they fall strictly."""
 
     date: dt.date
     weight_kg: float | None = None

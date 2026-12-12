@@ -17,9 +17,11 @@ from trainsync.core.jobs import JobQueue
 from trainsync.core.logging import get_logger, job_log_context
 from trainsync.core.metrics import HEVY_SYNC
 from trainsync.integrations.hevy.errors import HevyCircuitOpen, HevyRateLimited, HevyUnavailable
+from trainsync.modules.body.repository import HevyDaysWritten
 from trainsync.modules.hevy.access import HevyAccess, HevyPausedError
 from trainsync.modules.hevy.apply import AppliedEvent
 from trainsync.modules.hevy.backfill import BACKFILL, SKIPPED, YIELDED, ImportRun, run_backfill
+from trainsync.modules.hevy.body import BODY, BodyRead, day_values, read_body, store_body
 from trainsync.modules.hevy.incremental import (
     IMPORT_PENDING,
     INCREMENTAL,
@@ -55,6 +57,8 @@ YIELD_DEFER = timedelta(seconds=1)
 # The incremental sync: a deferral is a try; once they run out, the next slot of the cron queues
 # the sync again.
 SYNC_MAX_TRIES = 5
+# The body read (P9.16): a deferral is a try; once they run out, the next day's run reads again.
+BODY_SYNC_MAX_TRIES = 5
 
 DeferredError = HevyRateLimited | HevyCircuitOpen | HevyUnavailable
 
@@ -78,6 +82,8 @@ class HevyDeps:
     # `HEVY_STRAVA_MATCH_MINUTES`: a Hevy workout and a Strava strength activity that start at
     # most this far apart are one session (P9.15).
     strava_match: timedelta = STRAVA_MATCH_WINDOW
+    # `HEVY_BODY_PAGES`: the pages a body read takes while Hevy's list comes newest first (P9.16).
+    body_pages: int = 3
 
 
 def hevy_deps(ctx: dict[str, Any]) -> HevyDeps:
@@ -333,6 +339,84 @@ hevy_sync_templates_job = func(
 # Minute 41 is no multiple of five, so it never fires with the five-minute crons.
 hevy_templates_cron = cron(
     schedule_hevy_templates, name="schedule_hevy_templates", minute={41}, run_at_startup=False
+)
+
+
+async def hevy_sync_body(ctx: dict[str, Any], user_id: int) -> str:
+    """Read the user's Hevy body measurements into `body_measurements` (P9.16; ADR 0040, "Body
+    measurements"). Job id `hevy-body:{user_id}`: arq keeps one queued, deferred or running.
+
+    Outcome: synced / paused (no call made, or Hevy refused the key: nothing is written, and a
+    new key queues the read again) / skipped (no live connection, before the read or at the
+    write). A rate limit, the open breaker or an outage defers the job through arq's `Retry`;
+    nothing read by that run is written, and the next run reads from page 1 again."""
+    deps = hevy_deps(ctx)
+    with job_log_context(ctx, "hevy_sync_body", user_id=user_id):
+        try:
+            read = await read_body(deps.sessionmaker, deps.access, user_id, deps.body_pages)
+            if read is None:
+                return _body_stopped(user_id, SKIPPED)
+            found = day_values(read.entries)
+            written = await store_body(
+                deps.sessionmaker, user_id, found.values, read.removal, deps.clock()
+            )
+        except HevyPausedError:
+            return _body_stopped(user_id, "paused")
+        except (HevyRateLimited, HevyCircuitOpen, HevyUnavailable) as exc:
+            now = deps.clock()
+            defer = _defer(exc, now)
+            log.info(
+                "hevy_body_deferred",
+                user_id=user_id,
+                error=type(exc).__name__,
+                resume_at=(now + defer).isoformat(),
+            )
+            HEVY_SYNC.labels(kind=BODY, outcome="deferred").inc()
+            raise Retry(defer=defer) from None
+        except Exception:
+            # A page the client cannot read, or a failed write (an `error` line from arq); the
+            # next day's run reads again.
+            HEVY_SYNC.labels(kind=BODY, outcome="error").inc()
+            raise
+        if written is None:
+            return _body_stopped(user_id, SKIPPED)
+        _log_body(user_id, read, found.entries, found.skipped, written)
+        HEVY_SYNC.labels(kind=BODY, outcome="synced").inc()
+        return "synced"
+
+
+def _body_stopped(user_id: int, outcome: str) -> str:
+    """The body read stops for this user: Hevy is off, the key is refused or the connection is
+    gone. Nothing is written."""
+    log.info("hevy_body_paused", user_id=user_id, outcome=outcome)
+    HEVY_SYNC.labels(kind=BODY, outcome=outcome).inc()
+    return outcome
+
+
+def _log_body(
+    user_id: int, read: BodyRead, entries: int, skipped: int, written: HevyDaysWritten
+) -> None:
+    """Counts only: no date and no value of an entry (a person's body data)."""
+    log.info(
+        "hevy_body_synced",
+        user_id=user_id,
+        read=read.read,
+        order="newest_first" if read.newest_first else "other",
+        pages=read.pages,
+        page_count=read.page_count,
+        entries=entries,
+        inserted=written.inserted,
+        updated=written.updated,
+        deleted=written.deleted,
+        unchanged=written.unchanged,
+        skipped=skipped,
+    )
+
+
+# No kept result: arq refuses a job id while its result is kept, and a connect right after a run,
+# or the next day's run, must be able to queue the read again at once.
+hevy_sync_body_job = func(
+    hevy_sync_body, name="hevy_sync_body", max_tries=BODY_SYNC_MAX_TRIES, keep_result=0
 )
 
 

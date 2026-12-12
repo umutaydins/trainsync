@@ -194,6 +194,15 @@ class HevyConnectionRepository:
                 )
             )
 
+    async def store_body_synced(self, now: datetime) -> None:
+        """A body read has written what it read (P9.16): from now on a run reads every page only
+        while page 1 is not newest first."""
+        await self._session.execute(
+            update(HevyConnection)
+            .where(HevyConnection.user_id == self._user_id)
+            .values(body_synced_at=now)
+        )
+
     async def store_sync(self, started_at: datetime, now: datetime) -> bool:
         """An incremental sync that started at `started_at` has applied what it read: the next one
         reads from there, less the overlap, and `events_since` never moves back. `False` when there

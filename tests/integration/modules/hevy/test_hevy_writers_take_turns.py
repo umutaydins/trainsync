@@ -9,12 +9,14 @@ Two writers of one user that ran side by side deadlocked: the import's apply hel
 `user_data_versions` row (bumped by a trigger of migration 0018) and waited for the exercise a
 re-projection was making for a `pending` link, which waited for that version row
 (`docs/log/P9.14.md`, part 6). P9.15 adds the job that links a Hevy workout to its Strava twin
-(`hevy_match_activities`, A23 of docs/log/P9.15-brief.md)."""
+(`hevy_match_activities`, A23 of docs/log/P9.15-brief.md), P9.16 the write of the body read
+(`store_body`, R4 of docs/log/P9.16-brief.md)."""
 
 import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 
 import httpx
 import pytest
@@ -27,6 +29,7 @@ from tests.support.accounts import Account, signed_in
 from tests.support.factories import create_athlete
 from tests.support.fake_server import run_fake_hevy
 from tests.support.hevy import NOW
+from tests.support.hevy_body import body_rows_of, change_body
 from tests.support.hevy_connections import KEY_1, KEY_2, connect_hevy
 from tests.support.hevy_links import builtin_id, link_template
 from tests.support.hevy_workouts import hevy_set, hevy_workout_with
@@ -41,7 +44,10 @@ from trainsync.core.settings import Settings
 from trainsync.entrypoints.worker.settings import WorkerSettings
 from trainsync.integrations.hevy.models import ExerciseTemplate, Workout
 from trainsync.modules.activities.models import Activity
+from trainsync.modules.body.models import MeasurementKind
+from trainsync.modules.body.repository import DayValue, HevyDaysWritten
 from trainsync.modules.hevy.apply import AppliedEvent, apply_deleted, apply_updated
+from trainsync.modules.hevy.body import store_body
 from trainsync.modules.hevy.match import STRAVA_MATCH_WINDOW, match_activities
 from trainsync.modules.hevy.models import LinkOrigin
 from trainsync.modules.hevy.repository import HevyConnectionRepository
@@ -111,6 +117,10 @@ def _writers(
     async def match(user_id: int) -> object:
         return await match_activities(sessionmaker, user_id, [1], STRAVA_MATCH_WINDOW)
 
+    async def body_sync(user_id: int) -> object:
+        weight = DayValue(MeasurementKind.WEIGHT, date(2026, 12, 1), Decimal("80.4"))
+        return await store_body(sessionmaker, user_id, [weight], "none", NOW)
+
     return {
         "apply updated": (apply_new, AppliedEvent.UPDATED),
         "apply deleted": (apply_delete, AppliedEvent.DELETED),
@@ -119,6 +129,7 @@ def _writers(
         "re-link route": (relink, 200),
         "disconnect route": (disconnect, 202),
         "match job": (match, 0),
+        "body sync": (body_sync, HevyDaysWritten(inserted=1, updated=0, unchanged=0, deleted=0)),
     }
 
 
@@ -175,6 +186,7 @@ async def _held_besides_the_connection(engine: AsyncEngine, pid: int) -> list[st
         "re-link route",
         "disconnect route",
         "match job",
+        "body sync",
     ],
 )
 async def test_a_second_writer_of_the_user_waits_for_the_first_and_another_user_s_does_not(
@@ -287,3 +299,46 @@ async def test_the_sync_s_apply_and_the_match_job_of_one_user_side_by_side(
         )
         assert list(links) == [940_001]
     assert deps.strava_match == timedelta(minutes=25)
+
+
+async def test_the_body_read_and_the_sync_s_apply_of_one_user_side_by_side(
+    app: FastAPI,
+    hevy_settings: Settings,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    alice: Account,
+) -> None:
+    """Linux only: arq's `Worker.close` sends SIGUSR1. P9.16, R4: alice's body read and her
+    incremental sync, whose apply writes a new Hevy workout, run side by side in one burst worker.
+    Both write rows under her version row of ADR 0038; they take turns at her connection, and no
+    try fails. The connect's jobs run first, so nothing is queued late."""
+    async with signed_in(app, alice) as api:
+        assert (await api.put("/v1/me/hevy", json={"api_key": KEY_1})).status_code == 201
+    with run_fake_hevy(seed_workouts=0) as url:
+        settings = hevy_settings.model_copy(update={"hevy_api_base_url": url})
+        await _run_worker(settings)
+        async with httpx.AsyncClient(base_url=url) as fake:
+            added = await fake.post("/_control/workouts", json={"action": "add", "id": W2})
+            assert added.status_code == 200, added.text
+            await change_body(fake, action="put", date="2031-01-05", weight_kg=79.6)
+        pool = create_arq_redis(settings)
+        try:
+            assert await ArqJobQueue(pool).enqueue_hevy_sync(alice.id)
+            body = await pool.enqueue_job(
+                "hevy_sync_body", alice.id, _job_id=f"hevy-body:{alice.id}"
+            )
+            assert body is not None
+        finally:
+            await pool.aclose()
+        await _run_worker(settings)
+
+    async with sessionmaker() as session:
+        workouts = await session.scalars(
+            select(WorkoutRow.id).where(WorkoutRow.user_id == alice.id)
+        )
+        assert len(list(workouts)) == 1
+    rows = await body_rows_of(sessionmaker, alice.id)
+    # fake_hevy's 27 seeded entries, weight and body fat, and the weight put above.
+    assert len(rows) == 55
+    assert [(r["value"], r["source"]) for r in rows if r["measured_at"].year == 2031] == [
+        (Decimal("79.60"), "hevy")
+    ]

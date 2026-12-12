@@ -76,10 +76,11 @@ def job_ctx(
     events_overlap: timedelta = timedelta(minutes=60),
     summary_max_age: timedelta = timedelta(minutes=90),
     strava_match: timedelta = timedelta(minutes=20),
+    body_pages: int = 3,
 ) -> dict[str, Any]:
     """arq's ctx as the worker's `startup` fills it for the Hevy jobs (the defaults of
     `HEVY_BACKFILL_PAGES_PER_JOB`, `HEVY_SYNC_INTERVAL_MINUTES`, `HEVY_EVENTS_OVERLAP_MINUTES`,
-    `HEVY_SUMMARY_MAX_AGE_MINUTES` and `HEVY_STRAVA_MATCH_MINUTES`)."""
+    `HEVY_SUMMARY_MAX_AGE_MINUTES`, `HEVY_STRAVA_MATCH_MINUTES` and `HEVY_BODY_PAGES`)."""
     access = access or HevyAccess(sessionmaker, cipher, hevy, enabled=enabled)
     deps = HevyDeps(
         sessionmaker,
@@ -92,6 +93,7 @@ def job_ctx(
         events_overlap=events_overlap,
         summary_max_age=summary_max_age,
         strava_match=strava_match,
+        body_pages=body_pages,
     )
     return {HEVY_CTX_KEY: deps, "job_id": job_id}
 

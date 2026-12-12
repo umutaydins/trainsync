@@ -43,9 +43,9 @@ HEVY_BUDGET_USED = Gauge(
     "hevy_budget_used",
     "Share of the Hevy 5-minute budget used, as this process last counted it (ADR 0040)",
 )
-# Hevy workout import (P9.14). Label values are fixed lists, never a user or a workout id:
-# kind: backfill, incremental, reproject; outcome: finished, yielded, synced, reprojected,
-# deferred, paused, skipped, import_pending, error.
+# Hevy workout import (P9.14) and body read (P9.16). Label values are fixed lists, never a user
+# or a workout id: kind: backfill, incremental, reproject, body; outcome: finished, yielded,
+# synced, reprojected, deferred, paused, skipped, import_pending, error.
 HEVY_SYNC = Counter(
     "hevy_sync_total", "Hevy sync job runs by kind and outcome (P9.14)", ["kind", "outcome"]
 )

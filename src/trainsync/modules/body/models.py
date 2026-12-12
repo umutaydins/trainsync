@@ -27,7 +27,7 @@ class MeasurementSource(StrEnum):
     APPLE_HEALTH = "apple_health"  # the Shortcut (P9.2, not built yet)
     APPLE_HEALTH_EXPORT = "apple_health_export"  # the export file (P9.3, not built yet)
     CHECKIN = "checkin"  # the check-in's `body_weight_kg`
-    HEVY = "hevy"  # Hevy's body measurements, one per kind and date (P9.16, not built yet)
+    HEVY = "hevy"  # Hevy's body measurements, one per kind and date (P9.16)
 
 
 # One unit per kind: the server never converts.

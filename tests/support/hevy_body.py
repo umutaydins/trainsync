@@ -1,5 +1,7 @@
-"""A user's body measurements as plain values, for the Hevy body tests (P9.16)."""
+"""A user's body measurements as plain values, and fake_hevy's control route for body
+measurements, for the Hevy body tests (P9.16)."""
 
+import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -17,3 +19,10 @@ async def body_rows_of(
             select(table).where(table.c.user_id == user_id).order_by(table.c.id)
         )
         return [dict(row) for row in rows.mappings()]
+
+
+async def change_body(fake: httpx.AsyncClient, **change: object) -> None:
+    """`POST /_control/body_measurements`: the user puts, deletes or clears entries in the Hevy
+    app (`action`, `account`, `date`, `weight_kg`, `fat_percent`, `lean_mass_kg`)."""
+    answer = await fake.post("/_control/body_measurements", json=change)
+    assert answer.status_code == 200, answer.text
