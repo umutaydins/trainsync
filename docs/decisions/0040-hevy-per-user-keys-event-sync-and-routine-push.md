@@ -132,6 +132,15 @@ sent to Hevy as routines, and the work is part of Phase 9.
   such a routine gets its `program_day_id` back through Hevy's `routine_id`.
 - **Body measurements**: read only, `source='hevy'`, used in the trend only on days without a
   row from another source.
+  Decided on 2026-12-12 while planning P9.16, by the lead under the Hevy delegation: the body read
+  is one job per user (`hevy-body:{user_id}`), at low priority, and a writer of the user's rows
+  that takes its turn by `lock_live` first. It reads every page until one read has finished
+  (`hevy_connections.body_synced_at`); later runs check the order of page 1 and read the newest
+  `HEVY_BODY_PAGES` pages only while the dates fall strictly, else every page. Hevy rows that a
+  run's read no longer holds are removed, within what it read; a deletion at Hevy during a read
+  can hide a neighbour until a later read. Unchecked on the real API (the owner's account holds no
+  body measurement): the list's order, whether the app deletes an entry, and that `weight_kg` and
+  `lean_mass_kg` are kilograms; an owner check at the Hevy gate.
 - **Leaving**: `DELETE /v1/me/hevy` deletes the key at once and a job deletes every Hevy-sourced
   row of the user (as Strava in ADR 0037). Routines already sent stay in Hevy: its API has no
   delete. The trainsync exercises that the links created also stay (decided on 2026-12-10 with
