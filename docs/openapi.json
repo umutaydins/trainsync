@@ -3093,6 +3093,227 @@
         "title": "GoalPatch",
         "type": "object"
       },
+      "GoalPointOut": {
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "date",
+          "value"
+        ],
+        "title": "GoalPointOut",
+        "type": "object"
+      },
+      "GoalProgressOut": {
+        "description": "The weight fixture of the plan (`docs/log/P9.1-brief.md`, 3.5 a) is the example.",
+        "examples": [
+          {
+            "as_of": "2026-10-29",
+            "current": 79.83,
+            "goal_id": 7,
+            "kind": "weight",
+            "on_track": false,
+            "points": [
+              {
+                "date": "2026-10-02",
+                "value": 80.1
+              },
+              {
+                "date": "2026-10-04",
+                "value": 79.99
+              },
+              {
+                "date": "2026-10-08",
+                "value": 79.98
+              },
+              {
+                "date": "2026-10-09",
+                "value": 80.03
+              },
+              {
+                "date": "2026-10-29",
+                "value": 79.83
+              }
+            ],
+            "progress_pct": 8.5,
+            "projected_date": "2027-06-02",
+            "projected_value": 79.3,
+            "rate_per_week": -0.06,
+            "start": 80.0,
+            "status": "ok",
+            "target": 78.0,
+            "target_date": "2026-12-31",
+            "unit": "kg"
+          }
+        ],
+        "properties": {
+          "as_of": {
+            "description": "Today in your time zone",
+            "format": "date",
+            "title": "As Of",
+            "type": "string"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kind's value as of `as_of`; null if none",
+            "title": "Current"
+          },
+          "goal_id": {
+            "title": "Goal Id",
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/GoalKind"
+          },
+          "on_track": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether `projected_value` reaches the target; true when achieved; null without a target date",
+            "title": "On Track"
+          },
+          "points": {
+            "description": "The series the line was fitted to: the last 28 days, or the 8 complete ISO weeks before this one (Mondays) for weekly_volume and running_km",
+            "items": {
+              "$ref": "#/components/schemas/GoalPointOut"
+            },
+            "title": "Points",
+            "type": "array"
+          },
+          "progress_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "(start - current) / (start - target) x 100, not clamped; null without start or current, or when start equals target",
+            "title": "Progress Pct"
+          },
+          "projected_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the line reaches the target; null when it points away or is achieved",
+            "title": "Projected Date"
+          },
+          "projected_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The line's value at `target_date`; null without a target date or a rate",
+            "title": "Projected Value"
+          },
+          "rate_per_week": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The slope of a least-squares line through `points`, per week; null with fewer than 2 points",
+            "title": "Rate Per Week"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kind's value as of the day the goal was created; null if none",
+            "title": "Start"
+          },
+          "status": {
+            "$ref": "#/components/schemas/GoalStatus"
+          },
+          "target": {
+            "title": "Target",
+            "type": "number"
+          },
+          "target_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Date"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "goal_id",
+          "kind",
+          "unit",
+          "as_of",
+          "status",
+          "target",
+          "target_date",
+          "start",
+          "current",
+          "progress_pct",
+          "rate_per_week",
+          "projected_value",
+          "projected_date",
+          "on_track",
+          "points"
+        ],
+        "title": "GoalProgressOut",
+        "type": "object"
+      },
+      "GoalStatus": {
+        "enum": [
+          "ok",
+          "achieved",
+          "insufficient_data"
+        ],
+        "title": "GoalStatus",
+        "type": "string"
+      },
       "HTTPValidationError": {
         "examples": [
           {
@@ -11868,6 +12089,80 @@
           }
         ],
         "summary": "Change one of my goals",
+        "tags": [
+          "stats"
+        ]
+      }
+    },
+    "/v1/goals/{goal_id}/progress": {
+      "get": {
+        "description": "The kind's series as of today in your time zone: the trend weight or trend body fat of the last 28 days, the best e1RM per day of the last 28 days, or the weekly total of the 8 complete ISO weeks before this one (tonnage of working sets, running distance). A least-squares line through it gives the rate per week, the value at the target date and the date the target is reached. With too little data `status` is `insufficient_data` and the projected numbers are null.",
+        "operationId": "goal_progress_v1_goals__goal_id__progress_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "goal_id",
+            "required": true,
+            "schema": {
+              "examples": [
+                7
+              ],
+              "title": "Goal Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalProgressOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "goal not found"
+                }
+              }
+            },
+            "description": "No such goal of yours"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Progress of one of my goals",
         "tags": [
           "stats"
         ]

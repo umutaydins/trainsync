@@ -452,6 +452,26 @@ export interface paths {
         patch: operations["update_goal_v1_goals__goal_id__patch"];
         trace?: never;
     };
+    "/v1/goals/{goal_id}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Progress of one of my goals
+         * @description The kind's series as of today in your time zone: the trend weight or trend body fat of the last 28 days, the best e1RM per day of the last 28 days, or the weekly total of the 8 complete ISO weeks before this one (tonnage of working sets, running distance). A least-squares line through it gives the rate per week, the value at the target date and the date the target is reached. With too little data `status` is `insufficient_data` and the projected numbers are null.
+         */
+        get: operations["goal_progress_v1_goals__goal_id__progress_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me": {
         parameters: {
             query?: never;
@@ -3065,6 +3085,121 @@ export interface components {
              */
             target_date?: string | null;
         };
+        /** GoalPointOut */
+        GoalPointOut: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Value */
+            value: number;
+        };
+        /**
+         * GoalProgressOut
+         * @description The weight fixture of the plan (`docs/log/P9.1-brief.md`, 3.5 a) is the example.
+         * @example {
+         *       "as_of": "2026-10-29",
+         *       "current": 79.83,
+         *       "goal_id": 7,
+         *       "kind": "weight",
+         *       "on_track": false,
+         *       "points": [
+         *         {
+         *           "date": "2026-10-02",
+         *           "value": 80.1
+         *         },
+         *         {
+         *           "date": "2026-10-04",
+         *           "value": 79.99
+         *         },
+         *         {
+         *           "date": "2026-10-08",
+         *           "value": 79.98
+         *         },
+         *         {
+         *           "date": "2026-10-09",
+         *           "value": 80.03
+         *         },
+         *         {
+         *           "date": "2026-10-29",
+         *           "value": 79.83
+         *         }
+         *       ],
+         *       "progress_pct": 8.5,
+         *       "projected_date": "2027-06-02",
+         *       "projected_value": 79.3,
+         *       "rate_per_week": -0.06,
+         *       "start": 80,
+         *       "status": "ok",
+         *       "target": 78,
+         *       "target_date": "2026-12-31",
+         *       "unit": "kg"
+         *     }
+         */
+        GoalProgressOut: {
+            /**
+             * As Of
+             * Format: date
+             * @description Today in your time zone
+             */
+            as_of: string;
+            /**
+             * Current
+             * @description The kind's value as of `as_of`; null if none
+             */
+            current: number | null;
+            /** Goal Id */
+            goal_id: number;
+            kind: components["schemas"]["GoalKind"];
+            /**
+             * On Track
+             * @description Whether `projected_value` reaches the target; true when achieved; null without a target date
+             */
+            on_track: boolean | null;
+            /**
+             * Points
+             * @description The series the line was fitted to: the last 28 days, or the 8 complete ISO weeks before this one (Mondays) for weekly_volume and running_km
+             */
+            points: components["schemas"]["GoalPointOut"][];
+            /**
+             * Progress Pct
+             * @description (start - current) / (start - target) x 100, not clamped; null without start or current, or when start equals target
+             */
+            progress_pct: number | null;
+            /**
+             * Projected Date
+             * @description When the line reaches the target; null when it points away or is achieved
+             */
+            projected_date: string | null;
+            /**
+             * Projected Value
+             * @description The line's value at `target_date`; null without a target date or a rate
+             */
+            projected_value: number | null;
+            /**
+             * Rate Per Week
+             * @description The slope of a least-squares line through `points`, per week; null with fewer than 2 points
+             */
+            rate_per_week: number | null;
+            /**
+             * Start
+             * @description The kind's value as of the day the goal was created; null if none
+             */
+            start: number | null;
+            status: components["schemas"]["GoalStatus"];
+            /** Target */
+            target: number;
+            /** Target Date */
+            target_date: string | null;
+            /** Unit */
+            unit: string;
+        };
+        /**
+         * GoalStatus
+         * @enum {string}
+         */
+        GoalStatus: "ok" | "achieved" | "insufficient_data";
         /**
          * HTTPValidationError
          * @example {
@@ -8279,6 +8414,65 @@ export interface operations {
                     /**
                      * @example {
                      *       "detail": "an active goal of this kind exists"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    goal_progress_v1_goals__goal_id__progress_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goal_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalProgressOut"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description No such goal of yours */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "goal not found"
                      *     }
                      */
                     "application/json": unknown;

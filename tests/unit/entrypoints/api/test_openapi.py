@@ -205,6 +205,7 @@ def test_every_endpoint_is_documented(spec: dict[str, Any]) -> None:
         "GET /v1/goals/{goal_id}",
         "PATCH /v1/goals/{goal_id}",
         "DELETE /v1/goals/{goal_id}",
+        "GET /v1/goals/{goal_id}/progress",
         "GET /v1/training/exercises",
         "POST /v1/training/exercises",
         "PATCH /v1/training/exercises/{exercise_id}",

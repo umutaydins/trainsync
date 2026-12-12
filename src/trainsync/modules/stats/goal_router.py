@@ -1,12 +1,13 @@
 """`/v1/goals`: the caller's goals and their progress (P9.1, ADR 0042).
 
-Goals live in the statistics, whose series the progress of every kind needs. Another user's goal
-answers as one that does not exist (ADR 0035). The progress route is a stub on a router of its
-own that nothing registers: P9.1 part 4 writes it and registers it.
+Goals live in the statistics, whose series the progress of every kind needs (`goal_series.py`,
+`projection.py`). Another user's goal answers as one that does not exist (ADR 0035).
 """
 
-from decimal import Decimal
+from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Path, Query, Response, status
 from fastapi.exceptions import RequestValidationError
@@ -19,15 +20,18 @@ from trainsync.modules.stats.goal_schemas import (
     GoalList,
     GoalOut,
     GoalPatch,
+    GoalPointOut,
     GoalProgressOut,
     target_error,
 )
+from trainsync.modules.stats.goal_series import goal_scope, series_at
 from trainsync.modules.stats.goals import ActiveGoalExistsError, GoalRepository
-from trainsync.modules.stats.models import GoalKind
+from trainsync.modules.stats.models import GOAL_UNITS, Goal, GoalKind
+from trainsync.modules.stats.periods import local_today
+from trainsync.modules.stats.projection import Progress, Series, project
 from trainsync.modules.training.repository import ExerciseRepository
 
 router = APIRouter(prefix="/v1/goals", tags=["stats"], responses=UNAUTHORIZED)
-progress_router = APIRouter(prefix="/v1/goals", tags=["stats"], responses=UNAUTHORIZED)
 
 NOT_FOUND = error("No such goal of yours", "goal not found")
 ACTIVE_EXISTS = error(
@@ -38,6 +42,7 @@ GoalId = Annotated[int, Path(examples=[7])]
 GOAL_NOT_FOUND = "goal not found"
 EXERCISE_NOT_FOUND = "exercise not found"
 ACTIVE_GOAL_EXISTS = "an active goal of this kind exists"
+CENT, TENTH = Decimal("0.01"), Decimal("0.1")
 
 
 @router.post(
@@ -176,7 +181,7 @@ def _check_target(kind: GoalKind, target: Decimal) -> None:
         )
 
 
-@progress_router.get(
+@router.get(
     "/{goal_id}/progress",
     summary="Progress of one of my goals",
     description=(
@@ -197,4 +202,50 @@ async def goal_progress(
     clock: ClockDep,
     goal_id: GoalId,
 ) -> GoalProgressOut:
-    raise NotImplementedError("P9.1 part 4")
+    zone = ZoneInfo(principal.timezone)
+    as_of = local_today(clock(), zone)
+    async with sessionmaker() as session:
+        goal = await GoalRepository(session, principal.user_id).get(goal_id)
+        if goal is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, GOAL_NOT_FOUND)
+        scope = await goal_scope(session, principal.user_id, zone)
+        max_reps = settings.stats_e1rm_max_reps
+        now = await series_at(session, scope, goal, max_reps, as_of)
+        # The start is computed as of the local day the goal was set, never stored.
+        then = await series_at(session, scope, goal, max_reps, local_today(goal.created_at, zone))
+    progress = project(now, then.current, float(goal.target), goal.target_date)
+    return _progress_out(goal, as_of, now, then.current, progress)
+
+
+def _progress_out(
+    goal: Goal, as_of: date, now: Series, start: float | None, progress: Progress
+) -> GoalProgressOut:
+    kind = GoalKind(goal.kind)
+    return GoalProgressOut(
+        goal_id=goal.id,
+        kind=kind,
+        unit=GOAL_UNITS[kind],
+        as_of=as_of,
+        status=progress.status,
+        target=goal.target,
+        target_date=goal.target_date,
+        start=_rounded(start),
+        current=_rounded(now.current),
+        progress_pct=_rounded(progress.progress_pct, TENTH),
+        rate_per_week=_rounded(progress.rate_per_week),
+        projected_value=_rounded(progress.projected_value),
+        projected_date=progress.projected_date,
+        on_track=progress.on_track,
+        points=[GoalPointOut(date=d, value=_round(v)) for d, v in now.points],
+    )
+
+
+def _round(value: float, step: Decimal = CENT) -> Decimal:
+    """Half up to `step`, only in the answer (the `Decimal` of the float's shortest text); a zero
+    is never written as -0.0."""
+    rounded = Decimal(str(value)).quantize(step, ROUND_HALF_UP)
+    return abs(rounded) if rounded.is_zero() else rounded
+
+
+def _rounded(value: float | None, step: Decimal = CENT) -> Decimal | None:
+    return None if value is None else _round(value, step)
