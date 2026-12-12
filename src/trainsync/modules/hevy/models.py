@@ -7,6 +7,8 @@ marks it as not tracked; it is exported and goes with the connection.
 `hevy_workouts` keeps each of the user's Hevy workouts as Hevy sent it, with the `workouts` row it
 is projected into and the sets that could not be stored, by reason (P9.14); it is exported and
 goes with the connection.
+`hevy_routines` maps each day of the user's active program to the Hevy routine trainsync keeps for
+it (P9.17); it is exported and goes with the connection or the day.
 """
 
 from datetime import datetime
@@ -22,6 +24,7 @@ from sqlalchemy import (
     LargeBinary,
     String,
     Text,
+    UniqueConstraint,
     text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
@@ -42,7 +45,11 @@ class HevyConnection(Base):
     """One per user, and one user per Hevy account."""
 
     __tablename__ = "hevy_connections"
-    __table_args__ = (CheckConstraint(check_in("status", HevyStatus), name="status"),)
+    __table_args__ = (
+        CheckConstraint(check_in("status", HevyStatus), name="status"),
+        CheckConstraint("routines_created >= 0", name="routines_created"),
+        CheckConstraint("jsonb_typeof(routine_writes) = 'object'", name="routine_writes"),
+    )
 
     user_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
@@ -51,6 +58,14 @@ class HevyConnection(Base):
     username: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(16), server_default=text("'active'"))
     push_routines: Mapped[bool] = mapped_column(server_default=text("false"))
+    # The routines this connection made at Hevy (P9.17): `GET /v1/me/hevy` reports those no row of
+    # `hevy_routines` maps any more as left unmanaged.
+    routines_created: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    # Hevy's per-account limits (P9.17): for each kind of write (`folder_create`, `routine_create`,
+    # `routine_update`), the times of the writes within the last five minutes.
+    routine_writes: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, server_default=text("'{}'::jsonb")
+    )
     connected_at: Mapped[datetime] = utc_timestamp(default_now=True)
     backfill_started_at: Mapped[datetime | None] = utc_timestamp(nullable=True)
     backfill_cursor: Mapped[dict[str, Any] | None]
@@ -90,6 +105,8 @@ class LinkOrigin(StrEnum):
     PENDING = "pending"
     # The user chose: an exercise they can see, or "not tracked".
     MANUAL = "manual"
+    # The routine push made this custom template at Hevy for one of the user's exercises (P9.17).
+    PUSHED = "pushed"
 
 
 class HevyExerciseLink(Base):
@@ -98,10 +115,11 @@ class HevyExerciseLink(Base):
     __tablename__ = "hevy_exercise_links"
     __table_args__ = (
         CheckConstraint(check_in("origin", LinkOrigin), name="origin"),
-        # `builtin` and `created` have an exercise, `untracked` and `pending` have none, and
-        # `manual` has either: the user's exercise, or "not tracked".
+        # `builtin`, `created` and `pushed` have an exercise, `untracked` and `pending` have none,
+        # and `manual` has either: the user's exercise, or "not tracked".
         CheckConstraint(
-            "origin = 'manual' OR (origin IN ('builtin', 'created')) = (exercise_id IS NOT NULL)",
+            "origin = 'manual' OR (origin IN ('builtin', 'created', 'pushed'))"
+            " = (exercise_id IS NOT NULL)",
             name="exercise",
         ),
         Index("ix_hevy_exercise_links_user_id_exercise_id", "user_id", "exercise_id"),
@@ -184,3 +202,44 @@ class HevyWorkout(Base):
     skipped: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
     # When the row last changed.
     synced_at: Mapped[datetime] = utc_timestamp(default_now=True)
+
+
+class HevyRoutine(Base):
+    """One per user and day of the active program: the Hevy routine trainsync keeps for that day
+    (P9.17, ADR 0040, "Routine push"). A day keeps its row through every program version (ADR
+    0043). A null `hevy_routine_id` is a routine not made yet; a set `create_sent_at` is a create
+    whose result is not stored, which a later run settles against Hevy's list before it creates
+    again. Not versioned (ADR 0038): the statistics do not read it."""
+
+    __tablename__ = "hevy_routines"
+    __table_args__ = (
+        # One routine stands for one day of the user's; null ids (not made yet) are not compared.
+        UniqueConstraint("user_id", "hevy_routine_id"),
+        CheckConstraint("program_version >= 1", name="program_version"),
+        CheckConstraint(
+            "payload_hash IS NULL OR octet_length(payload_hash) = 32", name="payload_hash"
+        ),
+    )
+
+    # Hangs on the connection, like the links: a disconnect removes it (ADR 0040).
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("hevy_connections.user_id", ondelete="CASCADE"), primary_key=True
+    )
+    # A cascade: a removed day, or a deleted program, takes its row; its routine stays in Hevy
+    # and counts as left unmanaged. Indexed for that cascade, which looks rows up by day alone.
+    program_day_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("program_days.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    # Hevy's ids, without a format check: a routine's is text, a folder's an integer.
+    hevy_routine_id: Mapped[str | None] = mapped_column(Text)
+    hevy_folder_id: Mapped[int | None] = mapped_column(BigInteger)
+    # The program's version the routine was last written for, or that the row was made under.
+    program_version: Mapped[int] = mapped_column(Integer)
+    # SHA-256 of the payload last sent, also of one Hevy refused; null: none sent yet.
+    payload_hash: Mapped[bytes | None] = mapped_column(LargeBinary(32))
+    # When the routine was last written at Hevy.
+    pushed_at: Mapped[datetime | None] = utc_timestamp(nullable=True)
+    # Set before a create is sent, cleared when its result is stored.
+    create_sent_at: Mapped[datetime | None] = utc_timestamp(nullable=True)
+    # A fixed word with ids at most (`no_exercises`, `hevy_refused:400`), never a text from Hevy.
+    last_error: Mapped[str | None] = mapped_column(Text)

@@ -3,12 +3,19 @@
 The tables are approximations: the user can re-link a template. A muscle group without a
 counterpart (`cardio`, `neck`, `full_body`, `other`) maps to `None`: such a template is not
 tracked. Hevy has no cable category, so its cable exercises arrive as `machine`.
+
+The reverse tables (P9.17, A3 of docs/log/P9.17-brief.md) describe a trainsync exercise that the
+routine push makes as a custom template at Hevy: each muscle and each piece of equipment has one
+Hevy value, and a bodyweight exercise is `reps_only` (the type of Hevy's own bodyweight templates;
+`bodyweight_reps` was on none of them, docs/research/hevy-real-api-observations.md, implication 8),
+every other `weight_reps`.
 """
 
 import hashlib
 from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 
+from trainsync.integrations.hevy.models import EquipmentCategory, ExerciseType, MuscleGroup
 from trainsync.modules.training.models import Equipment, Muscle
 
 MUSCLES: Mapping[str, Muscle | None] = MappingProxyType(
@@ -48,6 +55,32 @@ EQUIPMENT: Mapping[str, Equipment] = MappingProxyType(
         "other": Equipment.MACHINE,
     }
 )
+HEVY_MUSCLES: Mapping[Muscle, MuscleGroup] = MappingProxyType(
+    {
+        Muscle.CHEST: "chest",
+        Muscle.BACK: "upper_back",
+        Muscle.SHOULDERS: "shoulders",
+        Muscle.BICEPS: "biceps",
+        Muscle.TRICEPS: "triceps",
+        Muscle.FOREARMS: "forearms",
+        Muscle.QUADS: "quadriceps",
+        Muscle.HAMSTRINGS: "hamstrings",
+        Muscle.GLUTES: "glutes",
+        Muscle.CALVES: "calves",
+        Muscle.CORE: "abdominals",
+    }
+)
+HEVY_EQUIPMENT: Mapping[Equipment, EquipmentCategory] = MappingProxyType(
+    {
+        Equipment.BARBELL: "barbell",
+        Equipment.DUMBBELL: "dumbbell",
+        Equipment.MACHINE: "machine",
+        Equipment.CABLE: "machine",  # Hevy has no cable category
+        Equipment.BODYWEIGHT: "none",
+        Equipment.KETTLEBELL: "kettlebell",
+        Equipment.BAND: "resistance_band",
+    }
+)
 # What Hevy may add later is read as its `other`.
 UNKNOWN_EQUIPMENT = "other"
 # The slug of an exercise the sync makes: never a built-in's (a unit test checks the seed).
@@ -77,6 +110,31 @@ def secondary(groups: Sequence[str], primary: Muscle) -> list[Muscle]:
         if mapped is not None and mapped is not primary and mapped not in found:
             found.append(mapped)
     return found
+
+
+def hevy_muscle(value: Muscle) -> MuscleGroup:
+    """Hevy's muscle group for a trainsync muscle, for a template the routine push makes."""
+    return HEVY_MUSCLES[value]
+
+
+def hevy_other_muscles(values: Sequence[Muscle], primary: Muscle) -> list[MuscleGroup]:
+    """Hevy's groups for the other muscles, in their order: each once, without the primary's."""
+    found: list[MuscleGroup] = []
+    for value in values:
+        group = hevy_muscle(value)
+        if group != hevy_muscle(primary) and group not in found:
+            found.append(group)
+    return found
+
+
+def hevy_equipment(value: Equipment) -> EquipmentCategory:
+    """Hevy's equipment category for trainsync's equipment (cable as Hevy's `machine`)."""
+    return HEVY_EQUIPMENT[value]
+
+
+def hevy_exercise_type(value: Equipment) -> ExerciseType:
+    """`reps_only` for a bodyweight exercise, `weight_reps` for every other (A3)."""
+    return "reps_only" if value is Equipment.BODYWEIGHT else "weight_reps"
 
 
 def created_slug(template_id: str) -> str:

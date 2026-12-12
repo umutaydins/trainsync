@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from trainsync.modules.hevy.link_repository import LinkCounts, LinkView
 from trainsync.modules.hevy.models import HevyConnection, HevyStatus, LinkOrigin
+from trainsync.modules.hevy.routine_repository import RoutineCounts
 
 # The `detail` of every error of `/v1/me/hevy`: fixed codes, which the web maps to its messages.
 INVALID_KEY = "invalid_key"
@@ -30,6 +31,13 @@ WEBHOOK_UNAUTHORIZED = "unauthorized"
 WEBHOOK_INVALID = "invalid_webhook"
 
 LINK_COUNTS_EXAMPLE: dict[str, Any] = {"total": 452, "created": 1, "untracked": 74, "pending": 312}
+# P9.17: a program of four days pushed, after another program of two days had been pushed before.
+ROUTINE_COUNTS_EXAMPLE: dict[str, Any] = {
+    "managed": 4,
+    "unmanaged": 2,
+    "errors": 0,
+    "pushed_at": "2026-12-09T18:20:00Z",
+}
 # FastAPI leaves null values out of the API document, so the example fills every field (P9.15,
 # A26): `last_error` is set only while the status is `invalid`, so it is a connection whose key
 # Hevy refused after the import had finished and the webhook had been set up.
@@ -44,6 +52,8 @@ CONNECTION_EXAMPLE: dict[str, Any] = {
     "backfill_finished_at": "2026-12-09T08:04:30Z",
     "exercise_links": LINK_COUNTS_EXAMPLE,
     "webhook_secret_set": True,
+    "push_routines": True,
+    "routines": ROUTINE_COUNTS_EXAMPLE,
 }
 # Plainly not a secret: the shape of one (43 URL-safe characters) and nothing more.
 WEBHOOK_SECRET_EXAMPLE: dict[str, Any] = {
@@ -111,6 +121,41 @@ class HevyLinkCounts(BaseModel):
         )
 
 
+class HevyRoutineCounts(BaseModel):
+    """The routines trainsync keeps in your Hevy account, one per day of your active program."""
+
+    model_config = ConfigDict(json_schema_extra={"examples": [ROUTINE_COUNTS_EXAMPLE]})
+
+    managed: int = Field(
+        description="Routines trainsync keeps up to date, one per day of your active program"
+    )
+    unmanaged: int = Field(
+        description=(
+            "Routines trainsync made in your Hevy account that it no longer updates, after a day "
+            "was removed or another program became active; delete them in the Hevy app if you "
+            "like"
+        )
+    )
+    errors: int = Field(
+        description=(
+            "Program days whose last push had a problem: an exercise left out, a routine Hevy "
+            "refused, or no exercise to send"
+        )
+    )
+    pushed_at: datetime | None = Field(
+        description="The last time a routine was written at Hevy; `null` before the first"
+    )
+
+    @classmethod
+    def of(cls, counts: RoutineCounts) -> Self:
+        return cls(
+            managed=counts.managed,
+            unmanaged=counts.unmanaged,
+            errors=counts.errors,
+            pushed_at=counts.pushed_at,
+        )
+
+
 class HevyConnectionOut(BaseModel):
     """The connection's state. Never the key or a part of it."""
 
@@ -138,9 +183,23 @@ class HevyConnectionOut(BaseModel):
             "`last_webhook_at` says when Hevy last reached trainsync with it"
         )
     )
+    push_routines: bool = Field(
+        description=(
+            "Your active program is sent to Hevy as routines; `PATCH /v1/me/hevy` switches it"
+        )
+    )
+    routines: HevyRoutineCounts = Field(
+        description="The routines sent to your Hevy account; all zero until the first push"
+    )
 
     @classmethod
-    def of(cls, connection: HevyConnection, links: LinkCounts, webhook_secret_set: bool) -> Self:
+    def of(
+        cls,
+        connection: HevyConnection,
+        links: LinkCounts,
+        webhook_secret_set: bool,
+        routines: RoutineCounts,
+    ) -> Self:
         return cls(
             username=connection.username,
             status=HevyStatus(connection.status),
@@ -152,7 +211,24 @@ class HevyConnectionOut(BaseModel):
             backfill_finished_at=connection.backfill_finished_at,
             exercise_links=HevyLinkCounts.of(links),
             webhook_secret_set=webhook_secret_set,
+            push_routines=connection.push_routines,
+            routines=HevyRoutineCounts.of(routines),
         )
+
+
+class HevyPushIn(BaseModel):
+    """Whether your active program is sent to Hevy as routines."""
+
+    model_config = ConfigDict(json_schema_extra={"examples": [{"push_routines": True}]})
+
+    # Strict: only JSON `true` or `false`, not `"true"`, `1` or `"yes"`.
+    push_routines: bool = Field(
+        strict=True,
+        description=(
+            "Send your active program to Hevy as routines (`true`), or stop sending (`false`). "
+            "Routines already sent stay in Hevy"
+        ),
+    )
 
 
 class HevyExerciseLinkIn(BaseModel):
@@ -184,7 +260,9 @@ class HevyExerciseLinkOut(BaseModel):
         description=(
             "Who decided: `builtin` (trainsync's map of Hevy's library), `created` (the sync made "
             "an exercise for your own template), `untracked` (no counterpart here), `pending` "
-            "(the exercise is made when a workout first uses the template), `manual` (you)"
+            "(the exercise is made when a workout first uses the template), `manual` (you), "
+            "`pushed` (trainsync made this template in your Hevy account for one of its "
+            "exercises, to send a routine)"
         )
     )
     exercise_id: int | None = Field(description="`null`: no trainsync exercise")

@@ -36,6 +36,8 @@ class JobQueue(Protocol):
 
     async def enqueue_hevy_sync_body(self, user_id: int) -> bool: ...
 
+    async def enqueue_hevy_push_routines(self, user_id: int) -> bool: ...
+
 
 class CoachEvents(Protocol):
     """Workout events the worker's coach reacts to (P6.11, ADR 0030)."""
@@ -78,6 +80,12 @@ def hevy_sync_job_id(user_id: int) -> str:
 
 def hevy_body_job_id(user_id: int) -> str:
     return f"hevy-body:{user_id}"  # one id for the read at connect and the daily run (P9.16)
+
+
+def hevy_push_job_id(user_id: int) -> str:
+    """One id for every trigger of the routine push and the daily run (P9.17): many triggers
+    while one push is queued or waits make that one push."""
+    return f"hevy-push:{user_id}"
 
 
 def hevy_reproject_job_id(user_id: int, template_id: str | None, changed_at: datetime) -> str:
@@ -200,6 +208,15 @@ class ArqJobQueue:
         run. `False` while one is queued, waiting or running."""
         job = await self.pool.enqueue_job(
             "hevy_sync_body", user_id, _job_id=hevy_body_job_id(user_id)
+        )
+        return job is not None
+
+    async def enqueue_hevy_push_routines(self, user_id: int) -> bool:
+        """Send the user's active program to Hevy as routines (P9.17), for the triggers of
+        ADR 0040 ("Routine push") and the daily run. `False` while one is queued, waiting or
+        running."""
+        job = await self.pool.enqueue_job(
+            "hevy_push_routines", user_id, _job_id=hevy_push_job_id(user_id)
         )
         return job is not None
 

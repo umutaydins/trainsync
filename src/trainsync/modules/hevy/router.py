@@ -1,5 +1,6 @@
-"""`/v1/me/hevy`: connect Hevy with a personal API key, read the connection, disconnect, list
-and change the exercise links, and make or remove the webhook secret (ADR 0040).
+"""`/v1/me/hevy`: connect Hevy with a personal API key, read the connection, switch the routine
+push, disconnect, list and change the exercise links, and make or remove the webhook secret (ADR
+0040).
 
 The routes are registered whether Hevy is on or off, so the API document always lists them;
 while `HEVY_ENABLED` is false each answers 404, as if it did not exist.
@@ -46,6 +47,7 @@ from trainsync.modules.hevy.repository import (
     HevyConnectionRepository,
     HevyDisconnectingError,
 )
+from trainsync.modules.hevy.routine_repository import HevyRoutineRepository
 from trainsync.modules.hevy.schemas import (
     ACCOUNT_DIFFERS,
     ACCOUNT_TAKEN,
@@ -62,6 +64,7 @@ from trainsync.modules.hevy.schemas import (
     HevyExerciseLinkOut,
     HevyExerciseLinkPage,
     HevyKeyIn,
+    HevyPushIn,
     HevyWebhookSecretOut,
 )
 from trainsync.modules.hevy.webhook_secret import (
@@ -215,6 +218,7 @@ async def connect(
             links = await HevyExerciseLinkRepository(session, user_id).counts()
             # The key's upsert leaves `webhook_secret_hash` alone: a new key keeps the secret.
             secret_set = await connections.webhook_secret_set()
+            routines = await HevyRoutineRepository(session, user_id).counts()
     except HevyAccountTakenError:
         raise _refused(user_id, status.HTTP_409_CONFLICT, ACCOUNT_TAKEN) from None
     except HevyAccountDiffersError:
@@ -236,7 +240,7 @@ async def connect(
         body_enqueued=body_read,
     )
     response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
-    return HevyConnectionOut.of(saved, links, secret_set)
+    return HevyConnectionOut.of(saved, links, secret_set, routines)
 
 
 @router.get(
@@ -244,7 +248,8 @@ async def connect(
     summary="My Hevy connection",
     description=(
         "The connection's status, the last sync, the import progress, how your Hevy exercise "
-        "templates are linked and whether a webhook secret is set; never the key or the secret."
+        "templates are linked, whether a webhook secret is set, and whether your program is sent "
+        "to Hevy as routines, with their counts; never the key or the secret."
     ),
     response_model=HevyConnectionOut,
 )
@@ -256,7 +261,61 @@ async def connection(principal: CurrentUser, sessionmaker: SessionmakerDep) -> H
             raise HTTPException(status.HTTP_404_NOT_FOUND, NOT_CONNECTED)
         links = await HevyExerciseLinkRepository(session, principal.user_id).counts()
         secret_set = await connections.webhook_secret_set()
-    return HevyConnectionOut.of(found, links, secret_set)
+        routines = await HevyRoutineRepository(session, principal.user_id).counts()
+    return HevyConnectionOut.of(found, links, secret_set, routines)
+
+
+@router.patch(
+    "",
+    summary="Switch the routine push to Hevy",
+    description=(
+        "`true` sends your active program to Hevy as routines, in the background: one folder "
+        "named after the program and one routine per program day, with its rep ranges and the "
+        "weights trainsync suggests, written again when the program or a suggestion changes. "
+        "Edits made to these routines in the Hevy app are overwritten at the next change. "
+        "Sending `true` again queues the push again; it writes only what changed. `false` stops "
+        "sending: nothing is deleted in your Hevy account, and a workout logged from a routine "
+        "sent before still counts as its program day. Allowed while the connection is "
+        "`invalid`: the push then waits for a new key."
+    ),
+    response_model=HevyConnectionOut,
+    responses={
+        200: {"description": "The connection, with the switch as it is now"},
+        409: error("Your connection is being removed (`hevy_disconnecting`)", DISCONNECTING),
+        422: error(
+            'The body is not `{"push_routines": true}` or `{"push_routines": false}` '
+            "(`invalid_request`); the answer never repeats what was sent",
+            INVALID_REQUEST,
+        ),
+    },
+)
+async def switch_push(
+    body: HevyPushIn,
+    principal: CurrentUser,
+    sessionmaker: SessionmakerDep,
+    queue: JobQueueDep,
+) -> HevyConnectionOut:
+    user_id = principal.user_id
+    async with sessionmaker.begin() as session:
+        connections = HevyConnectionRepository(session, user_id)
+        saved = await connections.set_push_routines(body.push_routines)
+        if saved is None:  # nothing was written
+            if await connections.get() is None:
+                raise _push_refused(user_id, status.HTTP_404_NOT_FOUND, NOT_CONNECTED)
+            raise _push_refused(user_id, status.HTTP_409_CONFLICT, DISCONNECTING)
+        links = await HevyExerciseLinkRepository(session, user_id).counts()
+        secret_set = await connections.webhook_secret_set()
+        routines = await HevyRoutineRepository(session, user_id).counts()
+    # After the commit, so the push reads the switch on. `false` queues nothing: the mapping
+    # stays, so switching on again writes only what changed.
+    enqueued = body.push_routines and await queue.enqueue_hevy_push_routines(user_id)
+    log.info(
+        "hevy_push_routines_set",
+        user_id=user_id,
+        push_routines=body.push_routines,
+        push_enqueued=enqueued,
+    )
+    return HevyConnectionOut.of(saved, links, secret_set, routines)
 
 
 @router.delete(
@@ -471,6 +530,13 @@ async def relink_exercise(
         reproject_enqueued=enqueued,
     )
     return HevyExerciseLinkOut.of(link)
+
+
+def _push_refused(user_id: int, status_code: int, outcome: str) -> HTTPException:
+    """A refused switch of the routine push: no connection, or one being removed (an `info`
+    line)."""
+    log.info("hevy_push_routines_refused", user_id=user_id, status=status_code, outcome=outcome)
+    return HTTPException(status_code, outcome)
 
 
 def _secret_refused(user_id: int, status_code: int, outcome: str) -> HTTPException:

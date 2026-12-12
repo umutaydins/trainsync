@@ -1,12 +1,14 @@
 """P9.13, third criterion: the mapping tables cover every muscle group and equipment value of
-Hevy's documented enums (`integrations/hevy/models.py`), and fail when the enum gains one."""
+Hevy's documented enums (`integrations/hevy/models.py`), and fail when the enum gains one. P9.17
+(A3): the reverse tables, for a template the routine push makes, cover every trainsync muscle and
+equipment."""
 
 import hashlib
 from typing import get_args
 
 import pytest
 
-from trainsync.integrations.hevy.models import EquipmentCategory, MuscleGroup
+from trainsync.integrations.hevy.models import EquipmentCategory, ExerciseType, MuscleGroup
 from trainsync.modules.hevy import mapping
 from trainsync.modules.training.models import Equipment, Muscle
 
@@ -101,3 +103,65 @@ def test_created_slug(template_id: str, slug: str) -> None:
     assert made == slug
     assert len(made) <= 64  # exercises.slug is String(64)
     assert mapping.created_slug(template_id) == made  # the same on every run
+
+
+# P9.17, A3 of docs/log/P9.17-brief.md, written out.
+PLAN_HEVY_MUSCLES: dict[Muscle, str] = {
+    Muscle.CHEST: "chest",
+    Muscle.BACK: "upper_back",
+    Muscle.SHOULDERS: "shoulders",
+    Muscle.BICEPS: "biceps",
+    Muscle.TRICEPS: "triceps",
+    Muscle.FOREARMS: "forearms",
+    Muscle.QUADS: "quadriceps",
+    Muscle.HAMSTRINGS: "hamstrings",
+    Muscle.GLUTES: "glutes",
+    Muscle.CALVES: "calves",
+    Muscle.CORE: "abdominals",
+}
+PLAN_HEVY_EQUIPMENT: dict[Equipment, str] = {
+    Equipment.BARBELL: "barbell",
+    Equipment.DUMBBELL: "dumbbell",
+    Equipment.MACHINE: "machine",
+    Equipment.CABLE: "machine",
+    Equipment.BODYWEIGHT: "none",
+    Equipment.KETTLEBELL: "kettlebell",
+    Equipment.BAND: "resistance_band",
+}
+
+
+def test_every_muscle_has_a_hevy_group_that_maps_back() -> None:
+    assert dict(mapping.HEVY_MUSCLES) == PLAN_HEVY_MUSCLES
+    for value in Muscle:
+        group = mapping.hevy_muscle(value)
+        assert group in get_args(MuscleGroup), value
+        assert mapping.muscle(group) is value, value
+
+
+def test_every_equipment_has_a_hevy_category() -> None:
+    assert dict(mapping.HEVY_EQUIPMENT) == PLAN_HEVY_EQUIPMENT
+    for value in Equipment:
+        category = mapping.hevy_equipment(value)
+        assert category in get_args(EquipmentCategory), value
+        expected = Equipment.MACHINE if value is Equipment.CABLE else value
+        assert mapping.equipment(category) is expected, value  # no cable category at Hevy
+
+
+@pytest.mark.parametrize(
+    ("value", "kind"),
+    [(Equipment.BODYWEIGHT, "reps_only")]
+    + [(value, "weight_reps") for value in Equipment if value is not Equipment.BODYWEIGHT],
+    ids=lambda case: str(case),
+)
+def test_a_bodyweight_exercise_is_reps_only_and_every_other_weight_reps(
+    value: Equipment, kind: str
+) -> None:
+    made = mapping.hevy_exercise_type(value)
+    assert made == kind
+    assert made in get_args(ExerciseType)
+
+
+def test_other_muscles_in_their_order_without_the_primary() -> None:
+    others = [Muscle.TRICEPS, Muscle.CHEST, Muscle.SHOULDERS, Muscle.TRICEPS]
+    assert mapping.hevy_other_muscles(others, Muscle.CHEST) == ["triceps", "shoulders"]
+    assert mapping.hevy_other_muscles([], Muscle.BACK) == []

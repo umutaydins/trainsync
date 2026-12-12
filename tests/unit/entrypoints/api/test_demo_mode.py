@@ -63,6 +63,8 @@ def test_the_spec_has_writes_and_reads() -> None:
     # The Hevy routes are in the document whether Hevy is on or off (P9.12), so their cases
     # below cannot vanish without this failing.
     assert {("PUT", "/v1/me/hevy"), ("DELETE", "/v1/me/hevy")} <= set(WRITES)
+    # P9.17: switching the routine push is a write.
+    assert ("PATCH", "/v1/me/hevy") in WRITES
     assert ("GET", "/v1/me/hevy") in READS
     # P9.13: re-linking an exercise is a write, the list of links a read.
     assert ("PUT", "/v1/me/hevy/exercises/x") in WRITES

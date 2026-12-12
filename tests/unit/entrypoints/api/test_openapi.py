@@ -81,6 +81,7 @@ EXAMPLES_KEEP_REQUIRED = (
     "HevyExerciseLinkIn",
     "HevyExerciseLinkOut",
     "HevyExerciseLinkPage",
+    "HevyPushIn",
     "HevySyncOut",
     "HevyWebhookAck",
     "HevyWebhookSecretOut",
@@ -184,6 +185,7 @@ def test_every_endpoint_is_documented(spec: dict[str, Any]) -> None:
         "DELETE /v1/me/strava",
         "GET /v1/me/hevy",
         "PUT /v1/me/hevy",
+        "PATCH /v1/me/hevy",  # P9.17: the routine push switch
         "DELETE /v1/me/hevy",
         "GET /v1/me/hevy/exercises",
         "PUT /v1/me/hevy/exercises/{template_id}",

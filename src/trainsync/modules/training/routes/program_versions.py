@@ -26,7 +26,6 @@ from trainsync.modules.training.repository import (
 from trainsync.modules.training.routes.programs import (
     NOT_FOUND,
     PROGRAM_ID_EXAMPLE,
-    UNKNOWN_EXERCISE,
     load_program,
     require_exercises,
 )
@@ -37,6 +36,11 @@ router = APIRouter(prefix="/v1/training", tags=["training"])
 VERSIONS_PAGE_DEFAULT = 50
 VERSIONS_PAGE_MAX = 200
 VERSION_NOT_FOUND = error("Unknown program, or no such version of it", "version not found")
+# The version's content cannot be written: an exercise it plans is gone, or it has no days (P9.4,
+# QA finding 2: `version has no days`).
+REVERT_REFUSED = error(
+    "A planned exercise does not exist, or the version has no days", "unknown exercise ids: [999]"
+)
 
 ProgramId = Annotated[int, Path(examples=[PROGRAM_ID_EXAMPLE])]
 
@@ -146,7 +150,7 @@ async def diff_program_versions(
         "current version."
     ),
     response_model=ProgramOut,
-    responses={**UNAUTHORIZED, 400: UNKNOWN_EXERCISE, 404: VERSION_NOT_FOUND},
+    responses={**UNAUTHORIZED, 400: REVERT_REFUSED, 404: VERSION_NOT_FOUND},
 )
 async def revert_program(
     principal: CurrentUser,

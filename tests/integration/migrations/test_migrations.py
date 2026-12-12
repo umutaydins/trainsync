@@ -50,6 +50,7 @@ TABLES = {
     "hevy_api_keys",
     "hevy_exercise_links",
     "hevy_workouts",
+    "hevy_routines",  # P9.17
 }
 
 

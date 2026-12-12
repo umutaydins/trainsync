@@ -546,7 +546,7 @@ export interface paths {
         };
         /**
          * My Hevy connection
-         * @description The connection's status, the last sync, the import progress, how your Hevy exercise templates are linked and whether a webhook secret is set; never the key or the secret.
+         * @description The connection's status, the last sync, the import progress, how your Hevy exercise templates are linked, whether a webhook secret is set, and whether your program is sent to Hevy as routines, with their counts; never the key or the secret.
          */
         get: operations["connection_v1_me_hevy_get"];
         /**
@@ -562,7 +562,11 @@ export interface paths {
         delete: operations["disconnect_v1_me_hevy_delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Switch the routine push to Hevy
+         * @description `true` sends your active program to Hevy as routines, in the background: one folder named after the program and one routine per program day, with its rep ranges and the weights trainsync suggests, written again when the program or a suggestion changes. Edits made to these routines in the Hevy app are overwritten at the next change. Sending `true` again queues the push again; it writes only what changed. `false` stops sending: nothing is deleted in your Hevy account, and a workout logged from a routine sent before still counts as its program day. Allowed while the connection is `invalid`: the push then waits for a new key.
+         */
+        patch: operations["switch_push_v1_me_hevy_patch"];
         trace?: never;
     };
     "/v1/me/hevy/exercises": {
@@ -3692,6 +3696,13 @@ export interface components {
          *       "last_error": "invalid_key",
          *       "last_synced_at": "2026-12-09T18:15:00Z",
          *       "last_webhook_at": "2026-12-09T18:02:41Z",
+         *       "push_routines": true,
+         *       "routines": {
+         *         "errors": 0,
+         *         "managed": 4,
+         *         "pushed_at": "2026-12-09T18:20:00Z",
+         *         "unmanaged": 2
+         *       },
          *       "status": "invalid",
          *       "username": "lifter_1",
          *       "webhook_secret_set": true
@@ -3724,6 +3735,13 @@ export interface components {
             last_synced_at: string | null;
             /** Last Webhook At */
             last_webhook_at: string | null;
+            /**
+             * Push Routines
+             * @description Your active program is sent to Hevy as routines; `PATCH /v1/me/hevy` switches it
+             */
+            push_routines: boolean;
+            /** @description The routines sent to your Hevy account; all zero until the first push */
+            routines: components["schemas"]["HevyRoutineCounts"];
             /** @description `active`; `invalid` once Hevy refused the stored key (save a new one); `disconnecting` until the worker has removed your Hevy data */
             status: components["schemas"]["HevyStatus"];
             /**
@@ -3812,7 +3830,7 @@ export interface components {
              * @description How Hevy counts it, as Hevy sends it, e.g. `weight_reps`
              */
             hevy_type: string;
-            /** @description Who decided: `builtin` (trainsync's map of Hevy's library), `created` (the sync made an exercise for your own template), `untracked` (no counterpart here), `pending` (the exercise is made when a workout first uses the template), `manual` (you) */
+            /** @description Who decided: `builtin` (trainsync's map of Hevy's library), `created` (the sync made an exercise for your own template), `untracked` (no counterpart here), `pending` (the exercise is made when a workout first uses the template), `manual` (you), `pushed` (trainsync made this template in your Hevy account for one of its exercises, to send a routine) */
             origin: components["schemas"]["LinkOrigin"];
             /**
              * Updated At
@@ -3920,6 +3938,52 @@ export interface components {
              * @description Not tracked: no trainsync exercise and none to come, because the muscle group has no counterpart here or you chose "not tracked"
              */
             untracked: number;
+        };
+        /**
+         * HevyPushIn
+         * @description Whether your active program is sent to Hevy as routines.
+         * @example {
+         *       "push_routines": true
+         *     }
+         */
+        HevyPushIn: {
+            /**
+             * Push Routines
+             * @description Send your active program to Hevy as routines (`true`), or stop sending (`false`). Routines already sent stay in Hevy
+             */
+            push_routines: boolean;
+        };
+        /**
+         * HevyRoutineCounts
+         * @description The routines trainsync keeps in your Hevy account, one per day of your active program.
+         * @example {
+         *       "errors": 0,
+         *       "managed": 4,
+         *       "pushed_at": "2026-12-09T18:20:00Z",
+         *       "unmanaged": 2
+         *     }
+         */
+        HevyRoutineCounts: {
+            /**
+             * Errors
+             * @description Program days whose last push had a problem: an exercise left out, a routine Hevy refused, or no exercise to send
+             */
+            errors: number;
+            /**
+             * Managed
+             * @description Routines trainsync keeps up to date, one per day of your active program
+             */
+            managed: number;
+            /**
+             * Pushed At
+             * @description The last time a routine was written at Hevy; `null` before the first
+             */
+            pushed_at: string | null;
+            /**
+             * Unmanaged
+             * @description Routines trainsync made in your Hevy account that it no longer updates, after a day was removed or another program became active; delete them in the Hevy app if you like
+             */
+            unmanaged: number;
         };
         /**
          * HevyStatus
@@ -4204,7 +4268,7 @@ export interface components {
          * @description Who decided a link (ADR 0040, "Exercise links, in detail").
          * @enum {string}
          */
-        LinkOrigin: "builtin" | "created" | "untracked" | "pending" | "manual";
+        LinkOrigin: "builtin" | "created" | "untracked" | "pending" | "manual" | "pushed";
         /**
          * LinkStatus
          * @example {
@@ -9907,6 +9971,86 @@ export interface operations {
             };
         };
     };
+    switch_push_v1_me_hevy_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HevyPushIn"];
+            };
+        };
+        responses: {
+            /** @description The connection, with the switch as it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HevyConnectionOut"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Hevy is off on this server (`Not Found`), or you have no Hevy connection (`hevy_not_connected`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "hevy_not_connected"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Your connection is being removed (`hevy_disconnecting`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "hevy_disconnecting"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description The body is not `{"push_routines": true}` or `{"push_routines": false}` (`invalid_request`); the answer never repeats what was sent */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "invalid_request"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
     exercise_links_v1_me_hevy_exercises_get: {
         parameters: {
             query?: {
@@ -13114,7 +13258,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProgramOut"];
                 };
             };
-            /** @description A planned exercise does not exist */
+            /** @description A planned exercise does not exist, or the version has no days */
             400: {
                 headers: {
                     [name: string]: unknown;

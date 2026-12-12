@@ -108,6 +108,20 @@ class HevyConnectionRepository:
         await self._session.execute(delete(HevyApiKey).where(HevyApiKey.user_id == self._user_id))
         return True
 
+    async def set_push_routines(self, value: bool) -> HevyConnection | None:
+        """Switch the routine push (P9.17), also while the connection is `invalid`. `None` when
+        there is no connection or it is being removed: then nothing is written."""
+        stored = await self._session.scalar(
+            update(HevyConnection)
+            .where(
+                HevyConnection.user_id == self._user_id,
+                HevyConnection.status != HevyStatus.DISCONNECTING.value,
+            )
+            .values(push_routines=value)
+            .returning(HevyConnection.user_id)
+        )
+        return None if stored is None else await self.get()
+
     async def lock_live(self) -> bool:
         """Hold the user's connection exclusively until the transaction ends (`FOR NO KEY
         UPDATE`), while it is not `disconnecting`: one user's Hevy writers take turns, and a
