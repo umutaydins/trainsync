@@ -35,7 +35,6 @@ KEY_TABLES = (
     "workout_sets",
     "food_logs",
     "daily_checkins",
-    "body_metrics",
 )
 
 Clock = Callable[[], datetime]

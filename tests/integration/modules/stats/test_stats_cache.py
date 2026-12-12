@@ -60,7 +60,9 @@ async def test_a_write_bumps_only_its_user_s_version(
     assert after[0] > before[0]
     assert after[1] == before[1]
     async with sessionmaker.begin() as session:
-        await session.execute(text("DELETE FROM body_metrics WHERE user_id = :u"), {"u": alice.id})
+        await session.execute(
+            text("DELETE FROM body_measurements WHERE user_id = :u"), {"u": alice.id}
+        )
     assert await _version(sessionmaker, alice.id) > after[0]
 
 

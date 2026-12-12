@@ -122,6 +122,8 @@ layers = [
     "trainsync.modules.admin | trainsync.modules.users",
     "trainsync.modules.coach | trainsync.modules.checkin | trainsync.modules.nutrition | trainsync.modules.sync | trainsync.modules.hevy",
     "trainsync.modules.training",
+    # Every module that reads or writes a weight sits above body measurements (ADR 0042).
+    "trainsync.modules.body",
     "trainsync.modules.activities",
     "trainsync.modules.strava",
     "trainsync.modules.auth",

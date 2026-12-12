@@ -1,8 +1,14 @@
-"""`/v1/training/body-metrics`: body weight per day (upserted by date)."""
+"""`/v1/training/body-metrics`: body weight per local day (upserted by date).
+
+Backed by `body_measurements` since P9.1 (ADR 0042): `PUT` writes the day entry of the date, so
+the next writer of that date (this route or the check-in) replaces it; `GET` lists each local
+day's value, the latest sample of the day, in the user's time zone.
+"""
 
 from datetime import date
 from decimal import Decimal
 from typing import Annotated, Any
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Path, Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -10,7 +16,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from trainsync.core.deps import SessionmakerDep
 from trainsync.core.errors import UNAUTHORIZED, error
 from trainsync.modules.auth.dependencies import CurrentUser
-from trainsync.modules.training.repository import BodyMetricRepository
+from trainsync.modules.body.models import MeasurementKind, MeasurementSource
+from trainsync.modules.body.repository import BodyMeasurementRepository
 from trainsync.modules.training.schemas import Kg, check_range
 
 router = APIRouter(prefix="/v1/training", tags=["training"])
@@ -55,8 +62,14 @@ async def put_body_metric(
     body: BodyMetricIn,
 ) -> BodyMetricOut:
     async with sessionmaker.begin() as session:
-        row = await BodyMetricRepository(session, principal.user_id).put(day, body.weight_kg)
-        return BodyMetricOut(date=row.date, weight_kg=row.weight_kg)
+        row = await BodyMeasurementRepository(session, principal.user_id).put_day_entry(
+            MeasurementKind.WEIGHT,
+            day,
+            body.weight_kg,
+            MeasurementSource.MANUAL,
+            ZoneInfo(principal.timezone),
+        )
+        return BodyMetricOut(date=day, weight_kg=row.value)
 
 
 @router.get(
@@ -74,5 +87,7 @@ async def list_body_metrics(
 ) -> BodyMetricList:
     check_range(start, end)
     async with sessionmaker() as session:
-        rows = await BodyMetricRepository(session, principal.user_id).between(start, end)
-    return BodyMetricList(items=[BodyMetricOut(date=r.date, weight_kg=r.weight_kg) for r in rows])
+        days = await BodyMeasurementRepository(session, principal.user_id).daily(
+            MeasurementKind.WEIGHT, ZoneInfo(principal.timezone), start, end
+        )
+    return BodyMetricList(items=[BodyMetricOut(date=d.day, weight_kg=d.value) for d in days])

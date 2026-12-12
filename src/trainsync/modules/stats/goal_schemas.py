@@ -1,0 +1,178 @@
+"""Requests and answers of `/v1/goals` (P9.1, ADR 0042)."""
+
+from datetime import date, datetime
+from decimal import Decimal
+from enum import StrEnum
+from typing import Any, Self
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from trainsync.modules.body.schemas import Number
+from trainsync.modules.stats.models import GOAL_LIMITS, GoalKind
+
+TARGET_DESCRIPTION = (
+    "In the kind's unit (weight, e1rm and weekly_volume kg, body_fat_pct %, running_km km), above "
+    "0 and below the kind's limit: weight 500, body_fat_pct 100, e1rm 1000, weekly_volume "
+    "1000000, running_km 1000"
+)
+GOAL_EXAMPLE: dict[str, Any] = {
+    "id": 7,
+    "kind": "e1rm",
+    "unit": "kg",
+    "target": 120.0,
+    "target_date": "2027-03-31",
+    "exercise_id": 3,
+    "active": True,
+    "created_at": "2026-10-01T08:00:00Z",
+    "updated_at": "2026-10-01T08:00:00Z",
+}
+
+
+class GoalStatus(StrEnum):
+    OK = "ok"
+    ACHIEVED = "achieved"  # the current value reached the target
+    INSUFFICIENT_DATA = "insufficient_data"  # no current value, or fewer than 2 points
+
+
+class GoalIn(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "examples": [
+                {"kind": "e1rm", "target": 120, "target_date": "2027-03-31", "exercise_id": 3}
+            ]
+        },
+    )
+
+    kind: GoalKind
+    target: Decimal = Field(
+        gt=0, lt=max(GOAL_LIMITS.values()), decimal_places=2, description=TARGET_DESCRIPTION
+    )
+    target_date: date | None = Field(default=None, description="Optional: the date to reach it")
+    exercise_id: int | None = Field(
+        default=None,
+        description="Required for `e1rm`, refused for the other kinds: a built-in exercise or one "
+        "of yours",
+    )
+
+    @model_validator(mode="after")
+    def _fits_the_kind(self) -> Self:
+        limit = GOAL_LIMITS[self.kind]
+        if self.target >= limit:
+            raise ValueError(f"a {self.kind.value} target must be below {limit}")
+        if (self.kind is GoalKind.E1RM) != (self.exercise_id is not None):
+            raise ValueError("exercise_id is required for e1rm and refused for the other kinds")
+        return self
+
+
+class GoalPatch(BaseModel):
+    """Only the fields sent change; `kind` and `exercise_id` never do."""
+
+    model_config = ConfigDict(
+        extra="forbid", json_schema_extra={"examples": [{"target": 77.5, "active": True}]}
+    )
+
+    target: Decimal | None = Field(
+        default=None,
+        gt=0,
+        lt=max(GOAL_LIMITS.values()),
+        decimal_places=2,
+        description=f"{TARGET_DESCRIPTION}; checked against the goal's kind",
+    )
+    target_date: date | None = Field(default=None, description="null clears it")
+    active: bool | None = Field(
+        default=None, description="At most one active goal per kind, or per exercise for e1rm"
+    )
+
+
+class GoalOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [GOAL_EXAMPLE]})
+
+    id: int
+    kind: GoalKind
+    unit: str = Field(description="Fixed per kind: kg, % or km")
+    target: Number
+    target_date: date | None
+    exercise_id: int | None = Field(description="The exercise of an `e1rm` goal; null otherwise")
+    active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class GoalList(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"items": [GOAL_EXAMPLE]}]})
+
+    items: list[GoalOut] = Field(description="By `id`")
+
+
+class GoalPointOut(BaseModel):
+    date: date
+    value: Number
+
+
+class GoalProgressOut(BaseModel):
+    """The weight fixture of the plan (`docs/log/P9.1-brief.md`, 3.5 a) is the example."""
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "goal_id": 7,
+                    "kind": "weight",
+                    "unit": "kg",
+                    "as_of": "2026-10-29",
+                    "status": "ok",
+                    "target": 78.0,
+                    "target_date": "2026-12-31",
+                    "start": 80.0,
+                    "current": 79.83,
+                    "progress_pct": 8.5,
+                    "rate_per_week": -0.06,
+                    "projected_value": 79.3,
+                    "projected_date": "2027-06-02",
+                    "on_track": False,
+                    "points": [
+                        {"date": "2026-10-02", "value": 80.1},
+                        {"date": "2026-10-04", "value": 79.99},
+                        {"date": "2026-10-08", "value": 79.98},
+                        {"date": "2026-10-09", "value": 80.03},
+                        {"date": "2026-10-29", "value": 79.83},
+                    ],
+                }
+            ]
+        }
+    )
+
+    goal_id: int
+    kind: GoalKind
+    unit: str
+    as_of: date = Field(description="Today in your time zone")
+    status: GoalStatus
+    target: Number
+    target_date: date | None
+    start: Number | None = Field(
+        description="The kind's value as of the day the goal was created; null if none"
+    )
+    current: Number | None = Field(description="The kind's value as of `as_of`; null if none")
+    progress_pct: Number | None = Field(
+        description="(start - current) / (start - target) x 100, not clamped; null without start "
+        "or current, or when start equals target"
+    )
+    rate_per_week: Number | None = Field(
+        description="The slope of a least-squares line through `points`, per week; null with "
+        "fewer than 2 points"
+    )
+    projected_value: Number | None = Field(
+        description="The line's value at `target_date`; null without a target date or a rate"
+    )
+    projected_date: date | None = Field(
+        description="When the line reaches the target; null when it points away or is achieved"
+    )
+    on_track: bool | None = Field(
+        description="Whether `projected_value` reaches the target; true when achieved; null "
+        "without a target date"
+    )
+    points: list[GoalPointOut] = Field(
+        description="The series the line was fitted to: the last 28 days, or the 8 complete ISO "
+        "weeks before this one (Mondays) for weekly_volume and running_km"
+    )

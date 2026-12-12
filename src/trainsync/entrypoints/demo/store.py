@@ -8,6 +8,7 @@ demo mode. `reset` refuses to run unless `DEMO_MODE` is on, so it can never wipe
 import uuid
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -21,13 +22,14 @@ from trainsync.entrypoints.demo.seed import DemoDataset
 from trainsync.modules.activities.repository import ActivityRepository
 from trainsync.modules.auth.models import User, UserRole
 from trainsync.modules.auth.repository import UserRepository
+from trainsync.modules.body.keys import day_entry_values
+from trainsync.modules.body.models import BodyMeasurement, MeasurementKind, MeasurementSource
 from trainsync.modules.checkin.models import DailyCheckin
 from trainsync.modules.models import Base
 from trainsync.modules.nutrition.models import Food, FoodFavorite, FoodLog, NutritionProfile
 from trainsync.modules.strava.models import Athlete
 from trainsync.modules.sync.models import SyncKind, SyncRun, SyncStatus
 from trainsync.modules.training.models import (
-    BodyMetric,
     Exercise,
     Program,
     ProgramDay,
@@ -60,7 +62,7 @@ class ResetSummary:
     sets: int
     checkins: int
     food_logs: int
-    body_metrics: int
+    body_measurements: int
 
 
 async def reset(
@@ -80,7 +82,7 @@ async def reset(
         sets=sum(len(w.sets) for w in data.workouts),
         checkins=len(data.checkins),
         food_logs=len(data.food_logs),
-        body_metrics=len(data.body_weights),
+        body_measurements=len(data.body_weights),
     )
     log.info("demo_reset", today=data.today.isoformat(), **asdict(summary))
     return summary
@@ -123,8 +125,10 @@ async def _write(session: AsyncSession, data: DemoDataset, now: datetime, timezo
         )
         for c in data.checkins
     )
+    weight, manual, zone = MeasurementKind.WEIGHT, MeasurementSource.MANUAL, ZoneInfo(timezone)
     session.add_all(
-        BodyMetric(user_id=user.id, date=d, weight_kg=kg) for d, kg in data.body_weights.items()
+        BodyMeasurement(**day_entry_values(user.id, weight, d, kg, manual, zone))
+        for d, kg in data.body_weights.items()
     )
     await _write_nutrition(session, user.id, data)
 

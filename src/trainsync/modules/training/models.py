@@ -1,7 +1,8 @@
-"""Exercises, programs, workouts, sets and body metrics (Phase 6, ADR 0017)."""
+"""Exercises, programs, workouts and sets (Phase 6, ADR 0017). Body weight is in
+`modules/body` since P9.1 (ADR 0042)."""
 
 import uuid
-from datetime import date, datetime, time
+from datetime import datetime, time
 from decimal import Decimal
 from enum import StrEnum
 
@@ -9,7 +10,6 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
-    Date,
     ForeignKey,
     Index,
     Integer,
@@ -246,16 +246,3 @@ class WorkoutSet(Base):
     completed_at: Mapped[datetime] = utc_timestamp()
     # Actual rest before this set, as measured by the client.
     rest_seconds: Mapped[int | None] = mapped_column(Integer)
-
-
-class BodyMetric(Base):
-    """Only what the user enters; nothing is derived or estimated."""
-
-    __tablename__ = "body_metrics"
-    __table_args__ = (CheckConstraint("weight_kg > 0 AND weight_kg < 500", name="weight_kg"),)
-
-    user_id: Mapped[int] = mapped_column(
-        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
-    )
-    date: Mapped[date] = mapped_column(Date, primary_key=True)
-    weight_kg: Mapped[Decimal] = mapped_column(Numeric(5, 2))

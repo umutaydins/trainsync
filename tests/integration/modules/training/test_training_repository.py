@@ -3,7 +3,7 @@
 import asyncio
 import json
 import uuid
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from importlib import resources
 
@@ -21,7 +21,6 @@ from trainsync.modules.training.models import (
     WorkoutSet,
 )
 from trainsync.modules.training.repository import (
-    BodyMetricRepository,
     ExerciseRepository,
     ProgramRepository,
     SetValues,
@@ -232,21 +231,3 @@ async def test_programs_tree_and_a_single_active_program(
     with pytest.raises(IntegrityError):
         async with sessionmaker.begin() as session:
             await session.execute(Program.__table__.update().values(active=True))
-
-
-async def test_body_metrics_upsert_by_date(sessionmaker: async_sessionmaker[AsyncSession]) -> None:
-    async with sessionmaker.begin() as session:
-        repo = BodyMetricRepository(session, OWNER_ID)
-        await repo.put(date(2026, 10, 12), Decimal("78.4"))
-        await repo.put(date(2026, 10, 14), Decimal("78.0"))
-        stored = await repo.put(date(2026, 10, 12), Decimal("78.2"))
-        assert stored.weight_kg == Decimal("78.20")
-    async with sessionmaker() as session:
-        repo = BodyMetricRepository(session, OWNER_ID)
-        assert [(m.date.day, m.weight_kg) for m in await repo.between()] == [
-            (12, Decimal("78.20")),
-            (14, Decimal("78.00")),
-        ]
-        latest = await repo.latest(on_or_before=date(2026, 10, 13))
-        assert latest is not None
-        assert latest.date == date(2026, 10, 12)

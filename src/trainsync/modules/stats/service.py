@@ -7,6 +7,7 @@ from sqlalchemy import func, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from trainsync.modules.activities.models import Activity
+from trainsync.modules.body.models import BodyMeasurement
 from trainsync.modules.checkin.models import DailyCheckin
 from trainsync.modules.nutrition.models import FoodLog
 from trainsync.modules.stats import adherence, body, consistency, endurance, food, strength
@@ -28,7 +29,7 @@ from trainsync.modules.stats.schemas import (
     change,
 )
 from trainsync.modules.stats.scope import Scope
-from trainsync.modules.training.models import BodyMetric, Workout
+from trainsync.modules.training.models import Workout
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,7 +51,9 @@ async def first_day(session: AsyncSession, scope: Scope) -> date | None:
             Workout.user_id == scope.user_id
         ),
         select(func.min(FoodLog.date)).where(FoodLog.user_id == scope.user_id),
-        select(func.min(BodyMetric.date)).where(BodyMetric.user_id == scope.user_id),
+        select(func.min(scope.local_date(BodyMeasurement.measured_at))).where(
+            BodyMeasurement.user_id == scope.user_id
+        ),
         select(func.min(DailyCheckin.date)).where(DailyCheckin.user_id == scope.user_id),
     ).subquery()
     first: date | None = await session.scalar(select(func.min(starts.c[0])))

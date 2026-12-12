@@ -2,7 +2,9 @@
 
 Dates are the owner's local days (`CHECKIN_TZ`): the bot asks in the evening and stores the
 answer under that day. `PUT /v1/checkins/{date}` is an idempotent upsert by date, so a retried or
-repeated answer never creates a second row; a body weight is also written to `body_metrics`.
+repeated answer never creates a second row. A body weight is also written as the day's weight
+(`modules/body`, ADR 0042), the same row `PUT /v1/training/body-metrics/{day}` writes: the last
+writer of the day wins.
 """
 
 from datetime import date, datetime, timedelta
@@ -17,14 +19,12 @@ from trainsync.core.deps import ClockDep, SessionmakerDep, SettingsDep
 from trainsync.core.errors import UNAUTHORIZED, error
 from trainsync.core.localtime import local_today
 from trainsync.modules.auth.dependencies import CurrentUser
+from trainsync.modules.body.models import MeasurementKind, MeasurementSource
+from trainsync.modules.body.repository import BodyMeasurementRepository
 from trainsync.modules.checkin.models import CheckinStatus, DailyCheckin
 from trainsync.modules.checkin.repository import CheckinRepository, CheckinValues
 from trainsync.modules.checkin.streaks import adherence, current_streak, longest_streak
-from trainsync.modules.training.repository import (
-    BodyMetricRepository,
-    ProgramRepository,
-    WorkoutRepository,
-)
+from trainsync.modules.training.repository import ProgramRepository, WorkoutRepository
 from trainsync.modules.training.schemas import Kg
 
 router = APIRouter(prefix="/v1/checkins", tags=["training"])
@@ -295,7 +295,13 @@ async def put_checkin(
         )
         row, created = await CheckinRepository(session, principal.user_id).put(day, values, clock())
         if body.body_weight_kg is not None:
-            await BodyMetricRepository(session, principal.user_id).put(day, body.body_weight_kg)
+            await BodyMeasurementRepository(session, principal.user_id).put_day_entry(
+                MeasurementKind.WEIGHT,
+                day,
+                body.body_weight_kg,
+                MeasurementSource.CHECKIN,
+                ZoneInfo(principal.timezone),
+            )
         out = CheckinOut.from_row(row)
     response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
     return out

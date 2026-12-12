@@ -59,12 +59,14 @@ OWNED = (
     "program_exercises",
     "workouts",
     "workout_sets",
-    "body_metrics",
+    "body_measurements",
     "daily_checkins",
     "food_logs",
     "nutrition_profile",
     "notifications",
 )
+# At 0014 the weights are in `body_metrics` again (0024 moved them, its downgrade back).
+OWNED_AT_0014 = tuple("body_metrics" if t == "body_measurements" else t for t in OWNED)
 
 
 async def _run(url: str, *statements: str) -> list[list[tuple[object, ...]]]:
@@ -132,7 +134,7 @@ def test_single_user_data_becomes_the_owner_s_and_back(
     assert run(pg_url, "SELECT chat_id, lang, profanity FROM chat_settings") == [
         [(CHAT, "tr", "max")]
     ]
-    for table in OWNED:
+    for table in OWNED_AT_0014:
         [[(count,)]] = run(pg_url, f"SELECT count(*) FROM {table}")  # noqa: S608
         assert count > 0, table
 
