@@ -2847,6 +2847,252 @@
         "title": "GenerateIn",
         "type": "object"
       },
+      "GoalIn": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "exercise_id": 3,
+            "kind": "e1rm",
+            "target": 120,
+            "target_date": "2027-03-31"
+          }
+        ],
+        "properties": {
+          "exercise_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Required for `e1rm`, refused for the other kinds: a built-in exercise or one of yours",
+            "title": "Exercise Id"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/GoalKind"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 1000000.0,
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "In the kind's unit (weight, e1rm and weekly_volume kg, body_fat_pct %, running_km km), above 0 and below the kind's limit: weight 500, body_fat_pct 100, e1rm 1000, weekly_volume 1000000, running_km 1000",
+            "title": "Target"
+          },
+          "target_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional: the date to reach it",
+            "title": "Target Date"
+          }
+        },
+        "required": [
+          "kind",
+          "target"
+        ],
+        "title": "GoalIn",
+        "type": "object"
+      },
+      "GoalKind": {
+        "enum": [
+          "weight",
+          "body_fat_pct",
+          "e1rm",
+          "weekly_volume",
+          "running_km"
+        ],
+        "title": "GoalKind",
+        "type": "string"
+      },
+      "GoalList": {
+        "examples": [
+          {
+            "items": [
+              {
+                "active": true,
+                "created_at": "2026-10-01T08:00:00Z",
+                "exercise_id": 3,
+                "id": 7,
+                "kind": "e1rm",
+                "target": 120.0,
+                "target_date": "2027-03-31",
+                "unit": "kg",
+                "updated_at": "2026-10-01T08:00:00Z"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "items": {
+            "description": "By `id`",
+            "items": {
+              "$ref": "#/components/schemas/GoalOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "GoalList",
+        "type": "object"
+      },
+      "GoalOut": {
+        "examples": [
+          {
+            "active": true,
+            "created_at": "2026-10-01T08:00:00Z",
+            "exercise_id": 3,
+            "id": 7,
+            "kind": "e1rm",
+            "target": 120.0,
+            "target_date": "2027-03-31",
+            "unit": "kg",
+            "updated_at": "2026-10-01T08:00:00Z"
+          }
+        ],
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "exercise_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The exercise of an `e1rm` goal; null otherwise",
+            "title": "Exercise Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/GoalKind"
+          },
+          "target": {
+            "title": "Target",
+            "type": "number"
+          },
+          "target_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Date"
+          },
+          "unit": {
+            "description": "Fixed per kind: kg, % or km",
+            "title": "Unit",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "unit",
+          "target",
+          "target_date",
+          "exercise_id",
+          "active",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "GoalOut",
+        "type": "object"
+      },
+      "GoalPatch": {
+        "additionalProperties": false,
+        "description": "Only the fields sent change; `kind` and `exercise_id` never do.",
+        "examples": [
+          {
+            "active": true,
+            "target": 77.5
+          }
+        ],
+        "properties": {
+          "active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "At most one active goal per kind, or per exercise for e1rm",
+            "title": "Active"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 1000000.0,
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "In the kind's unit (weight, e1rm and weekly_volume kg, body_fat_pct %, running_km km), above 0 and below the kind's limit: weight 500, body_fat_pct 100, e1rm 1000, weekly_volume 1000000, running_km 1000; checked against the goal's kind",
+            "title": "Target"
+          },
+          "target_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null clears it",
+            "title": "Target Date"
+          }
+        },
+        "title": "GoalPatch",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "examples": [
           {
@@ -11247,6 +11493,383 @@
         "summary": "Save a day's check-in (idempotent)",
         "tags": [
           "training"
+        ]
+      }
+    },
+    "/v1/goals": {
+      "get": {
+        "description": "By `id`; `active` filters, omitted lists all.",
+        "operationId": "list_goals_v1_goals_get",
+        "parameters": [
+          {
+            "description": "Omitted: active and inactive",
+            "in": "query",
+            "name": "active",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Omitted: active and inactive",
+              "title": "Active"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "List my goals",
+        "tags": [
+          "stats"
+        ]
+      },
+      "post": {
+        "description": "A goal of a kind, with a target in the kind's unit and an optional target date. An `e1rm` goal names an exercise: a built-in one or one of yours. At most one active goal per kind, and per exercise for `e1rm`.",
+        "operationId": "create_goal_v1_goals_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoalIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "exercise not found"
+                }
+              }
+            },
+            "description": "The exercise is neither built-in nor yours"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "an active goal of this kind exists"
+                }
+              }
+            },
+            "description": "You have an active goal of this kind, or of this exercise for `e1rm`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Set a goal",
+        "tags": [
+          "stats"
+        ]
+      }
+    },
+    "/v1/goals/{goal_id}": {
+      "delete": {
+        "operationId": "delete_goal_v1_goals__goal_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "goal_id",
+            "required": true,
+            "schema": {
+              "examples": [
+                7
+              ],
+              "title": "Goal Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "goal not found"
+                }
+              }
+            },
+            "description": "No such goal of yours"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Delete one of my goals",
+        "tags": [
+          "stats"
+        ]
+      },
+      "get": {
+        "operationId": "get_goal_v1_goals__goal_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "goal_id",
+            "required": true,
+            "schema": {
+              "examples": [
+                7
+              ],
+              "title": "Goal Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "goal not found"
+                }
+              }
+            },
+            "description": "No such goal of yours"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Get one of my goals",
+        "tags": [
+          "stats"
+        ]
+      },
+      "patch": {
+        "description": "Changes the target, the target date (null clears it) or whether the goal is active; the kind and the exercise never change. A target is checked against the goal's kind.",
+        "operationId": "update_goal_v1_goals__goal_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "goal_id",
+            "required": true,
+            "schema": {
+              "examples": [
+                7
+              ],
+              "title": "Goal Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoalPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "goal not found"
+                }
+              }
+            },
+            "description": "No such goal of yours"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "an active goal of this kind exists"
+                }
+              }
+            },
+            "description": "You have an active goal of this kind, or of this exercise for `e1rm`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Change one of my goals",
+        "tags": [
+          "stats"
         ]
       }
     },

@@ -7,8 +7,8 @@ from decimal import Decimal
 import pytest
 from asgi_lifespan import LifespanManager
 from fastapi import FastAPI
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy import func, select, text
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, async_sessionmaker
 
 from tests.support.accounts import API_KEY, PASSWORD, Account, client, create_user, signed_in
 from tests.support.factories import create_athlete, strava_activity
@@ -107,6 +107,11 @@ async def _seed(
             equipment=Equipment.MACHINE,
         )
     bench = await builtin_id(sessionmaker, "bench-press")
+    # P9.1: an `e1rm` goal on the exercise the template sync made: the user's own, so the purge
+    # deletes the goal and the exercise it names in one statement.
+    async with signed_in(app, account) as api:
+        goal = await api.post("/v1/goals", json={"kind": "e1rm", "target": 80, "exercise_id": made})
+        assert goal.status_code == 201, goal.text
     await link_template(
         sessionmaker, user_id, "79D0BB3A", origin=LinkOrigin.BUILTIN, exercise_id=bench
     )
@@ -172,6 +177,10 @@ async def test_export_has_every_row_of_mine_and_no_secret(
     measured = {(r["kind"], r["source"]) for r in document["tables"].get("body_measurements", [])}
     assert measured == {("body_fat_pct", "manual"), ("weight", "manual")}
     assert "body_metrics" not in document["tables"]
+    # P9.1: the goals, Alice's own, on her own exercise.
+    own_exercises = {row["id"] for row in document["tables"]["exercises"]}
+    goals = document["tables"].get("goals", [])
+    assert [(r["kind"], r["exercise_id"] in own_exercises) for r in goals] == [("e1rm", True)]
     assert hevy_key(alice.id) not in response.text
     assert alice_hevy.decode() not in response.text
 
@@ -184,6 +193,9 @@ async def test_delete_ends_access_at_once_and_the_purge_removes_everything(
     await _seed(app, sessionmaker, alice)
     await _seed(app, sessionmaker, bob)
     bob_rows = await _rows_of(sessionmaker, bob.id)
+    # P9.1: both have measurements and a goal, so the purge below has them to remove.
+    for rows in (bob_rows, await _rows_of(sessionmaker, alice.id)):
+        assert {"body_measurements": 2, "goals": 1}.items() <= rows.items()
     async with signed_in(app, alice) as api:
         assert (
             await api.request("DELETE", "/v1/me", json={"password": "wrong!"})
@@ -214,6 +226,84 @@ async def test_delete_ends_access_at_once_and_the_purge_removes_everything(
             json={"email": alice.email, "password": PASSWORD, "invite_code": code},
         )
     assert again.status_code == 201
+
+
+# The tables whose rows a `DELETE FROM users` removes by cascade, in the order PostgreSQL fires
+# their keys' triggers: by trigger name, which holds the trigger's object id as text. Two keys
+# created one after the other fire in that order; after the migration tests' rounds the counter can
+# have reached another number of digits, so a key re-created alone may still sort first.
+CASCADE_ORDER = text(
+    """
+    SELECT c.conrelid::regclass::text
+    FROM pg_trigger AS t JOIN pg_constraint AS c ON c.oid = t.tgconstraint
+    WHERE t.tgrelid = 'users'::regclass AND t.tgfoid = '"RI_FKey_cascade_del"'::regproc
+      AND c.conname IN ('fk_goals_user_id_users', 'fk_exercises_user_id_users')
+    ORDER BY t.tgname
+    """
+)
+
+
+COUNT_USERS = text("SELECT count(*) FROM users WHERE id = :user")
+USER_KEYS = {"exercises": "fk_exercises_user_id_users", "goals": "fk_goals_user_id_users"}
+
+
+async def _recreate_key(conn: AsyncConnection, table: str, name: str) -> None:
+    """Drops the key and adds it again as it was, with a new object id."""
+    definition = await conn.scalar(
+        text("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = :name"),
+        {"name": name},
+    )
+    await conn.execute(text(f"ALTER TABLE {table} DROP CONSTRAINT {name}"))
+    await conn.execute(text(f"ALTER TABLE {table} ADD CONSTRAINT {name} {definition}"))
+
+
+@pytest.mark.parametrize(
+    "order",
+    [["exercises", "goals"], ["goals", "exercises"]],
+    ids=["the exercises' cascade first", "the goals' cascade first"],
+)
+async def test_the_purge_passes_whichever_key_was_created_first(
+    app: FastAPI,
+    engine: AsyncEngine,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    order: list[str],
+) -> None:
+    """P9.1 (plan 1.1): a goal's plain key to the user's own exercise does not stop the purge's
+    one `DELETE FROM users`, whichever of the two cascades runs first. The schema change is made
+    in a transaction that is rolled back."""
+    alice = await create_user(sessionmaker, "alice@example.com")
+    bob = await create_user(sessionmaker, "bob@example.com")
+    await _seed(app, sessionmaker, alice)
+    await _seed(app, sessionmaker, bob)
+    bob_rows = await _rows_of(sessionmaker, bob.id)
+    async with signed_in(app, alice) as api:
+        assert (
+            await api.request("DELETE", "/v1/me", json={"password": PASSWORD})
+        ).status_code == 204
+    async with engine.connect() as conn:
+        outer = await conn.begin()
+        try:
+            for table in order:
+                await _recreate_key(conn, table, USER_KEYS[table])
+            assert list(await conn.scalars(CASCADE_ORDER)) == order
+            in_outer = async_sessionmaker(
+                bind=conn, expire_on_commit=False, join_transaction_mode="create_savepoint"
+            )
+            assert await purge(in_outer, Strava(), alice.id) == "purged"
+            assert await _counts(conn, alice.id) == {"goals": 0, "body_measurements": 0}
+            assert await _counts(conn, bob.id) == {"goals": 1, "body_measurements": 2}
+            assert await conn.scalar(COUNT_USERS, {"user": alice.id}) == 0
+        finally:
+            await outer.rollback()
+    assert await _rows_of(sessionmaker, bob.id) == bob_rows
+
+
+async def _counts(conn: AsyncConnection, user_id: int) -> dict[str, int]:
+    found = {}
+    for name in ("goals", "body_measurements"):
+        count = text(f"SELECT count(*) FROM {name} WHERE user_id = :user")  # noqa: S608
+        found[name] = int(await conn.scalar(count, {"user": user_id}) or 0)
+    return found
 
 
 async def test_delete_account_stops_hevy_at_once(

@@ -67,6 +67,11 @@ def test_the_spec_has_writes_and_reads() -> None:
     # P9.13: re-linking an exercise is a write, the list of links a read.
     assert ("PUT", "/v1/me/hevy/exercises/x") in WRITES
     assert ("GET", "/v1/me/hevy/exercises") in READS
+    # P9.1: setting, changing and deleting a goal are writes; the goals are reads.
+    assert {("POST", "/v1/goals"), ("PATCH", "/v1/goals/1"), ("DELETE", "/v1/goals/1")} <= set(
+        WRITES
+    )
+    assert {("GET", "/v1/goals"), ("GET", "/v1/goals/1")} <= set(READS)
 
 
 async def _client(demo: bool) -> AsyncIterator[httpx.AsyncClient]:

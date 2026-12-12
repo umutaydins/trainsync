@@ -406,6 +406,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/goals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List my goals
+         * @description By `id`; `active` filters, omitted lists all.
+         */
+        get: operations["list_goals_v1_goals_get"];
+        put?: never;
+        /**
+         * Set a goal
+         * @description A goal of a kind, with a target in the kind's unit and an optional target date. An `e1rm` goal names an exercise: a built-in one or one of yours. At most one active goal per kind, and per exercise for `e1rm`.
+         */
+        post: operations["create_goal_v1_goals_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/goals/{goal_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get one of my goals */
+        get: operations["get_goal_v1_goals__goal_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete one of my goals */
+        delete: operations["delete_goal_v1_goals__goal_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Change one of my goals
+         * @description Changes the target, the target date (null clears it) or whether the goal is active; the kind and the exercise never change. A target is checked against the goal's kind.
+         */
+        patch: operations["update_goal_v1_goals__goal_id__patch"];
+        trace?: never;
+    };
     "/v1/me": {
         parameters: {
             query?: never;
@@ -2891,6 +2937,133 @@ export interface components {
              * @default 8
              */
             weeks: number;
+        };
+        /**
+         * GoalIn
+         * @example {
+         *       "exercise_id": 3,
+         *       "kind": "e1rm",
+         *       "target": 120,
+         *       "target_date": "2027-03-31"
+         *     }
+         */
+        GoalIn: {
+            /**
+             * Exercise Id
+             * @description Required for `e1rm`, refused for the other kinds: a built-in exercise or one of yours
+             */
+            exercise_id?: number | null;
+            kind: components["schemas"]["GoalKind"];
+            /**
+             * Target
+             * @description In the kind's unit (weight, e1rm and weekly_volume kg, body_fat_pct %, running_km km), above 0 and below the kind's limit: weight 500, body_fat_pct 100, e1rm 1000, weekly_volume 1000000, running_km 1000
+             */
+            target: number | string;
+            /**
+             * Target Date
+             * @description Optional: the date to reach it
+             */
+            target_date?: string | null;
+        };
+        /**
+         * GoalKind
+         * @enum {string}
+         */
+        GoalKind: "weight" | "body_fat_pct" | "e1rm" | "weekly_volume" | "running_km";
+        /**
+         * GoalList
+         * @example {
+         *       "items": [
+         *         {
+         *           "active": true,
+         *           "created_at": "2026-10-01T08:00:00Z",
+         *           "exercise_id": 3,
+         *           "id": 7,
+         *           "kind": "e1rm",
+         *           "target": 120,
+         *           "target_date": "2027-03-31",
+         *           "unit": "kg",
+         *           "updated_at": "2026-10-01T08:00:00Z"
+         *         }
+         *       ]
+         *     }
+         */
+        GoalList: {
+            /**
+             * Items
+             * @description By `id`
+             */
+            items: components["schemas"]["GoalOut"][];
+        };
+        /**
+         * GoalOut
+         * @example {
+         *       "active": true,
+         *       "created_at": "2026-10-01T08:00:00Z",
+         *       "exercise_id": 3,
+         *       "id": 7,
+         *       "kind": "e1rm",
+         *       "target": 120,
+         *       "target_date": "2027-03-31",
+         *       "unit": "kg",
+         *       "updated_at": "2026-10-01T08:00:00Z"
+         *     }
+         */
+        GoalOut: {
+            /** Active */
+            active: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Exercise Id
+             * @description The exercise of an `e1rm` goal; null otherwise
+             */
+            exercise_id: number | null;
+            /** Id */
+            id: number;
+            kind: components["schemas"]["GoalKind"];
+            /** Target */
+            target: number;
+            /** Target Date */
+            target_date: string | null;
+            /**
+             * Unit
+             * @description Fixed per kind: kg, % or km
+             */
+            unit: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * GoalPatch
+         * @description Only the fields sent change; `kind` and `exercise_id` never do.
+         * @example {
+         *       "active": true,
+         *       "target": 77.5
+         *     }
+         */
+        GoalPatch: {
+            /**
+             * Active
+             * @description At most one active goal per kind, or per exercise for e1rm
+             */
+            active?: boolean | null;
+            /**
+             * Target
+             * @description In the kind's unit (weight, e1rm and weekly_volume kg, body_fat_pct %, running_km km), above 0 and below the kind's limit: weight 500, body_fat_pct 100, e1rm 1000, weekly_volume 1000000, running_km 1000; checked against the goal's kind
+             */
+            target?: number | string | null;
+            /**
+             * Target Date
+             * @description null clears it
+             */
+            target_date?: string | null;
         };
         /**
          * HTTPValidationError
@@ -7792,6 +7965,320 @@ export interface operations {
                     /**
                      * @example {
                      *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_goals_v1_goals_get: {
+        parameters: {
+            query?: {
+                /** @description Omitted: active and inactive */
+                active?: boolean | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalList"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_goal_v1_goals_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoalIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalOut"];
+                };
+            };
+            /** @description The exercise is neither built-in nor yours */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "exercise not found"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description You have an active goal of this kind, or of this exercise for `e1rm` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "an active goal of this kind exists"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_goal_v1_goals__goal_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goal_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalOut"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description No such goal of yours */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "goal not found"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_goal_v1_goals__goal_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goal_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description No such goal of yours */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "goal not found"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_goal_v1_goals__goal_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goal_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoalPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalOut"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description No such goal of yours */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "goal not found"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description You have an active goal of this kind, or of this exercise for `e1rm` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "an active goal of this kind exists"
                      *     }
                      */
                     "application/json": unknown;

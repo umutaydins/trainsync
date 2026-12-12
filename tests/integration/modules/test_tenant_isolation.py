@@ -75,6 +75,7 @@ class Owned:
     activity_id: int
     session_id: int
     measurement_id: int
+    goal_id: int  # an `e1rm` goal on A's own exercise
 
 
 @pytest.fixture
@@ -153,6 +154,12 @@ async def _create_everything(
         ),
         201,
     )
+    goal = await _ok(
+        await api.post(
+            "/v1/goals", json={"kind": "e1rm", "target": 60, "exercise_id": custom["id"]}
+        ),
+        201,
+    )
     food = await _ok(
         await api.post("/v1/nutrition/foods", json={"name": "Alice's granola", "kcal_100g": 450}),
         201,
@@ -193,6 +200,7 @@ async def _create_everything(
         activity_id=777,
         session_id=sessions["items"][0]["id"],
         measurement_id=measurement["id"],
+        goal_id=goal["id"],
     )
 
 
@@ -211,6 +219,7 @@ def _path_values(owned: Owned, method: str, path: str) -> dict[str, object]:
         "day": DAY,
         "template_id": HEVY_TEMPLATE,
         "measurement_id": owned.measurement_id,
+        "goal_id": owned.goal_id,
     }
 
 
@@ -241,6 +250,8 @@ def _body(method: str, path: str, owned: Owned) -> dict[str, Any] | None:
         return {"ended_at": STARTED.isoformat()}
     if path == "/v1/me/hevy/exercises/{template_id}":  # B has no connection: 404
         return {"exercise_id": owned.bench_id}
+    if path == "/v1/goals/{goal_id}":  # a valid change, so the answer is the 404, not a 422
+        return {"active": False}
     return {"name": "stolen"} if method == "PATCH" else {}
 
 
@@ -289,6 +300,13 @@ async def test_user_b_gets_404_on_every_one_of_user_a_s_ids(
         samples = await _ok(await as_alice.get("/v1/body/measurements"))
         assert [m["value"] for m in samples["items"]] == [64.0, 64.2]
         assert samples["items"][1]["id"] == owned.measurement_id
+        # B could neither change nor delete A's goal.
+        goal = await _ok(await as_alice.get(f"/v1/goals/{owned.goal_id}"))
+        assert (goal["exercise_id"], goal["target"], goal["active"]) == (
+            owned.exercise_id,
+            60.0,
+            True,
+        )
     link = (await links_of(sessionmaker, alice.id))[HEVY_TEMPLATE]
     assert (link["origin"], link["exercise_id"]) == ("builtin", owned.bench_id)
 
@@ -299,7 +317,7 @@ async def test_lists_never_show_another_user_s_rows(
     alice = await create_user(sessionmaker, "alice@example.com")
     bob = await create_user(sessionmaker, "bob@example.com")
     async with signed_in(app, alice) as as_alice:
-        await _create_everything(as_alice, sessionmaker, alice)
+        owned = await _create_everything(as_alice, sessionmaker, alice)
         mine = await _ok(await as_alice.get("/v1/sync/status"))
         assert (mine["hevy"]["workouts"], mine["hevy"]["skipped_sets"]) == (1, {"untracked": 1})
     async with signed_in(app, bob) as as_bob:
@@ -311,6 +329,7 @@ async def test_lists_never_show_another_user_s_rows(
             "/v1/activities": "items",
             "/v1/checkins": "items",
             "/v1/body/measurements": "items",  # P9.1
+            "/v1/goals": "items",  # P9.1
         }
         for path, key in empty_lists.items():
             params = {"from": "2026-10-01", "to": "2026-10-31"} if "checkins" in path else None
@@ -338,6 +357,11 @@ async def test_lists_never_show_another_user_s_rows(
             await as_bob.get("/v1/body/trend", params={"from": "2026-10-01", "to": "2026-10-31"})
         )
         assert (trend["points"], trend["latest"], trend["lean_mass"]) == ([], None, [])
+        # P9.1: B cannot set a goal on A's custom exercise: it is not B's to see.
+        stolen = await as_bob.post(
+            "/v1/goals", json={"kind": "e1rm", "target": 60, "exercise_id": owned.exercise_id}
+        )
+        assert (stolen.status_code, stolen.json()) == (400, {"detail": "exercise not found"})
 
 
 async def _nothing_of_alice_in_the_stats(as_bob: httpx.AsyncClient) -> None:

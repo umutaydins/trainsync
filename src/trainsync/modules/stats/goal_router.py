@@ -1,13 +1,15 @@
 """`/v1/goals`: the caller's goals and their progress (P9.1, ADR 0042).
 
-Goals live in the statistics, whose series the progress of every kind needs. The routes are not
-registered yet: P9.1 part 3 registers them and writes the bodies of create, list, get, update and
-delete; part 4 writes the progress.
+Goals live in the statistics, whose series the progress of every kind needs. Another user's goal
+answers as one that does not exist (ADR 0035). The progress route is a stub on a router of its
+own that nothing registers: P9.1 part 4 writes it and registers it.
 """
 
+from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Path, Query, Response, status
+from fastapi import APIRouter, HTTPException, Path, Query, Response, status
+from fastapi.exceptions import RequestValidationError
 
 from trainsync.core.deps import ClockDep, SessionmakerDep, SettingsDep
 from trainsync.core.errors import UNAUTHORIZED, error
@@ -18,9 +20,14 @@ from trainsync.modules.stats.goal_schemas import (
     GoalOut,
     GoalPatch,
     GoalProgressOut,
+    target_error,
 )
+from trainsync.modules.stats.goals import ActiveGoalExistsError, GoalRepository
+from trainsync.modules.stats.models import GoalKind
+from trainsync.modules.training.repository import ExerciseRepository
 
 router = APIRouter(prefix="/v1/goals", tags=["stats"], responses=UNAUTHORIZED)
+progress_router = APIRouter(prefix="/v1/goals", tags=["stats"], responses=UNAUTHORIZED)
 
 NOT_FOUND = error("No such goal of yours", "goal not found")
 ACTIVE_EXISTS = error(
@@ -28,6 +35,9 @@ ACTIVE_EXISTS = error(
     "an active goal of this kind exists",
 )
 GoalId = Annotated[int, Path(examples=[7])]
+GOAL_NOT_FOUND = "goal not found"
+EXERCISE_NOT_FOUND = "exercise not found"
+ACTIVE_GOAL_EXISTS = "an active goal of this kind exists"
 
 
 @router.post(
@@ -46,9 +56,22 @@ GoalId = Annotated[int, Path(examples=[7])]
     },
 )
 async def create_goal(
-    principal: CurrentUser, sessionmaker: SessionmakerDep, body: GoalIn
+    principal: CurrentUser, sessionmaker: SessionmakerDep, clock: ClockDep, body: GoalIn
 ) -> GoalOut:
-    raise NotImplementedError("P9.1 part 3")
+    try:
+        async with sessionmaker.begin() as session:
+            if body.exercise_id is not None:  # only an `e1rm` goal has one (`GoalIn`)
+                exercises = ExerciseRepository(session, principal.user_id)
+                # Built-in or the caller's own: another user's exercise answers as a missing one.
+                if await exercises.get(body.exercise_id) is None:
+                    raise HTTPException(status.HTTP_400_BAD_REQUEST, EXERCISE_NOT_FOUND)
+            goal = await GoalRepository(session, principal.user_id).add(
+                body.kind, body.target, body.target_date, body.exercise_id, clock()
+            )
+            out = GoalOut.from_row(goal)
+    except ActiveGoalExistsError:
+        raise HTTPException(status.HTTP_409_CONFLICT, ACTIVE_GOAL_EXISTS) from None
+    return out
 
 
 @router.get(
@@ -62,7 +85,9 @@ async def list_goals(
     sessionmaker: SessionmakerDep,
     active: Annotated[bool | None, Query(description="Omitted: active and inactive")] = None,
 ) -> GoalList:
-    raise NotImplementedError("P9.1 part 3")
+    async with sessionmaker() as session:
+        goals = await GoalRepository(session, principal.user_id).list(active)
+        return GoalList(items=[GoalOut.from_row(goal) for goal in goals])
 
 
 @router.get(
@@ -74,7 +99,11 @@ async def list_goals(
 async def get_goal(
     principal: CurrentUser, sessionmaker: SessionmakerDep, goal_id: GoalId
 ) -> GoalOut:
-    raise NotImplementedError("P9.1 part 3")
+    async with sessionmaker() as session:
+        goal = await GoalRepository(session, principal.user_id).get(goal_id)
+        if goal is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, GOAL_NOT_FOUND)
+        return GoalOut.from_row(goal)
 
 
 @router.patch(
@@ -88,9 +117,32 @@ async def get_goal(
     responses={404: NOT_FOUND, 409: ACTIVE_EXISTS},
 )
 async def update_goal(
-    principal: CurrentUser, sessionmaker: SessionmakerDep, goal_id: GoalId, body: GoalPatch
+    principal: CurrentUser,
+    sessionmaker: SessionmakerDep,
+    clock: ClockDep,
+    goal_id: GoalId,
+    body: GoalPatch,
 ) -> GoalOut:
-    raise NotImplementedError("P9.1 part 3")
+    try:
+        async with sessionmaker.begin() as session:
+            goals = GoalRepository(session, principal.user_id)
+            goal = await goals.get(goal_id)
+            if goal is None:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, GOAL_NOT_FOUND)
+            if body.target is not None:
+                _check_target(GoalKind(goal.kind), body.target)
+                goal.target = body.target
+            if "target_date" in body.model_fields_set:
+                goal.target_date = body.target_date
+            if body.active is not None:
+                goal.active = body.active
+            if body.model_fields_set:
+                goal.updated_at = clock()
+            await goals.save()
+            out = GoalOut.from_row(goal)
+    except ActiveGoalExistsError:
+        raise HTTPException(status.HTTP_409_CONFLICT, ACTIVE_GOAL_EXISTS) from None
+    return out
 
 
 @router.delete(
@@ -102,10 +154,29 @@ async def update_goal(
 async def delete_goal(
     principal: CurrentUser, sessionmaker: SessionmakerDep, goal_id: GoalId
 ) -> Response:
-    raise NotImplementedError("P9.1 part 3")
+    async with sessionmaker.begin() as session:
+        deleted = await GoalRepository(session, principal.user_id).delete(goal_id)
+    if not deleted:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, GOAL_NOT_FOUND)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.get(
+def _check_target(kind: GoalKind, target: Decimal) -> None:
+    """A changed target must fit the goal's own kind: 422, in the form of every validation error."""
+    if (problem := target_error(kind, target)) is not None:
+        raise RequestValidationError(
+            [
+                {
+                    "type": "value_error",
+                    "loc": ("body", "target"),
+                    "msg": f"Value error, {problem}",
+                    "input": target,
+                }
+            ]
+        )
+
+
+@progress_router.get(
     "/{goal_id}/progress",
     summary="Progress of one of my goals",
     description=(

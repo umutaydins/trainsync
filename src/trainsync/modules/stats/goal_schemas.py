@@ -5,10 +5,10 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Any, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from trainsync.modules.body.schemas import Number
-from trainsync.modules.stats.models import GOAL_LIMITS, GoalKind
+from trainsync.modules.stats.models import GOAL_LIMITS, GOAL_UNITS, Goal, GoalKind
 
 TARGET_DESCRIPTION = (
     "In the kind's unit (weight, e1rm and weekly_volume kg, body_fat_pct %, running_km km), above "
@@ -26,6 +26,13 @@ GOAL_EXAMPLE: dict[str, Any] = {
     "created_at": "2026-10-01T08:00:00Z",
     "updated_at": "2026-10-01T08:00:00Z",
 }
+
+
+def target_error(kind: GoalKind, target: Decimal) -> str | None:
+    """Why `target` cannot be a target of `kind`, or None when it can (the one place of the
+    rule; the field's own bounds hold the largest limit)."""
+    limit = GOAL_LIMITS[kind]
+    return f"a {kind.value} target must be below {limit}" if target >= limit else None
 
 
 class GoalStatus(StrEnum):
@@ -57,9 +64,8 @@ class GoalIn(BaseModel):
 
     @model_validator(mode="after")
     def _fits_the_kind(self) -> Self:
-        limit = GOAL_LIMITS[self.kind]
-        if self.target >= limit:
-            raise ValueError(f"a {self.kind.value} target must be below {limit}")
+        if (problem := target_error(self.kind, self.target)) is not None:
+            raise ValueError(problem)
         if (self.kind is GoalKind.E1RM) != (self.exercise_id is not None):
             raise ValueError("exercise_id is required for e1rm and refused for the other kinds")
         return self
@@ -84,6 +90,15 @@ class GoalPatch(BaseModel):
         default=None, description="At most one active goal per kind, or per exercise for e1rm"
     )
 
+    @field_validator("target", "active", mode="before")
+    @classmethod
+    def _not_null(cls, value: object) -> object:
+        """Omitted leaves the field as it is; an explicit null is refused (only `target_date`
+        clears). A validator of an omitted field does not run."""
+        if value is None:
+            raise ValueError("send a value or leave the field out")
+        return value
+
 
 class GoalOut(BaseModel):
     model_config = ConfigDict(json_schema_extra={"examples": [GOAL_EXAMPLE]})
@@ -97,6 +112,21 @@ class GoalOut(BaseModel):
     active: bool
     created_at: datetime
     updated_at: datetime
+
+    @classmethod
+    def from_row(cls, goal: Goal) -> Self:
+        kind = GoalKind(goal.kind)
+        return cls(
+            id=goal.id,
+            kind=kind,
+            unit=GOAL_UNITS[kind],
+            target=goal.target,
+            target_date=goal.target_date,
+            exercise_id=goal.exercise_id,
+            active=goal.active,
+            created_at=goal.created_at,
+            updated_at=goal.updated_at,
+        )
 
 
 class GoalList(BaseModel):
