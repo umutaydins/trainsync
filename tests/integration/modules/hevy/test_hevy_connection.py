@@ -68,8 +68,12 @@ def _connect_jobs(
     user_id: int, *, backfill: bool = True
 ) -> list[tuple[str, tuple[object, ...], str]]:
     """What `PUT /v1/me/hevy` queues: the first import until it has finished, and the template
-    sync every time (P9.13, A13); sorted, as `sorted(await queued(app))` compares them."""
-    jobs = [("hevy_sync_templates", (user_id,), f"hevy-templates:{user_id}")]
+    sync (P9.13, A13) and the body read (P9.16) every time; sorted, as `sorted(await
+    queued(app))` compares them."""
+    jobs = [
+        ("hevy_sync_templates", (user_id,), f"hevy-templates:{user_id}"),
+        ("hevy_sync_body", (user_id,), f"hevy-body:{user_id}"),
+    ]
     if backfill:
         jobs.append(("hevy_backfill", (user_id,), f"hevy-backfill:{user_id}"))
     return sorted(jobs)
@@ -169,7 +173,7 @@ async def test_no_import_is_queued_once_the_first_import_has_finished(
         again = await api.put(PATH, json=_key(KEY_1))
     assert again.status_code == 200, again.text
     # A new key always queues the template sync again (A13): a paused one resumes.
-    assert await queued(app) == _connect_jobs(alice.id, backfill=False)
+    assert sorted(await queued(app)) == _connect_jobs(alice.id, backfill=False)
 
 
 async def test_a_key_hevy_refuses_is_422_invalid_key_and_stores_nothing(
@@ -598,6 +602,7 @@ async def test_no_log_line_holds_the_key(
         created=True,
         backfill_enqueued=True,
         templates_enqueued=True,
+        body_enqueued=True,
     )
     at("info", "hevy_connect_refused", user_id=alice.id, status=422, outcome="invalid_key")
     at("info", "hevy_connect_refused", user_id=bob.id, status=409, outcome="hevy_account_taken")

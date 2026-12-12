@@ -18,21 +18,26 @@ import httpx
 import pytest
 import structlog
 from arq import Retry
+from arq.worker import Worker
 from fastapi import FastAPI
 from prometheus_client import REGISTRY
 from pydantic import SecretStr
+from redis.asyncio import Redis
 from sqlalchemy import event, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fake_hevy.state import FakeHevyState
 from tests.conftest import FAKE_HEVY_BASE_URL
 from tests.support.accounts import Account, signed_in
+from tests.support.fake_server import run_fake_hevy
 from tests.support.hevy import NOW, Recorder, fake_backed_client
 from tests.support.hevy_body import body_rows_of, change_body
-from tests.support.hevy_connections import KEY_1, KEY_2, connect_hevy, connection_of
+from tests.support.hevy_connections import KEY_1, KEY_2, connect_hevy, connection_of, queued
 from tests.support.hevy_links import job_ctx
 from trainsync.core.crypto import TokenCipher
+from trainsync.core.jobs import redis_settings
 from trainsync.core.settings import Settings
+from trainsync.entrypoints.worker.settings import WorkerSettings
 from trainsync.integrations.hevy.budget import Allowance, Priority
 from trainsync.integrations.hevy.client import HevyClient
 from trainsync.integrations.hevy.errors import HevyCircuitOpen, HevyRateLimited, HevyUnavailable
@@ -41,7 +46,7 @@ from trainsync.modules.body.models import BodyMeasurement
 from trainsync.modules.hevy.access import HevyAccess
 from trainsync.modules.hevy.models import HevyConnection, HevyStatus
 from trainsync.modules.hevy.repository import HevyConnectionRepository
-from trainsync.modules.hevy.tasks import hevy_sync_body
+from trainsync.modules.hevy.tasks import HevyDeps, hevy_deps, hevy_disconnect, hevy_sync_body
 from trainsync.modules.stats.models import UserDataVersion
 
 ENDPOINT = "/v1/body_measurements"
@@ -742,3 +747,110 @@ async def test_the_write_takes_the_user_s_connection_first(
     assert order[-1] < len(seen)
     assert lock < _first(seen, BodyMeasurement.__tablename__)
     assert await _synced_at(sessionmaker, alice) == NOW
+
+
+# ---------------------------------------------------------------- connect, reconnect, worker
+
+
+async def test_a_reconnect_reads_every_page_again(
+    app: FastAPI,
+    redis: Redis,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: TokenCipher,
+    hevy_client: HevyClient,
+    fake_hevy: FakeHevyState,
+    sent: list[httpx.Request],
+    alice: Account,
+    bob: Account,
+) -> None:
+    """R6 and A18: the connect queues the read; a disconnect removes the rows and the connection
+    with its `body_synced_at`, so the reconnect's read takes every page again. Bob's rows stay."""
+    await _connect(sessionmaker, cipher, fake_hevy, bob, 2)
+    assert await hevy_sync_body(_ctx(sessionmaker, cipher, hevy_client, bob), bob.id) == "synced"
+    theirs = await body_rows_of(sessionmaker, bob.id)
+    body = ("hevy_sync_body", (alice.id,), f"hevy-body:{alice.id}")
+    async with signed_in(app, alice) as api:
+        assert (await api.put("/v1/me/hevy", json={"api_key": KEY_1})).status_code == 201
+        assert body in await queued(app)
+        daily = _ctx(sessionmaker, cipher, hevy_client, alice, body_pages=1)
+        assert await hevy_sync_body(daily, alice.id) == "synced"
+        assert await _stored(sessionmaker, alice) == _fake_values(fake_hevy, 1)
+        assert await _synced_at(sessionmaker, alice) == NOW
+
+        assert (await api.delete("/v1/me/hevy")).status_code == 202
+        disconnect = job_ctx(sessionmaker, cipher, hevy_client, f"hevy-disconnect:{alice.id}")
+        assert await hevy_disconnect(disconnect, alice.id) == "removed"
+        assert await body_rows_of(sessionmaker, alice.id) == []
+        await redis.flushdb()  # the connect's jobs ran and are gone from Redis
+
+        assert (await api.put("/v1/me/hevy", json={"api_key": KEY_1})).status_code == 201
+    assert body in await queued(app)
+    assert await _synced_at(sessionmaker, alice) is None
+    sent.clear()
+    assert await hevy_sync_body(daily, alice.id) == "synced"
+    assert _pages(sent) == [1, 2, 3]
+    assert await _stored(sessionmaker, alice) == _fake_values(fake_hevy, 1)
+    assert await body_rows_of(sessionmaker, bob.id) == theirs
+
+
+async def _run_worker(settings: Settings) -> HevyDeps:
+    """A burst worker as production builds it: the registered functions and `startup`. No job try
+    may fail: arq tries a job that raised again only after a `Retry` (P9.14 part 6)."""
+    worker = Worker(
+        functions=WorkerSettings.functions,
+        on_startup=WorkerSettings.on_startup,
+        on_shutdown=WorkerSettings.on_shutdown,
+        redis_settings=redis_settings(settings),
+        ctx={"settings": settings},
+        burst=True,
+        poll_delay=0.01,
+        handle_signals=False,
+    )
+    try:
+        await worker.async_run()
+    finally:
+        await worker.close()
+    assert worker.jobs_failed == 0
+    return hevy_deps(worker.ctx)
+
+
+async def test_the_worker_runs_the_connect_s_jobs_side_by_side_and_then_a_daily_read(
+    app: FastAPI,
+    hevy_settings: Settings,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    alice: Account,
+) -> None:
+    """Linux only: arq's `Worker.close` sends SIGUSR1. The connect queues the import, the
+    template sync and the body read of one user, and one worker runs them side by side: no try
+    fails, and every entry of the fake is a row. Then a value changed at Hevy: a daily read with
+    `HEVY_BODY_PAGES` 1 from the settings updates its one row."""
+    async with signed_in(app, alice) as api:
+        assert (await api.put("/v1/me/hevy", json={"api_key": KEY_1})).status_code == 201
+    changes = {"hevy_backfill_pages_per_job": 1, "hevy_body_pages": 1}
+    with run_fake_hevy(seed_workouts=15) as url:
+        settings = hevy_settings.model_copy(update={"hevy_api_base_url": url, **changes})
+        deps = await _run_worker(settings)
+        assert deps.body_pages == 1
+        assert await queued(app) == []
+        rows = await body_rows_of(sessionmaker, alice.id)
+        assert len(rows) == 2 * SEEDED
+        assert await _synced_at(sessionmaker, alice) is not None
+
+        async with httpx.AsyncClient(base_url=url) as fake:
+            listed = await fake.get(ENDPOINT, headers={"api-key": KEY_1})
+            assert listed.status_code == 200
+            newest = listed.json()["body_measurements"][0]
+            put = {"action": "put", "date": newest["date"], "weight_kg": 101.3}
+            await change_body(fake, **put, fat_percent=newest["fat_percent"])
+        assert await app.state.job_queue.enqueue_hevy_sync_body(alice.id) is True
+        await _run_worker(settings)
+
+    after = {r["id"]: r for r in await body_rows_of(sessionmaker, alice.id)}
+    before = {r["id"]: r for r in rows}
+    assert after.keys() == before.keys()
+    assert [(after[i]["kind"], after[i]["value"]) for i in after if after[i] != before[i]] == [
+        ("weight", Decimal("101.30"))
+    ]
+    assert await queued(app) == []
+    # No kept result: the next connect or the next day's run queues the read again at once.
+    assert await app.state.job_queue.enqueue_hevy_sync_body(alice.id) is True

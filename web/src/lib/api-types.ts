@@ -318,7 +318,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Delete one of my body measurements */
+        /**
+         * Delete one of my body measurements
+         * @description A measurement from Hevy (`source` `hevy`) comes back with the next read of your Hevy body measurements while Hevy still holds it: change or delete it in Hevy.
+         */
         delete: operations["delete_measurement_v1_body_measurements__measurement_id__delete"];
         options?: never;
         head?: never;
@@ -548,7 +551,7 @@ export interface paths {
         get: operations["connection_v1_me_hevy_get"];
         /**
          * Connect Hevy with my API key
-         * @description Checks the key with Hevy (`GET /v1/user/info`), then stores it encrypted, queues the first import of your workouts unless it has finished, and queues a sync of your Hevy exercise templates into exercise links. Saving a new key for the same Hevy account keeps your data, your links and the sync state, and an `invalid` connection is `active` again. `201` for a new connection, `200` for a new key of the existing one.
+         * @description Checks the key with Hevy (`GET /v1/user/info`), then stores it encrypted, queues the first import of your workouts unless it has finished, queues a sync of your Hevy exercise templates into exercise links, and queues a read of your Hevy body measurements. Saving a new key for the same Hevy account keeps your data, your links and the sync state, and an `invalid` connection is `active` again. `201` for a new connection, `200` for a new key of the existing one.
          */
         put: operations["connect_v1_me_hevy_put"];
         post?: never;

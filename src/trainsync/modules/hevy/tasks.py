@@ -420,6 +420,29 @@ hevy_sync_body_job = func(
 )
 
 
+async def schedule_hevy_body(ctx: dict[str, Any]) -> int:
+    """Hourly at minute 23: queue the body read for the `active` connections of this hour's
+    bucket (`user_id % 24`, UTC), so each connected user's body measurements are read once a day,
+    spread over the day (P9.16). Nothing while Hevy is off. Answers how many jobs were queued; a
+    user whose read is still queued counts as none."""
+    deps = hevy_deps(ctx)
+    if not deps.enabled:
+        return 0
+    with job_log_context(ctx, "schedule_hevy_body"):
+        hour = deps.clock().astimezone(UTC).hour
+        queued = 0
+        for user_id in await connections_due(deps.sessionmaker, hour):
+            queued += await deps.queue.enqueue_hevy_sync_body(user_id)
+        log.info("hevy_body_scheduled", hour=hour, users=queued)
+        return queued
+
+
+# Minute 23 is no multiple of five and not the template sync's 41.
+hevy_body_cron = cron(
+    schedule_hevy_body, name="schedule_hevy_body", minute={23}, run_at_startup=False
+)
+
+
 async def hevy_reproject(ctx: dict[str, Any], user_id: int, template_id: str | None) -> str:
     """Rebuild the user's Hevy workouts that use `template_id` (all of them with `None`) from
     their raw copies (P9.14 spec item 6), queued by a re-link and by the template sync (A19).

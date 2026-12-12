@@ -125,6 +125,10 @@ async def list_measurements(
 @router.delete(
     "/measurements/{measurement_id}",
     summary="Delete one of my body measurements",
+    description=(
+        "A measurement from Hevy (`source` `hevy`) comes back with the next read of your Hevy "
+        "body measurements while Hevy still holds it: change or delete it in Hevy."
+    ),
     status_code=status.HTTP_204_NO_CONTENT,
     responses={204: {"description": "Deleted"}, 404: NOT_FOUND},
 )

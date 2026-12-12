@@ -34,6 +34,8 @@ class JobQueue(Protocol):
 
     async def enqueue_hevy_summary(self, workout_id: int) -> bool: ...
 
+    async def enqueue_hevy_sync_body(self, user_id: int) -> bool: ...
+
 
 class CoachEvents(Protocol):
     """Workout events the worker's coach reacts to (P6.11, ADR 0030)."""
@@ -72,6 +74,10 @@ def hevy_templates_job_id(user_id: int) -> str:
 
 def hevy_sync_job_id(user_id: int) -> str:
     return f"hevy-sync:{user_id}"  # one id for the cron and the webhook (P9.15)
+
+
+def hevy_body_job_id(user_id: int) -> str:
+    return f"hevy-body:{user_id}"  # one id for the read at connect and the daily run (P9.16)
 
 
 def hevy_reproject_job_id(user_id: int, template_id: str | None, changed_at: datetime) -> str:
@@ -186,6 +192,14 @@ class ArqJobQueue:
         running, or its result is kept."""
         job = await self.pool.enqueue_job(
             "notify_hevy_workout", workout_id, _job_id=hevy_summary_job_id(workout_id)
+        )
+        return job is not None
+
+    async def enqueue_hevy_sync_body(self, user_id: int) -> bool:
+        """Read the user's Hevy body measurements (P9.16), for `PUT /v1/me/hevy` and the daily
+        run. `False` while one is queued, waiting or running."""
+        job = await self.pool.enqueue_job(
+            "hevy_sync_body", user_id, _job_id=hevy_body_job_id(user_id)
         )
         return job is not None
 

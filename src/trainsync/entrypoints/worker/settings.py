@@ -33,6 +33,7 @@ from trainsync.modules.hevy.tasks import (
     HEVY_CTX_KEY,
     HevyDeps,
     hevy_backfill_job,
+    hevy_body_cron,
     hevy_disconnect_job,
     hevy_match_activities_job,
     hevy_reproject_job,
@@ -225,6 +226,7 @@ class WorkerSettings:
         digest_cron,
         hevy_templates_cron,
         hevy_sync_cron,
+        hevy_body_cron,
     ]
     on_startup = startup
     on_shutdown = shutdown
