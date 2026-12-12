@@ -1,6 +1,6 @@
 # Task M1: CI audit and restore check green again
 
-Status: approved (Gate 1, 2026-12-12; no contracts in the workflow's sense, so implement mode follows)
+Status: done (Gate 2, 2026-12-12; closing entry in `docs/log/M1.md`)
 
 ## Goal
 
