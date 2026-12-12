@@ -97,6 +97,16 @@ async def _seed(
             json={"started_at": "2026-10-18T17:00:00Z", "program_day_id": day},
         )
         assert started.status_code == 201, started.text
+        # Edited after the start: version 2; the workout keeps version 1.
+        edited = await api.put(
+            f"/v1/training/programs/{program.json()['id']}",
+            json={
+                "name": f"Plan {user_id}",
+                "goal": "strength",
+                "days": [{"name": "A", "exercises": [{**planned, "sets": 4}]}],
+            },
+        )
+        assert edited.status_code == 200, edited.text
         await api.post("/v1/nutrition/foods", json={"name": f"{email} bar", "kcal_100g": 400})
         await api.patch("/v1/me/settings", json={"lang": "tr"})
         # P9.1: a sample and a day entry.
@@ -196,13 +206,17 @@ async def test_export_has_every_row_of_mine_and_no_secret(
     # under; an imported workout has none.
     async with sessionmaker() as session:
         mine = list(
-            await session.scalars(select(ProgramVersion).where(ProgramVersion.user_id == alice.id))
+            await session.scalars(
+                select(ProgramVersion)
+                .where(ProgramVersion.user_id == alice.id)
+                .order_by(ProgramVersion.version)
+            )
         )
-    assert len(mine) == 1
-    assert [
+    assert [v.version for v in mine] == [1, 2]
+    assert sorted(
         (r["id"], r["program_id"], r["version"], r["change_source"], r["snapshot"])
         for r in document["tables"]["program_versions"]
-    ] == [(v.id, v.program_id, v.version, v.change_source, v.snapshot) for v in mine]
+    ) == [(v.id, v.program_id, v.version, v.change_source, v.snapshot) for v in mine]
     assert [r["id"] for r in document["tables"]["programs"]] == [mine[0].program_id]
     assert workouts["app"]["program_version_id"] == mine[0].id
     assert workouts["hevy"]["program_version_id"] is None
@@ -229,8 +243,8 @@ async def test_delete_ends_access_at_once_and_the_purge_removes_everything(
     # P9.1: both have measurements and a goal, so the purge below has them to remove.
     for rows in (bob_rows, await _rows_of(sessionmaker, alice.id)):
         assert {"body_measurements": 2, "goals": 1}.items() <= rows.items()
-        # P9.4: a program with its version, and a workout started under it.
-        assert {"programs": 1, "program_versions": 1, "workouts": 2}.items() <= rows.items()
+        # P9.4: a program with its two versions, and a workout started under the first.
+        assert {"programs": 1, "program_versions": 2, "workouts": 2}.items() <= rows.items()
     async with signed_in(app, alice) as api:
         assert (
             await api.request("DELETE", "/v1/me", json={"password": "wrong!"})

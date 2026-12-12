@@ -5,7 +5,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from trainsync.modules.training.models import MAX_REASON_LENGTH, ChangeSource
+from trainsync.modules.training.models import MAX_REASON_LENGTH, ChangeSource, ProgramVersion
 from trainsync.modules.training.program_diff import DiffEntry
 from trainsync.modules.training.program_snapshot import SNAPSHOT_EXERCISE_EXAMPLE
 from trainsync.modules.training.schemas import EXERCISE_EXAMPLE, ExerciseOut
@@ -100,6 +100,16 @@ class ProgramVersionOut(BaseModel):
         default=None, description="A revert: the version whose content it restored"
     )
     created_at: datetime
+
+    @classmethod
+    def from_row(cls, row: ProgramVersion) -> "ProgramVersionOut":
+        return cls(
+            version=row.version,
+            change_source=ChangeSource(row.change_source),
+            reason=row.reason,
+            restored_version=row.restored_version,
+            created_at=row.created_at,
+        )
 
 
 class ProgramVersionPage(BaseModel):

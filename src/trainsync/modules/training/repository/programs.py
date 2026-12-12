@@ -106,6 +106,23 @@ class ProgramRepository:
             grouped.setdefault(row.program_day_id, []).append(row)
         return grouped
 
+    async def versions(
+        self, program_id: int, limit: int, before: int | None = None
+    ) -> tuple[list[ProgramVersion], int | None]:
+        """Up to `limit` versions of the program numbered below `before`, newest first, and the
+        `before` of the next page (`None` on the last)."""
+        stmt = (
+            select(ProgramVersion)
+            .where(ProgramVersion.program_id == program_id, ProgramVersion.user_id == self._user_id)
+            .order_by(ProgramVersion.version.desc())
+            .limit(limit + 1)
+        )
+        if before is not None:
+            stmt = stmt.where(ProgramVersion.version < before)
+        rows = list(await self._session.scalars(stmt))
+        page = rows[:limit]
+        return page, page[-1].version if len(rows) > limit else None
+
     async def version(self, program_id: int, number: int) -> ProgramVersion | None:
         return await self._session.scalar(
             select(ProgramVersion).where(

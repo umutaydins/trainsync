@@ -4,23 +4,29 @@ typed difference between two of them, and going back to one (P9.4, ADR 0043)."""
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Query, status
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from trainsync.core.deps import SessionmakerDep
 from trainsync.core.errors import UNAUTHORIZED, error
 from trainsync.modules.auth.dependencies import CurrentUser
+from trainsync.modules.training.models import ChangeSource, Program
+from trainsync.modules.training.program_diff import diff, named_exercises
 from trainsync.modules.training.program_schemas import ProgramOut
+from trainsync.modules.training.program_snapshot import ProgramSnapshot
 from trainsync.modules.training.program_version_schemas import (
     ProgramDiffOut,
+    ProgramVersionOut,
     ProgramVersionPage,
     RevertIn,
 )
-from trainsync.modules.training.repository import ProgramRepository
+from trainsync.modules.training.repository import ExerciseRepository, ProgramRepository
 from trainsync.modules.training.routes.programs import (
     NOT_FOUND,
     PROGRAM_ID_EXAMPLE,
     UNKNOWN_EXERCISE,
+    load_program,
+    require_exercises,
 )
+from trainsync.modules.training.schemas import ExerciseOut
 
 router = APIRouter(prefix="/v1/training", tags=["training"])
 
@@ -31,10 +37,20 @@ VERSION_NOT_FOUND = error("Unknown program, or no such version of it", "version 
 ProgramId = Annotated[int, Path(examples=[PROGRAM_ID_EXAMPLE])]
 
 
-async def _require_program(session: AsyncSession, user_id: int, program_id: int) -> None:
+async def _require_program(repo: ProgramRepository, program_id: int) -> Program:
     """`404` for a program that is not the caller's, as for one that does not exist."""
-    if await ProgramRepository(session, user_id).get(program_id) is None:
+    program = await repo.get(program_id)
+    if program is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "program not found")
+    return program
+
+
+async def _content(repo: ProgramRepository, program_id: int, number: int) -> ProgramSnapshot:
+    """The content of one version of the caller's program; `404` when it has no such version."""
+    version = await repo.version(program_id, number)
+    if version is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "version not found")
+    return ProgramSnapshot.model_validate(version.snapshot)
 
 
 @router.get(
@@ -63,8 +79,15 @@ async def list_program_versions(
     ] = None,
 ) -> ProgramVersionPage:
     async with sessionmaker() as session:
-        await _require_program(session, principal.user_id, program_id)
-    raise NotImplementedError("P9.4 part 3")
+        repo = ProgramRepository(session, principal.user_id)
+        program = await _require_program(repo, program_id)
+        rows, next_before = await repo.versions(program_id, limit, before)
+    return ProgramVersionPage(
+        program_id=program.id,
+        current_version=program.current_version,
+        items=[ProgramVersionOut.from_row(row) for row in rows],
+        next_before=next_before,
+    )
 
 
 @router.get(
@@ -91,8 +114,21 @@ async def diff_program_versions(
     ],
 ) -> ProgramDiffOut:
     async with sessionmaker() as session:
-        await _require_program(session, principal.user_id, program_id)
-    raise NotImplementedError("P9.4 part 3")
+        repo = ProgramRepository(session, principal.user_id)
+        await _require_program(repo, program_id)
+        changes = diff(
+            await _content(repo, program_id, from_version),
+            await _content(repo, program_id, to_version),
+        )
+        ids = named_exercises(changes)
+        known = await ExerciseRepository(session, principal.user_id).by_ids(ids)
+    return ProgramDiffOut(
+        program_id=program_id,
+        from_version=from_version,
+        to_version=to_version,
+        changes=changes,
+        exercises=[ExerciseOut.from_row(known[i]) for i in ids if i in known],
+    )
 
 
 @router.post(
@@ -115,5 +151,17 @@ async def revert_program(
     body: RevertIn,
 ) -> ProgramOut:
     async with sessionmaker.begin() as session:
-        await _require_program(session, principal.user_id, program_id)
-        raise NotImplementedError("P9.4 part 3")
+        repo = ProgramRepository(session, principal.user_id)
+        await _require_program(repo, program_id)
+        content = await _content(repo, program_id, body.version)
+        await require_exercises(session, principal.user_id, content)
+        written = await repo.change(
+            program_id,
+            content,
+            source=ChangeSource.USER,
+            reason=body.reason,
+            restores=body.version,
+        )
+        if written is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "program not found")  # deleted since
+        return await load_program(session, principal.user_id, program_id)

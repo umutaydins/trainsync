@@ -112,17 +112,21 @@ async def _create_everything(
         201,
     )
     planned = {"exercise_id": bench_id, "sets": 3, "rep_min": 5, "rep_max": 5}
+    program_days = [{"name": "Day 1", "exercises": [{**planned, "rest_seconds": 90}]}]
     program = await _ok(
         await api.post(
             "/v1/training/programs",
             json={
                 "name": "A's plan",
                 "goal": "strength",
-                "days": [{"name": "Day 1", "exercises": [{**planned, "rest_seconds": 90}]}],
+                "days": program_days,
             },
         ),
         201,
     )
+    # P9.4: edited once, so A's program has versions 1 and 2.
+    edited = {"name": "A's plan", "goal": "strength", "weeks": 10, "days": program_days}
+    await _ok(await api.put(f"/v1/training/programs/{program['id']}", json=edited))
     await _ok(await api.post(f"/v1/training/programs/{program['id']}/activate"))
     workout_client = str(uuid.uuid4())
     workout = await _ok(
@@ -295,6 +299,15 @@ async def test_user_b_gets_404_on_every_one_of_user_a_s_ids(
             assert response.status_code == 404, (method, path, response.status_code, response.text)
 
     async with signed_in(app, alice) as as_alice:  # A's rows are all still A's and unchanged
+        # P9.4: B could neither edit nor revert A's program: versions 1 and 2, as A made them.
+        program_url = f"/v1/training/programs/{owned.program_id}"
+        versions = await _ok(await as_alice.get(f"{program_url}/versions"))
+        assert (versions["current_version"], [v["version"] for v in versions["items"]]) == (
+            2,
+            [2, 1],
+        )
+        program = await _ok(await as_alice.get(program_url))
+        assert (program["name"], program["weeks"], program["version"]) == ("A's plan", 10, 2)
         workout = await _ok(await as_alice.get(f"/v1/training/workouts/{owned.workout_id}"))
         assert [s["client_id"] for s in workout["sets"]] == [owned.set_client_id]
         assert (await _ok(await as_alice.get(f"/v1/checkins/{DAY}")))["status"] == "rest"

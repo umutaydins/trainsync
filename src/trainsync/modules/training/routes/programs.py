@@ -62,9 +62,10 @@ async def program_out(session: AsyncSession, user_id: int, tree: ProgramTree) ->
     )
 
 
-async def _require_exercises(session: AsyncSession, user_id: int, body: ProgramIn) -> None:
-    """`400` when a planned exercise is not one the user can see."""
-    wanted = {e.exercise_id for day in body.days for e in day.exercises}
+async def require_exercises(session: AsyncSession, user_id: int, content: ProgramSnapshot) -> None:
+    """`400` when a planned exercise is not one the user can see: the check of a create, an edit
+    and a revert."""
+    wanted = {e.exercise_id for day in content.days for e in day.exercises}
     known = await ExerciseRepository(session, user_id).by_ids(sorted(wanted))
     missing = sorted(wanted - known.keys())
     if missing:
@@ -74,7 +75,7 @@ async def _require_exercises(session: AsyncSession, user_id: int, body: ProgramI
 async def _rows(
     session: AsyncSession, user_id: int, body: ProgramIn
 ) -> list[tuple[ProgramDay, list[ProgramExercise]]]:
-    await _require_exercises(session, user_id, body)
+    await require_exercises(session, user_id, _content(body))
     return [
         (
             ProgramDay(
@@ -216,8 +217,9 @@ async def replace_program(
         repo = ProgramRepository(session, principal.user_id)
         if await repo.get(program_id) is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "program not found")
-        await _require_exercises(session, principal.user_id, body)
-        if await repo.change(program_id, _content(body), source=ChangeSource.USER) is None:
+        content = _content(body)
+        await require_exercises(session, principal.user_id, content)
+        if await repo.change(program_id, content, source=ChangeSource.USER) is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "program not found")  # deleted since
         return await load_program(session, principal.user_id, program_id)
 

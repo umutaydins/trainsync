@@ -16,6 +16,7 @@ dose of each pair (`sets_changed` to `progression_changed`) in order of place.
 The adaptive engine (P9.5) and the LLM layer (P9.7) use the same kinds for their proposals.
 """
 
+from collections.abc import Sequence
 from datetime import time
 from typing import Annotated, Any, Literal
 
@@ -337,4 +338,183 @@ DiffEntry = Annotated[
 
 def diff(before: ProgramSnapshot, after: ProgramSnapshot) -> list[DiffEntry]:
     """The entries that turn `before` into `after`, in the order above; `[]` when equal."""
-    raise NotImplementedError("P9.4 part 3")
+    entries: list[DiffEntry] = []
+    if before.name != after.name:
+        entries.append(ProgramRenamed(type="program_renamed", before=before.name, after=after.name))
+    if before.goal != after.goal:
+        entries.append(GoalChanged(type="goal_changed", before=before.goal, after=after.goal))
+    if before.weeks != after.weeks:
+        entries.append(WeeksChanged(type="weeks_changed", before=before.weeks, after=after.weeks))
+    for place in range(max(len(before.days), len(after.days))):
+        if place >= len(before.days):
+            entries.append(DayAdded(type="day_added", day_index=place, day=after.days[place]))
+        elif place >= len(after.days):
+            entries.append(DayRemoved(type="day_removed", day_index=place, day=before.days[place]))
+        else:
+            entries.extend(_day(place, before.days[place], after.days[place]))
+    return entries
+
+
+def named_exercises(entries: Sequence[DiffEntry]) -> list[int]:
+    """The ids of every exercise the entries name, in order: both sides of a swap, and each
+    exercise of a day added or removed."""
+    ids: set[int] = set()
+    for entry in entries:
+        if isinstance(entry, DayAdded | DayRemoved):
+            ids.update(e.exercise_id for e in entry.day.exercises)
+        elif isinstance(entry, ExerciseAdded | ExerciseRemoved):
+            ids.add(entry.exercise.exercise_id)
+        elif isinstance(entry, ExerciseSwapped):
+            ids.update((entry.before.exercise_id, entry.after.exercise_id))
+        elif isinstance(entry, ExercisesReordered):
+            ids.update(entry.before)
+        elif isinstance(
+            entry, SetsChanged | RepsChanged | RestChanged | WeightChanged | ProgressionChanged
+        ):
+            ids.add(entry.exercise_id)
+    return sorted(ids)
+
+
+def _day(place: int, before: SnapshotDay, after: SnapshotDay) -> list[DiffEntry]:
+    """A place on both sides: its name, its schedule, then its exercises."""
+    entries: list[DiffEntry] = []
+    if before.name != after.name:
+        entries.append(
+            DayRenamed(type="day_renamed", day_index=place, before=before.name, after=after.name)
+        )
+    if (before.weekday, before.start_time) != (after.weekday, after.start_time):
+        entries.append(
+            DayRescheduled(
+                type="day_rescheduled",
+                day_index=place,
+                before=DaySchedule(weekday=before.weekday, start_time=before.start_time),
+                after=DaySchedule(weekday=after.weekday, start_time=after.start_time),
+            )
+        )
+    return entries + _exercises(place, before.exercises, after.exercises)
+
+
+def _pairs(
+    before: Sequence[SnapshotExercise], after: Sequence[SnapshotExercise]
+) -> tuple[list[tuple[int, int]], list[int], list[int]]:
+    """The places paired by exercise id and occurrence (the k-th of an id on one side with its
+    k-th on the other), in `before`'s order; and the unpaired places of each side, in order."""
+    waiting: dict[int, list[int]] = {}
+    for place, exercise in enumerate(after):
+        waiting.setdefault(exercise.exercise_id, []).append(place)
+    pairs: list[tuple[int, int]] = []
+    left_out: list[int] = []
+    for place, exercise in enumerate(before):
+        places = waiting.get(exercise.exercise_id)
+        if places:
+            pairs.append((place, places.pop(0)))
+        else:
+            left_out.append(place)
+    paired = {a for _, a in pairs}
+    put_in = [place for place in range(len(after)) if place not in paired]
+    return pairs, left_out, put_in
+
+
+def _exercises(
+    day_index: int, before: Sequence[SnapshotExercise], after: Sequence[SnapshotExercise]
+) -> list[DiffEntry]:
+    """Removals, swaps, additions, the reorder, then each pair's dose."""
+    pairs, left_out, put_in = _pairs(before, after)
+    swaps = list(zip(left_out, put_in, strict=False))
+    entries: list[DiffEntry] = []
+    for b in left_out[len(swaps) :]:
+        entries.append(
+            ExerciseRemoved(
+                type="exercise_removed", day_index=day_index, position=b, exercise=before[b]
+            )
+        )
+    for b, a in swaps:
+        entries.append(
+            ExerciseSwapped(
+                type="exercise_swapped",
+                day_index=day_index,
+                position=a,
+                before=before[b],
+                after=after[a],
+            )
+        )
+    for a in put_in[len(swaps) :]:
+        entries.append(
+            ExerciseAdded(type="exercise_added", day_index=day_index, position=a, exercise=after[a])
+        )
+    in_after_order = sorted(pairs, key=lambda pair: pair[1])
+    ids_before = tuple(before[b].exercise_id for b, _ in pairs)
+    ids_after = tuple(after[a].exercise_id for _, a in in_after_order)
+    if ids_before != ids_after:
+        entries.append(
+            ExercisesReordered(
+                type="exercises_reordered", day_index=day_index, before=ids_before, after=ids_after
+            )
+        )
+    for b, a in in_after_order:
+        entries.extend(_dose(day_index, a, before[b], after[a]))
+    return entries
+
+
+def _dose(
+    day_index: int, position: int, before: SnapshotExercise, after: SnapshotExercise
+) -> list[DiffEntry]:
+    """What changed in one exercise paired across both sides, in the order of the kinds."""
+    exercise_id = after.exercise_id
+    entries: list[DiffEntry] = []
+    if before.sets != after.sets:
+        entries.append(
+            SetsChanged(
+                type="sets_changed",
+                day_index=day_index,
+                position=position,
+                exercise_id=exercise_id,
+                before=before.sets,
+                after=after.sets,
+            )
+        )
+    if (before.rep_min, before.rep_max) != (after.rep_min, after.rep_max):
+        entries.append(
+            RepsChanged(
+                type="reps_changed",
+                day_index=day_index,
+                position=position,
+                exercise_id=exercise_id,
+                before=RepRange(rep_min=before.rep_min, rep_max=before.rep_max),
+                after=RepRange(rep_min=after.rep_min, rep_max=after.rep_max),
+            )
+        )
+    if before.rest_seconds != after.rest_seconds:
+        entries.append(
+            RestChanged(
+                type="rest_changed",
+                day_index=day_index,
+                position=position,
+                exercise_id=exercise_id,
+                before=before.rest_seconds,
+                after=after.rest_seconds,
+            )
+        )
+    if before.start_weight_kg != after.start_weight_kg:
+        entries.append(
+            WeightChanged(
+                type="weight_changed",
+                day_index=day_index,
+                position=position,
+                exercise_id=exercise_id,
+                before=before.start_weight_kg,
+                after=after.start_weight_kg,
+            )
+        )
+    if before.progression != after.progression:
+        entries.append(
+            ProgressionChanged(
+                type="progression_changed",
+                day_index=day_index,
+                position=position,
+                exercise_id=exercise_id,
+                before=before.progression,
+                after=after.progression,
+            )
+        )
+    return entries
