@@ -39,7 +39,7 @@ x-demo-app: &demo-app
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16.16-alpine3.24
     restart: unless-stopped
     environment:
       POSTGRES_USER: trainsync

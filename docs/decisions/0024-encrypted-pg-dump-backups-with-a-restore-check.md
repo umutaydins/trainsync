@@ -11,7 +11,7 @@ The machine is a 16 GB laptop: whatever runs nightly must be small.
 
 ## Decision
 - A `backup` service in `compose.prod.yml` (image `deploy/backup/Dockerfile`: pinned
-  `postgres:16.15-alpine3.24` + `age`, `bash`, bare `python3`) polls every minute and backs up
+  `postgres:16.16-alpine3.24` + `age`, `bash`, bare `python3`) polls every minute and backs up
   once a day after `BACKUP_TIME` (default 03:30, `BACKUP_TZ` Europe/Istanbul). "Due" means the
   slot has passed and no backup was taken since it, so a Mac that slept through 03:30 backs up
   on wake and a restarted container does not take a second one. `run --rm backup now [label]`
@@ -37,6 +37,20 @@ The machine is a 16 GB laptop: whatever runs nightly must be small.
   the sidecar; exit non-zero on any difference. The weekly result goes to Telegram through the
   stdlib helper `trainsync.ops.alert` (reused by P7.8). CI (`make restore-check-ci`) proves a
   good backup passes and a truncated, altered, wrong-key or count-mismatched one fails.
+- One PostgreSQL release for the server and the backup image (amended 2026-12-12, M1), named by
+  one exact tag, `postgres:16.16-alpine3.24`, in `deploy/backup/Dockerfile`, `docker-compose.yml`,
+  `compose.prod.yml`, `compose.demo.yml`, `scripts/restore_check_ci.py` and
+  `tests/support/containers.py`. `tests/unit/scripts/test_repo_hygiene.py` fails when a Postgres
+  image outside `docs/` and `web/` is a floating tag or differs from the others. Before this the
+  server ran the floating `postgres:16-alpine` beside a backup image pinned to 16.15. PostgreSQL
+  16.16 (2026-11-12) stores a `pg_attver` option on every column it creates; a 16.15 `pg_dump`
+  copies it into the dump and a 16.15 server refuses it (`unrecognized parameter "pg_attver"`),
+  so `make restore-check-ci` failed once CI's fresh pull brought 16.16, and production's weekly
+  check fails the same way once its server runs 16.16. A 16.16 `pg_dump` leaves the option out,
+  and dumps cross between 16.15 and 16.16 in every other direction (`docs/log/M1-brief.md`,
+  "Plan"). A later release is a deliberate change of all six tags in one commit, with
+  `make restore-check-ci` green on it. The production server is never started on a release older
+  than the one its data directory last ran with.
 - The age identity (private key) never sits next to the backups. It lives in the owner's
   password manager; a copy on the Mac (outside iCloud, `chmod 600`) is mounted as a compose
   secret only for the weekly check. Without it backups still run and the check reports "skipped".
@@ -53,6 +67,13 @@ The machine is a 16 GB laptop: whatever runs nightly must be small.
   and gives an exact answer.
 - Retention in shell — date arithmetic in busybox is error-prone; Python is testable and typed.
   Running the backup from the app image instead would need the PGDG apt repo for a v16 client.
+- For one release everywhere (M1): the backup image on the new release with the server left
+  floating — it breaks again at the next release, and CI and production run different releases;
+  the backup image built from the floating tag — not reproducible, and a release arrives
+  unannounced; one `POSTGRES_IMAGE` setting — a new setting whose default is repeated anyway;
+  digest pins — every Alpine security rebuild becomes a change, and nothing here moves them;
+  tolerating the option in the restore — it changes the check and hides the next
+  incompatibility.
 
 ## Consequences
 - The backup image adds python3 (~50 MB) to the official Postgres image; `trainsync.ops` must
