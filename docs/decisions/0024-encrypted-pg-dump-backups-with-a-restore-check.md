@@ -40,10 +40,12 @@ The machine is a 16 GB laptop: whatever runs nightly must be small.
 - One PostgreSQL release for the server and the backup image (amended 2026-12-12, M1), named by
   one exact tag, `postgres:16.16-alpine3.24`, in `deploy/backup/Dockerfile`, `docker-compose.yml`,
   `compose.prod.yml`, `compose.demo.yml`, `scripts/restore_check_ci.py` and
-  `tests/support/containers.py`. `tests/unit/scripts/test_repo_hygiene.py` fails when a Postgres
-  image outside `docs/` and `web/` is a floating tag or differs from the others. Before this the
-  server ran the floating `postgres:16-alpine` beside a backup image pinned to 16.15. PostgreSQL
-  16.16 (2026-11-12) stores a `pg_attver` option on every column it creates; a 16.15 `pg_dump`
+  `tests/support/containers.py`. `tests/unit/scripts/test_repo_hygiene.py` scans the files that
+  can name an image (`Dockerfile*`, `Makefile`, `.yml`, `.yaml`, `.py`, `.sh`, `.toml`) outside
+  `docs/`, `web/` and hidden folders other than `.github/`, and fails when a Postgres image there
+  is a floating tag or differs from the others, or when one of the six files names none. Before
+  this the server ran the floating `postgres:16-alpine` beside a backup image pinned to 16.15.
+  PostgreSQL 16.16 (2026-11-12) stores a `pg_attver` option on every column it creates; a 16.15 `pg_dump`
   copies it into the dump and a 16.15 server refuses it (`unrecognized parameter "pg_attver"`),
   so `make restore-check-ci` failed once CI's fresh pull brought 16.16, and production's weekly
   check fails the same way once its server runs 16.16. A 16.16 `pg_dump` leaves the option out,
