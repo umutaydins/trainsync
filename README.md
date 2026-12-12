@@ -490,6 +490,18 @@ activity that starts within `HEVY_STRAVA_MATCH_MINUTES` of the Hevy workout, cou
 heatmap, the active minutes and the active days, and the Strava activity is not announced
 when the Hevy workout came first; the endurance figures keep the Strava activity.
 
+Since P9.16 the worker reads each connected user's Hevy body measurements, at connect and once a
+day: weight, body fat and lean mass per date, not the circumferences or the pictures, into the
+body measurements (`source` `hevy`, at noon of each date in the user's time zone). Nothing is
+written to Hevy. They have the lowest precedence: a Hevy value counts only on a day without a
+value of that kind from another source (a weight entered here, a check-in), so it fills the gaps
+in the web's weight chart, the statistics and the trend weight. A value changed, cleared or deleted
+in Hevy is changed or removed here by a later read; disconnecting Hevy deletes them. Until one
+read of every page has finished, a read takes every page; after that each read takes the newest
+`HEVY_BODY_PAGES` pages while Hevy lists them newest first, else every page (that order is not
+yet checked against the real API). The web's screen for the state of this read is planned
+(P9.18).
+
 | Variable | Used by | Default | Purpose |
 |---|---|---|---|
 | `HEVY_ENABLED` | API, worker | `false` | The whole Hevy integration on or off |

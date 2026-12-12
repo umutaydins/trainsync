@@ -41,6 +41,7 @@ All diagrams are Mermaid, so GitHub renders them inline. They describe the desig
 - [35. Sequence — first render in the user's language](#35-sequence--first-render-in-the-users-language-p812-adr-0039)
 - [36. Sequence — Hevy first import and incremental sync](#36-sequence--hevy-first-import-and-incremental-sync-p914)
 - [37. Sequence — Hevy webhook, summary and the Strava twin](#37-sequence--hevy-webhook-summary-and-the-strava-twin-p915)
+- [38. Sequence — Hevy body measurements](#38-sequence--hevy-body-measurements-p916)
 
 ---
 
@@ -99,7 +100,7 @@ flowchart LR
             purge["purge_user"]
             digest["digest_tick<br/>(cron 5 min)"]
             notifier["Notifier<br/>TelegramNotifier · NullNotifier"]
-            hjobs["hevy_backfill · hevy_sync · hevy_reproject<br/>hevy_sync_templates · hevy_disconnect · hevy_match_activities (P9.15)<br/>schedule_hevy_sync (cron every minute) · schedule_hevy_templates (cron :41)"]
+            hjobs["hevy_backfill · hevy_sync · hevy_reproject<br/>hevy_sync_templates · hevy_disconnect · hevy_match_activities (P9.15)<br/>hevy_sync_body (P9.16)<br/>schedule_hevy_sync (cron every minute) · schedule_hevy_templates (cron :41)<br/>schedule_hevy_body (cron :23)"]
             haccess["HevyAccess<br/>the user's key, active only"]
         end
 
@@ -598,8 +599,9 @@ erDiagram
 
 `body_measurements` replaced `body_metrics` (migration 0024). A sample is keyed by its kind, time,
 value and source name, a day entry (the web's and the bot's weight of a date, the check-in's) by
-its kind and local date; both keys are unique per user. A goal's start value and progress are
-computed, never stored.
+its kind and local date, and Hevy's value of a date (P9.16, source `hevy`, migration 0025) by its
+kind and date with a key of its own; every key is unique per user. `hevy` ranks last in a day's
+value. A goal's start value and progress are computed, never stored.
 
 ```mermaid
 erDiagram
@@ -620,9 +622,9 @@ erDiagram
         varchar kind "weight | body_fat_pct | lean_mass_kg | height_cm | bmi | resting_hr"
         numeric value
         varchar unit "one per kind"
-        varchar source "manual | apple_health | apple_health_export | checkin"
+        varchar source "manual | apple_health | apple_health_export | checkin | hevy"
         varchar source_name "nullable"
-        varchar dedup_key "sample key or day key"
+        varchar dedup_key "sample key, day key or Hevy key"
         timestamptz created_at
     }
     goals {
@@ -671,6 +673,7 @@ erDiagram
         timestamptz events_since "nullable"
         timestamptz last_synced_at "nullable"
         timestamptz last_webhook_at "nullable, received_at of the latest Hevy delivery (P9.15)"
+        timestamptz body_synced_at "nullable, the last body read that wrote (P9.16)"
         text last_error "nullable, a fixed code"
     }
     hevy_api_keys {
@@ -713,6 +716,10 @@ removes the user's exercises a cascade level before the links (ADR 0040).
 `hevy_workouts` (P9.14) also goes with the connection, and with its workout: both keys are
 cascades, so the purge needs no deferred key for it. Every Hevy workout has its `workouts` row
 (`source = 'hevy'`), also when none of its sets could be stored.
+Hevy's body measurements (P9.16) are `body_measurements` rows with `source = 'hevy'` (section
+"Body and goals"), with no key to the connection: `hevy_disconnect` deletes them after the
+connection. While `body_synced_at` is null, as on a new connection, the next body read takes
+every page (diagram 38).
 
 ## 4. Class diagram — core modules
 
@@ -1079,6 +1086,7 @@ sequenceDiagram
     end
     API->>Q: enqueue hevy_backfill while the first import has not finished (job id hevy-backfill:{user_id})
     API->>Q: enqueue hevy_sync_templates every time (job id hevy-templates:{user_id}, P9.13)
+    API->>Q: enqueue hevy_sync_body every time (job id hevy-body:{user_id}, P9.16, diagram 38)
     API-->>U: 201 new / 200 new key, the connection without the key
 ```
 
@@ -2267,4 +2275,42 @@ sequenceDiagram
     end
 
     Note over W,N: Strava second: sync upserts a WeightTraining, Workout or Crossfit activity and queues<br/>hevy_match_activities by name, which links it under the same locks.<br/>notify_new_activity skips an activity a Hevy workout stands for (linked, diagram 12).
+```
+
+## 38. Sequence — Hevy body measurements (P9.16)
+
+One user's body read, as flow 1f of [architecture.md](architecture.md) has it (ADR 0040, "Body
+measurements"). Every call goes through `HevyAccess` and the Hevy client at low priority, behind
+the budget all users share; no session is open while Hevy answers. The write is one transaction
+that holds the user's connection first, so one user's Hevy writers take turns and a disconnect
+waits for it. Nothing is written to Hevy.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Q as Redis (arq)
+    participant W as Worker: hevy_sync_body
+    participant DB as PostgreSQL
+    participant H as Hevy API (shared budget, breaker)
+
+    Note over Q,W: queued at connect (5b) and by the cron schedule_hevy_body (hourly at :23, user_id mod 24 = hour)<br/>job id hevy-body:{user_id}, no kept result
+    Q->>W: hevy_sync_body(user_id)
+    W->>DB: read my connection, none or disconnecting → skipped, no call
+    W->>H: GET /v1/body_measurements?page=1 (low priority)
+    H-->>W: up to 10 entries, page_count
+    alt body_synced_at is null, or the dates of page 1 do not fall strictly
+        loop pages 2 to page_count, at most 1000
+            W->>H: GET /v1/body_measurements?page=n (low priority)
+        end
+    else page 1 newest first
+        loop pages 2 to HEVY_BODY_PAGES, at most page_count
+            W->>H: GET /v1/body_measurements?page=n (low priority)
+        end
+    end
+    W->>W: weight_kg, fat_percent, lean_mass_kg per date, a null or a value that cannot be stored is no value
+    W->>DB: BEGIN, lock my connection (FOR NO KEY UPDATE), disconnecting → skipped, then read my zone
+    W->>DB: upsert one row per date and kind at 12:00 local (source hevy) where value or time differs
+    W->>DB: delete my Hevy rows that the read lacks, within what it read
+    W->>DB: body_synced_at = now, COMMIT
+    Note over W,H: 429, budget closed, breaker open → Retry until the window or the breaker opens, outage → Retry after 60 s, nothing written.<br/>Hevy off, key refused, connection not active → paused. Any other error ends the job, the next day's run reads again.
 ```

@@ -120,9 +120,9 @@ flowchart TB
 | `modules/auth/` | users, sessions, invites, password resets: argon2id hashing, login limits (Redis), `CurrentUser` dependency (Bearer / API key / service key + `X-Acting-User`), `/v1/auth` | `core` |
 | `modules/strava/` | OAuth routes bound to the signed-in user, athletes, encrypted tokens, `TokenManager`, `/v1/me/strava` | `auth`, `core`, `integrations` |
 | `modules/activities/` | activity upserts, reads, `/v1/activities`; `STRENGTH_SPORT_TYPES`, the sport types of a gym session (P9.15) | `strava` tables |
-| `modules/body/` | body measurements per user (P9.1, ADR 0042, flow 7f): `body_measurements` (`models.py`), the sample key and the day key (`keys.py`), a kind's value per local day with the rank by source (`daily.py`, `SOURCE_RANK`), the trend weight (`trend.py`) and derived lean mass (`lean_mass.py`), both pure, `BodyMeasurementRepository`, `/v1/body`. A layer of its own between `training` and `activities`: every module that reads or writes a weight sits above it | `core`, `auth` (`CurrentUser`) |
+| `modules/body/` | body measurements per user (P9.1, ADR 0042, flow 7f): `body_measurements` (`models.py`), the sample key, the day key and the Hevy key per date (`keys.py`), a kind's value per local day with the rank by source (`daily.py`, `SOURCE_RANK`, `hevy` last since P9.16), the trend weight (`trend.py`) and derived lean mass (`lean_mass.py`), both pure, `BodyMeasurementRepository` (with `replace_hevy_days` and `delete_source` for the Hevy body read and disconnect, P9.16), `/v1/body`. A layer of its own between `training` and `activities`: every module that reads or writes a weight sits above it | `core`, `auth` (`CurrentUser`) |
 | `modules/sync/` | backfill, incremental, webhook intake/processing/retry, deauthorization, `/v1/sync/status`; since P9.15 the dispatch of an event of another source to the handler the worker injects (`SourceHandler`, flow 1e), and the callback after an upsert of a strength activity that queues `hevy_match_activities` by name | `activities`, `strava` |
-| `modules/hevy/` | the Hevy connection per user (ADR 0040): connection and encrypted key, `/v1/me/hevy`, the `hevy_disconnect` job, `HevyAccess` (the one way a job calls Hevy for a user) (P9.12); the exercise links (`/v1/me/hevy/exercises`), the committed map of Hevy's built-in templates (`builtin_map.json`), the muscle and equipment tables (`mapping.py`), the `hevy_sync_templates` job and its daily cron, `template_for` and `resolve` (P9.13); the workout import (P9.14, flow 1d): `hevy_workouts` (`workout_repository.py`), the pure projection of a Hevy workout (`projection.py`), the apply of one event and of one read of the events feed (`apply.py`, with `apply_updated` for P9.15), the re-projection and its `hevy_reproject` job (`reproject.py`), the first import and its `hevy_backfill` job (`backfill.py`), the incremental sync, its `hevy_sync` job and the `schedule_hevy_sync` cron (`incremental.py`); the webhook (P9.15, flow 1e): the secret (`webhook_secret.py`, `POST` and `DELETE /v1/me/hevy/webhook-secret`), the intake `POST /webhooks/hevy` (`webhook_router.py`), the processing of a Hevy event (`webhook.py`, the handler the worker injects into `sync`), which new workouts get a summary (`summary.py`), the Strava match and its `hevy_match_activities` job (`match.py`) | `auth`, `core`, `integrations`; by its layer `training` (exercises: `ExerciseRepository.ensure_custom`; workouts and sets: `WorkoutRepository`), `activities`, `strava`; never `sync`, only its table `webhook_events` (P9.15) |
+| `modules/hevy/` | the Hevy connection per user (ADR 0040): connection and encrypted key, `/v1/me/hevy`, the `hevy_disconnect` job, `HevyAccess` (the one way a job calls Hevy for a user) (P9.12); the exercise links (`/v1/me/hevy/exercises`), the committed map of Hevy's built-in templates (`builtin_map.json`), the muscle and equipment tables (`mapping.py`), the `hevy_sync_templates` job and its daily cron, `template_for` and `resolve` (P9.13); the workout import (P9.14, flow 1d): `hevy_workouts` (`workout_repository.py`), the pure projection of a Hevy workout (`projection.py`), the apply of one event and of one read of the events feed (`apply.py`, with `apply_updated` for P9.15), the re-projection and its `hevy_reproject` job (`reproject.py`), the first import and its `hevy_backfill` job (`backfill.py`), the incremental sync, its `hevy_sync` job and the `schedule_hevy_sync` cron (`incremental.py`); the webhook (P9.15, flow 1e): the secret (`webhook_secret.py`, `POST` and `DELETE /v1/me/hevy/webhook-secret`), the intake `POST /webhooks/hevy` (`webhook_router.py`), the processing of a Hevy event (`webhook.py`, the handler the worker injects into `sync`), which new workouts get a summary (`summary.py`), the Strava match and its `hevy_match_activities` job (`match.py`); the body measurement read (P9.16, flow 1f): the read, the values per date and kind and the write (`body.py`), the `hevy_sync_body` job and its daily `schedule_hevy_body` cron (`tasks.py`) | `auth`, `core`, `integrations`; by its layer `training` (exercises: `ExerciseRepository.ensure_custom`; workouts and sets: `WorkoutRepository`), `body` (`BodyMeasurementRepository`, P9.16), `activities`, `strava`; never `sync`, only its table `webhook_events` (P9.15) |
 | `modules/training/` | exercises, programs, workouts, sets, generator, progression, plates, `/v1/training` (its body-metric routes write and read through `body`) | `body`, `activities` |
 | `modules/checkin/` | daily check-ins, streaks, `/v1/checkins` | `training`, `body` |
 | `modules/nutrition/` | foods, logs, energy balance, free sugar, `/v1/nutrition` | `training`, `body`, `activities` |
@@ -246,7 +246,7 @@ Hevy (Phase 9, ADR 0040, migration 0020; P9.12; migration 0021: P9.13; migration
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `hevy_connections` | `user_id` (PK, FK `users` cascade), `hevy_user_id` (text, unique), `username`, `status` (`active` / `invalid` / `disconnecting`), `push_routines` (default false), `connected_at`, `backfill_started_at`, `backfill_cursor` (jsonb), `backfill_finished_at`, `events_since`, `last_synced_at`, `last_webhook_at`, `last_error` | one connection per user and one user per Hevy account; `invalid` after Hevy refused the stored key (`last_error` a fixed code such as `invalid_key`), `disconnecting` while `hevy_disconnect` runs; exported with the user's data. `backfill_started_at`, `backfill_cursor` (`{"page": n, "page_count": m}`), `backfill_finished_at`, `events_since` and `last_synced_at` are written by the first import (flow 1d, step 5), `events_since` and `last_synced_at` then by the incremental sync (step 6), `last_webhook_at` by the worker when it processes a Hevy webhook event (flow 1e: the event's `received_at`, never moving back), `push_routines` by P9.17 |
+| `hevy_connections` | `user_id` (PK, FK `users` cascade), `hevy_user_id` (text, unique), `username`, `status` (`active` / `invalid` / `disconnecting`), `push_routines` (default false), `connected_at`, `backfill_started_at`, `backfill_cursor` (jsonb), `backfill_finished_at`, `events_since`, `last_synced_at`, `last_webhook_at`, `body_synced_at` (P9.16, migration 0025), `last_error` | one connection per user and one user per Hevy account; `invalid` after Hevy refused the stored key (`last_error` a fixed code such as `invalid_key`), `disconnecting` while `hevy_disconnect` runs; exported with the user's data. `backfill_started_at`, `backfill_cursor` (`{"page": n, "page_count": m}`), `backfill_finished_at`, `events_since` and `last_synced_at` are written by the first import (flow 1d, step 5), `events_since` and `last_synced_at` then by the incremental sync (step 6), `last_webhook_at` by the worker when it processes a Hevy webhook event (flow 1e: the event's `received_at`, never moving back), `body_synced_at` by every body read that wrote (flow 1f, step 4): while it is null, as on a new connection and after a reconnect, the next read takes every page. No answer of the API holds it yet; `push_routines` by P9.17 |
 | `hevy_api_keys` | `user_id` (PK, FK `hevy_connections` cascade), `api_key_enc` (Fernet, `TokenCipher`), `webhook_secret_hash` (SHA-256, unique, nullable; P9.15) | a secret table: never exported, never logged; deleted at once by `DELETE /v1/me/hevy` and by account deletion. `webhook_secret_hash` is written by `POST` and cleared by `DELETE /v1/me/hevy/webhook-secret` (flow 1e), kept when a new key is saved, and goes with the row; `POST /webhooks/hevy` finds its user by it |
 | `hevy_exercise_links` | PK (`user_id`, `hevy_template_id`); `user_id` FK `hevy_connections` cascade; `exercise_id` (nullable, FK `exercises`, no action, `DEFERRABLE INITIALLY DEFERRED`), `hevy_title`, `hevy_type` (text, as Hevy sends it, no check), `hevy_primary_muscle`, `hevy_secondary_muscles` (text[]), `hevy_equipment`, `origin` (`builtin` / `created` / `untracked` / `pending` / `manual`), `updated_at`; index (`user_id`, `exercise_id`) | one per user and Hevy template (flow 1c); a check ties `origin` to `exercise_id` (`builtin` and `created` have one, `untracked` and `pending` none, `manual` either). It hangs on the connection, not on `users` (ADR 0040), so it goes with the connection, and the purge reaches it through `users → hevy_connections`. A linked exercise cannot be deleted, but that key is checked at commit: the purge's one `DELETE FROM users` removes the user's exercises a cascade level before the links, and a key checked with the statement would refuse it. Exported with the user's data |
 | `hevy_workouts` | PK (`user_id`, `hevy_workout_id`); `user_id` FK `hevy_connections` cascade; `workout_id` (unique, FK `workouts` cascade), `raw` (jsonb), `hevy_updated_at`, `projected_sets`, `skipped` (jsonb, default `{}`), `synced_at` | one per user and Hevy workout (ADR 0040, "Workout import, in detail"): `raw` is the workout as Hevy sent it, `workout_id` the `workouts` row it is projected into, which every Hevy workout gets, also with no set projected; `skipped` counts the sets that were not, by reason (`no_link`, `unknown_type`, `not_projected_type`, `no_reps`, `reps_out_of_range`, `weight_out_of_range`, `untracked`; `SkipReason` in `modules/hevy/models.py`), a reason that did not occur is absent. It hangs on the connection like the links; both its keys are cascades, so a deleted workout takes its row, and the purge reaches it through `users → hevy_connections` and `users → workouts` and needs no deferred key. Exported with the user's data, `raw` included. Written by the apply (flow 1d): by the first import, the incremental sync and the re-projection; the workout answers and `/v1/sync/status` read it |
@@ -274,12 +274,14 @@ Body and goals (Phase 9, P9.1, ADR 0042, migration 0024; flow 7f):
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `body_measurements` | `id`, `user_id`, `measured_at` (timestamptz, to the second), `kind` (weight / body_fat_pct / lean_mass_kg / height_cm / bmi / resting_hr), `value` numeric(7,2), `unit` (one per kind: kg, %, kg, cm, kg/m2, bpm), `source` (manual / apple_health / apple_health_export / checkin), `source_name` (nullable), `dedup_key`, `created_at`; unique (`user_id`, `dedup_key`); index (`user_id`, `kind`, `measured_at`) | one row per sample, a value above 0 and below its kind's limit (checks). Two forms of the key (`body/keys.py`): the sample key, `sha256(kind|measured_at|value|source_name)`, for a sample (`PUT /v1/body/measurements`: insert, or nothing); the day key, `sha256(day|kind|date)`, for a day entry at 12:00 local time (`PUT /v1/training/body-metrics/{day}` and the check-in: an upsert, the last writer of the date wins). Migration 0024 moved every `body_metrics` row here as a day entry (`manual`, 12:00 of its date in the user's zone) and dropped that table; its downgrade keeps each local day's latest weight. No code writes `apple_health` or `apple_health_export` yet (P9.2, P9.3); P9.16 adds `hevy` to the check |
+| `body_measurements` | `id`, `user_id`, `measured_at` (timestamptz, to the second), `kind` (weight / body_fat_pct / lean_mass_kg / height_cm / bmi / resting_hr), `value` numeric(7,2), `unit` (one per kind: kg, %, kg, cm, kg/m2, bpm), `source` (manual / apple_health / apple_health_export / checkin / hevy), `source_name` (nullable), `dedup_key`, `created_at`; unique (`user_id`, `dedup_key`); index (`user_id`, `kind`, `measured_at`) | one row per sample, a value above 0 and below its kind's limit (checks). Three forms of the key (`body/keys.py`): the sample key, `sha256(kind|measured_at|value|source_name)`, for a sample (`PUT /v1/body/measurements`: insert, or nothing); the day key, `sha256(day|kind|date)`, for a day entry at 12:00 local time (`PUT /v1/training/body-metrics/{day}` and the check-in: an upsert, the last writer of the date wins); the Hevy key, `sha256(hevy|kind|date)`, for Hevy's value of a date at 12:00 local time (`source` `hevy`, `source_name` `Hevy`; the body read, flow 1f: an upsert where the value or the time differs). The value is not in the Hevy key, and it never equals a day key, so a day entry and Hevy's value of one date are two rows and the day's rank decides. Migration 0024 moved every `body_metrics` row here as a day entry (`manual`, 12:00 of its date in the user's zone) and dropped that table; its downgrade keeps each local day's latest weight. No code writes `apple_health` or `apple_health_export` yet (P9.2, P9.3). Migration 0025 (P9.16) adds `hevy` to the source check; its downgrade deletes every `hevy` row, which the older check refuses, and since it drops `body_synced_at` too, the first read after a new upgrade takes every page and brings them back. The Hevy disconnect deletes the user's `hevy` rows (flow 1b, step 4) |
 | `goals` | `id`, `user_id` (indexed), `kind` (weight / body_fat_pct / e1rm / weekly_volume / running_km), `target` numeric(9,2), `target_date` (nullable), `exercise_id` (FK `exercises`, plain key), `active`, `created_at`, `updated_at` | `exercise_id` set for `e1rm` and only for it (check); the target above 0 and below its kind's limit; at most one active goal per user and kind, and per exercise for `e1rm` (partial unique indexes `uq_goals_active_kind`, `uq_goals_active_exercise`); the start value is computed from the data, never stored. `goals` and `exercises` both hang on `users`, so the purge's one `DELETE FROM users` passes without a deferred key |
 
 A kind's value on a local day (`body/daily.py`, the one place that decides it) is the latest sample
 of that day in the user's zone, after a rank by source (`SOURCE_RANK`, a lower rank wins; every
-source of P9.1 ranks equal, P9.16 adds `hevy` last); a tie in time goes to the later row. Every
+source ranks equal but `hevy`, which ranks last since P9.16); a tie in time goes to the later row.
+So a Hevy value counts only on a local day without a sample of that kind from another source, at
+any time of that day; on such a day Hevy's value is the day's value. Every
 weight the service shows is such a daily value: `GET /v1/training/body-metrics`, the BMR, the
 statistics' body block and weight series, the trend and goal progress.
 
@@ -377,14 +379,18 @@ body FastAPI refuses is answered `422 invalid_request` without the refused value
    the same user → `409 hevy_account_differs`: disconnect first. `201` new, `200` new key.
 3. After the commit, `hevy_backfill` (flow 1d, step 5) is queued while the first import has not
    finished; its job id `hevy-backfill:{user_id}` keeps one in the queue. The template sync
-   `hevy_sync_templates` (flow 1c) is queued after every `201` and `200`, so a sync that paused on
-   a refused key resumes with the new one.
+   `hevy_sync_templates` (flow 1c) and the body read `hevy_sync_body` (flow 1f, P9.16) are queued
+   after every `201` and `200`, so a sync or a read that paused on a refused key resumes with the
+   new one. The line `hevy_connected` says which were queued (`backfill_enqueued`,
+   `templates_enqueued`, `body_enqueued`).
 4. `DELETE /v1/me/hevy`: one transaction sets `disconnecting` and deletes the key, so no call can
    be made any more; then `hevy_disconnect` is queued (`202`, again while `disconnecting`). The
    job deletes the connection, and with it the exercise links and the raw copies of the Hevy
    workouts (cascade), then, in the same transaction and only if it deleted the connection, the
-   user's Hevy workouts with their sets (P9.14); the exercises the links made and the workouts
-   logged here stay the user's (ADR 0040, "Leaving"). It calls nothing at Hevy, runs also while
+   user's Hevy workouts with their sets (P9.14) and the user's Hevy body measurements
+   (`source = 'hevy'`, P9.16); the exercises the links made, the workouts logged here and the body
+   measurements of every other source stay the user's (ADR 0040, "Leaving"). A body read that
+   writes at that moment holds the connection first, so the job waits for it (flow 1f, step 4). It calls nothing at Hevy, runs also while
    Hevy is off, and keeps no result, so a later disconnect can be queued at once. Nothing is deleted in the Hevy account. Account deletion
    (`DELETE /v1/me`) does step 4's transaction without the job; the purge's cascade removes the
    rows.
@@ -446,9 +452,11 @@ import.
 2. Apply (`modules/hevy/apply.py`), one transaction per workout. An `updated` workout: the
    connection is held exclusively (`FOR NO KEY UPDATE`, `lock_live`) while it is not
    `disconnecting` (else nothing is written). Every transaction that writes a user's links, Hevy
-   workouts, their sets or an exercise made for a link takes it first, before any other row, and
+   workouts, their sets, an exercise made for a link or Hevy body measurements takes it first,
+   before any other row, and
    holds it until its end: the apply, the re-projection (step 4), the template sync's write (flow
-   1c, step 3), the re-link (flow 1c, step 5) and the match job (flow 1e, step 5). So one user's
+   1c, step 3), the re-link (flow 1c, step 5), the match job (flow 1e, step 5) and the body read's
+   write (flow 1f, step 4). So one user's
    Hevy writers take turns, a
    disconnect waits for the writer, and another user's writer never waits (A39; two writers that
    held it side by side deadlocked on the user's statistics version row). Then the
@@ -629,6 +637,79 @@ keeps its link until the workout's next apply, and of two Hevy workouts the fart
 arrived first keeps the activity until a match job for it runs; a session whose Hevy workout came
 without a summary and whose Strava twin arrives later gets neither message; refused deliveries
 have no rate limit of their own.
+
+### 1f. Hevy body measurements (P9.16, ADR 0040, "Body measurements")
+Hevy keeps one entry per date (`GET /v1/body_measurements`, 10 a page, no "since" parameter). The
+body read (`modules/hevy/body.py`, its job in `modules/hevy/tasks.py`) copies three values of each
+entry into `body_measurements` with the lowest precedence; nothing is written to Hevy.
+1. Queued: `hevy_sync_body(user_id)` by `PUT /v1/me/hevy` after every `201` and `200` (flow 1b,
+   step 3), and by the cron `schedule_hevy_body`, hourly at minute 23, for the `active`
+   connections with `user_id % 24` equal to the hour (UTC): each connected user once a day.
+   Nothing while Hevy is off; the line `hevy_body_scheduled` (`hour`, `users` queued) every hour.
+   One job id for both, `hevy-body:{user_id}`; `max_tries` 5 (a deferral is a try; once they run
+   out, the next day's run reads again); no kept result, so a connect right after a run queues it
+   again at once.
+2. Read (`read_body`): a short session reads the connection; none, or `disconnecting`, →
+   `skipped`, no call. Then pages of `GET /v1/body_measurements` through `HevyAccess` at low
+   priority (the shared budget stops it at 80 % of a window, as the first import), with no
+   session open while Hevy answers. While `body_synced_at` is null a run reads every page up to
+   `page_count`. Later runs look at page 1: while its dates fall strictly from the first entry to
+   the last (newest first; also with 0 or 1 entry) they read the newest `HEVY_BODY_PAGES` (3)
+   pages, otherwise every page. No run reads more than 1000 pages. Hevy's order is not documented
+   and was never seen (ADR 0040): a run that does not see newest first reads everything, and
+   `HEVY_BODY_PAGES=1000` makes every run do so.
+3. Values (`day_values`, pure): `weight_kg` → `weight`, `fat_percent` → `body_fat_pct`,
+   `lean_mass_kg` → `lean_mass_kg`; circumferences and the picture are not read. An entry read
+   twice (the list moved between two pages) counts once, as first read. A null is no value; so is
+   a value that is not above 0 and below its kind's limit, before and after rounding half up to
+   0.01 (also NaN and infinity), which counts as `skipped`.
+4. Write (`store_body`, one transaction): the user's connection `FOR NO KEY UPDATE` first
+   (`lock_live`; none or `disconnecting` → `skipped`, nothing written), then `users.timezone`,
+   then `BodyMeasurementRepository.replace_hevy_days`: one row per date and kind at 12:00 of that
+   date in the user's zone with the Hevy key (Data model, "Body and goals"), in upserts of at most
+   1,000 rows that insert a new row, update `value` and `measured_at` where either differs and
+   write nothing for an equal row, so a read that changed nothing moves no data version. Then the
+   user's Hevy rows that the read did not hold are deleted, within what it read: every one after a
+   read that reached the last page; otherwise, while page 1 was newest first, those from local
+   midnight of the oldest date read on; otherwise none (a read in another order that stopped at
+   1000 pages, whose oldest date bounds nothing). So a value set to
+   null at Hevy, or one that cannot be stored, removes its row, and an entry deleted at Hevy goes
+   once a read covers its date. Last, `body_synced_at` = now. One user's Hevy writers take turns
+   with this write and a disconnect waits for it (flow 1d, step 2); another user's writers do not.
+   The order of the locks is proven by the recorded statements
+   (`test_the_write_takes_the_user_s_connection_first`) and by the writers test (case `body sync`
+   of `test_hevy_writers_take_turns.py`), not by a burst-worker test: run without the lock, the
+   burst-worker test of the body read beside the sync's apply stayed green, as the race allows.
+5. Outcomes, each counted in `hevy_sync_total{kind="body", outcome}`: `synced`, with the line
+   `hevy_body_synced` (`read` `all` or `newest`, `order` `newest_first` or `other`, `pages`,
+   `page_count`, `entries`, `inserted`, `updated`, `deleted`, `unchanged`, `skipped`: counts only,
+   never a date or a value of an entry); `paused` on `HevyPausedError` (Hevy off, the key refused,
+   the connection not `active`, also after a disconnect between two page calls) and `skipped`
+   without a live connection, each with `hevy_body_paused` (`outcome`) and nothing written;
+   `deferred` on a rate limit or the open breaker (arq `Retry` until the window or the breaker
+   opens again, plus a second) or an outage (`Retry` after 60 s), with `hevy_body_deferred`
+   (`error`, `resume_at`): that run wrote nothing and the next try reads from page 1; `error` on
+   any other exception, which is raised again (arq logs it and does not try again; the next day's
+   run reads again).
+6. What the user sees: the daily values (flow 7f) take a Hevy value on a day without another
+   source's value of that kind: `GET /v1/training/body-metrics`, the BMR, the statistics' body
+   block and weight series, the trend and goal progress; `GET /v1/body/measurements` lists the
+   Hevy rows (`source` `hevy`, `source_name` `Hevy`). A Hevy row deleted through
+   `DELETE /v1/body/measurements/{id}` comes back with the next read that holds its date. A row a
+   later read holds moves to the noon of the user's zone at that time; one it does not hold keeps
+   its noon, whose local date holds for a zone change of up to 11 hours. A reconnect starts with a
+   new connection, so its first read takes every page again (flow 1b, step 4 deleted the rows).
+
+Left open, an owner check at P9.19 (ADR 0040; A11 of `docs/log/P9.16-brief.md`): the order of
+Hevy's list, whether the app can delete an entry, and that `weight_kg` and `lean_mass_kg` hold
+kilograms whatever the account's unit. Page 1 cannot tell an order by date from an order by
+creation that looks the same: a back-dated entry deeper than page 1 is not seen by a newest read,
+and an older entry deleted at Hevy stays here until a read of every page (a reconnect, a page 1
+that is not newest first, or `HEVY_BODY_PAGES` 1000). Hevy pages by position, so an entry deleted
+at Hevy while a run pages through the list moves the rest one place forward, and the entry at that
+page boundary is not seen: its rows are deleted and come back with the next read that holds it.
+No answer shows the read's state yet: `body_synced_at` and the privacy text (what is read, what a
+disconnect removes) are for the web's Hevy pages (P9.18).
 
 ### 2. Token refresh
 - Before each Strava call: if `expires_at - 5 min < now`, refresh.
@@ -893,11 +974,13 @@ The bot stays an API client (read and write, its service key acting as the linke
   the sample by its kind, that second, its value and its source name, so the same measurement
   again is the same row: `201` with the new row, `200` with the stored one (`ON CONFLICT DO
   NOTHING`, then the stored row is read). `GET /measurements?kind=&from=&to=&limit=&cursor=`:
-  newest first, keyset on (`measured_at`, `id`) (ADR 0009). `DELETE /measurements/{id}`: `204`.
+  newest first, keyset on (`measured_at`, `id`) (ADR 0009). `DELETE /measurements/{id}`: `204`;
+  a Hevy row comes back with the next body read that holds its date (flow 1f, step 6).
   `from` and `to` are local days in the user's zone, inclusive; another user's row answers `404`
   like a missing one (ADR 0035).
 - **Daily values** (`body/daily.py`): one query, the one place that decides a day's value (Data
-  model, "Body and goals"); `daily` and `latest_daily` of `BodyMeasurementRepository` read it.
+  model, "Body and goals"), with `hevy` ranked last (P9.16); `daily` and `latest_daily` of
+  `BodyMeasurementRepository` read it.
 - **Trend** (`GET /v1/body/trend?from=&to=`, `body/trend.py`, pure): an exponential moving
   average with α = 0.1 over the daily weights, one step per local day with a weight, seeded at the
   user's first weight and run over the whole history, so a day's trend does not depend on the
@@ -909,7 +992,11 @@ The bot stays an API client (read and write, its service key acting as the linke
   holds the measured lean masses of the range and the derived ones (`body/lean_mass.py`, pure):
   for a body fat, the nearest weight within ±5 minutes (a tie goes to the earlier weight, then the
   lower id) gives `weight × (1 − body fat / 100)` at the weight's time, unless a measured lean
-  mass lies within 5 minutes of that weight; a derived value is never stored.
+  mass lies within 5 minutes of that weight; a derived value is never stored. The pairing knows
+  no source rank: Hevy's samples stand at 12:00 local time, as the day entries do, so a Hevy body
+  fat pairs with whichever weight of that noon has the lower id, Hevy's or a day entry's, and a
+  Hevy lean mass is listed beside another source's (left so by P9.16, A6 of
+  `docs/log/P9.16-brief.md`; carried to P9.8).
 - **Goals** (`/v1/goals`, signed in, per user, `modules/stats`): `POST` (`201`; an `e1rm` goal
   names a built-in exercise or one of the caller's, otherwise `400`; a second active goal of a
   kind, or of an exercise for `e1rm`, is `409`, decided by the partial unique indexes, so two
@@ -934,13 +1021,14 @@ The bot stays an API client (read and write, its service key acting as the linke
   0.1). No cache.
 - **Isolation, export, deletion**: both tables carry `user_id` with `ON DELETE CASCADE`; every read
   and write is scoped to the caller; `GET /v1/me/export` holds both tables, the purge removes them
-  with the user (ADR 0037). Both are in `VERSIONED_TABLES`, so a write invalidates the statistics
-  cache (flow 7e).
+  with the user (ADR 0037). The Hevy disconnect deletes the user's `hevy` measurements and no
+  other row (flow 1b, step 4). Both are in `VERSIONED_TABLES`, so a write invalidates the
+  statistics cache (flow 7e).
 - **Not built yet**: no screen shows `/v1/body` or `/v1/goals` (the web's progress hub is P9.8,
   the bot's weekly review P9.9); the web and the bot read their weights through
-  `/v1/training/body-metrics`, the nutrition answers and the statistics, as before. Apple Health
-  samples come with P9.2 and P9.3, Hevy's with P9.16, measurements and goals in the demo seed
-  with P9.10.
+  `/v1/training/body-metrics`, the nutrition answers and the statistics, as before; a Hevy weight
+  shows there on a day without another weight. Apple Health samples come with P9.2 and P9.3,
+  measurements and goals in the demo seed with P9.10. Hevy's arrive since P9.16 (flow 1f).
 
 ### 8. Operations
 - `GET /health/live` (process up), `GET /health/ready` (DB + Redis reachable).
@@ -974,9 +1062,9 @@ The bot stays an API client (read and write, its service key acting as the linke
 | Expired / rotated tokens | proactive refresh, 401 retry, per-athlete lock | [`tests/fault/test_token_rotation.py`](../tests/fault/test_token_rotation.py) |
 | User revokes access | deauth event → tokens and data removed (also mid-backfill) | [`tests/fault/test_deauth_during_backfill.py`](../tests/fault/test_deauth_during_backfill.py) |
 | Telegram down when a new activity arrives | notification claim released, job retried with backoff, exactly one message once Telegram is back | [`tests/fault/test_telegram_down.py`](../tests/fault/test_telegram_down.py) |
-| Hevy rate limit near or exceeded, open breaker or outage (P9.14) | the first import asks at low priority and stops at 80 % of the shared budget (`HEVY_REQUESTS_PER_5MIN`), while another user's incremental sync, at high priority, still gets its requests in the same window; a 429 from Hevy closes the window for both priorities until it ends. A job that cannot call Hevy defers through arq `Retry` until the window or the breaker opens again (60 s after an outage) and gives its worker slot back meanwhile; the pages applied stay, the cursor never moves back | [`tests/fault/test_hevy_rate_limit_burst.py`](../tests/fault/test_hevy_rate_limit_burst.py); integration: [`tests/integration/modules/hevy/test_hevy_backfill.py`](../tests/integration/modules/hevy/test_hevy_backfill.py), [`tests/integration/modules/hevy/test_hevy_sync.py`](../tests/integration/modules/hevy/test_hevy_sync.py) |
+| Hevy rate limit near or exceeded, open breaker or outage (P9.14) | the first import asks at low priority and stops at 80 % of the shared budget (`HEVY_REQUESTS_PER_5MIN`), while another user's incremental sync, at high priority, still gets its requests in the same window; a 429 from Hevy closes the window for both priorities until it ends. A job that cannot call Hevy defers through arq `Retry` until the window or the breaker opens again (60 s after an outage) and gives its worker slot back meanwhile; the pages applied stay, the cursor never moves back. The body read (P9.16) asks at low priority too and defers the same way; a deferred run writes nothing, and its next try reads from page 1 | [`tests/fault/test_hevy_rate_limit_burst.py`](../tests/fault/test_hevy_rate_limit_burst.py); integration: [`tests/integration/modules/hevy/test_hevy_backfill.py`](../tests/integration/modules/hevy/test_hevy_backfill.py), [`tests/integration/modules/hevy/test_hevy_sync.py`](../tests/integration/modules/hevy/test_hevy_sync.py), `test_a_rate_limit_or_the_open_breaker_defers_and_an_outage_waits_a_minute` in [`tests/integration/modules/hevy/test_hevy_body.py`](../tests/integration/modules/hevy/test_hevy_body.py) |
 | Worker killed mid-import (Hevy) | once arq's in-progress marker has expired, a worker runs the job again, and it goes on after the stored page; the page in flight is read twice and changes nothing the second time, so the rows equal those of an import that was not killed | [`tests/fault/test_hevy_worker_restart.py`](../tests/fault/test_hevy_worker_restart.py) (real SIGKILL) |
-| Two Hevy jobs of one user write at once (the import, a re-projection, the template sync, a re-link; P9.14) | each holds the user's connection exclusively from its first statement to its commit, so they take turns instead of deadlocking on the user's statistics version row; a disconnect waits for the writer; another user's writers do not wait | no fault test; integration: [`tests/integration/modules/hevy/test_hevy_writers_take_turns.py`](../tests/integration/modules/hevy/test_hevy_writers_take_turns.py), and the burst-worker tests of `tests/integration/modules/hevy/` fail on any failed job try |
+| Two Hevy jobs of one user write at once (the import, a re-projection, the template sync, a re-link; P9.14; the body read, P9.16) | each holds the user's connection exclusively from its first statement to its commit, so they take turns instead of deadlocking on the user's statistics version row; a disconnect waits for the writer; another user's writers do not wait. A body read whose connection is being removed by the time it writes writes nothing (`skipped`) | no fault test; integration: [`tests/integration/modules/hevy/test_hevy_writers_take_turns.py`](../tests/integration/modules/hevy/test_hevy_writers_take_turns.py); for the body read also `test_the_write_takes_the_user_s_connection_first` (the recorded statements) and `test_a_disconnect_between_the_read_and_the_write_writes_nothing` in [`tests/integration/modules/hevy/test_hevy_body.py`](../tests/integration/modules/hevy/test_hevy_body.py); the burst-worker tests of `tests/integration/modules/hevy/` fail on any failed job try |
 | A Hevy workout edited and then deleted between two syncs (P9.14) | the sync applies what it read oldest first, so the workout ends deleted, its sets and raw copy with it, and no other row changes | [`tests/fault/test_hevy_edit_then_delete.py`](../tests/fault/test_hevy_edit_then_delete.py) proves that a delete read after an edit removes the workout, its sets and its raw copy and no other row; fake_hevy's feed keeps one event per workout, so it cannot show the order of two events in one read. That order, oldest first: `test_an_edit_and_a_delete_in_one_read_end_deleted` in [`tests/integration/modules/hevy/test_hevy_sync.py`](../tests/integration/modules/hevy/test_hevy_sync.py), which builds both events itself |
 | Hevy key revoked mid-import (P9.14) | Hevy's 401 marks the connection `invalid` (`last_error` `invalid_key`), and the import stops (`paused`) without another request and keeps the pages it applied; the user's later jobs call nothing until a new key is saved, which queues the import again, and it goes on after the stored page | [`tests/fault/test_hevy_key_revoked.py`](../tests/fault/test_hevy_key_revoked.py) |
 | A Hevy job ends on an unexpected error (P9.14) | arq logs it (`error`) and does not try the job again, whatever `max_tries` says: `max_tries` counts deferrals and yields only (A44 of `docs/log/P9.14-brief.md`). An import waits for the user's next incremental sync, which queues it again and it goes on from its cursor; a sync runs again at its next slot; a re-projection is not repeated: the daily template sync queues one again only for sets without a link, a re-link's only at the next re-link. No retry of its own: an owner check at the Hevy checkpoint (P9.19) | none; the fault tests that run a worker, and the burst-worker tests of `tests/integration/modules/hevy/`, fail on any failed job try |
@@ -987,3 +1075,7 @@ The bot stays an API client (read and write, its service key acting as the linke
 | A gym session in Hevy and in Strava (P9.15) | whichever arrives second, the Hevy workout links its Strava strength twin (`HEVY_STRAVA_MATCH_MINUTES`); the heatmap, the active minutes and the active days count one session with the workout's minutes, and the new-activity message is skipped when the Hevy workout came first; without a twin nothing changes | no fault test; integration: [`tests/integration/modules/stats/test_one_session_once.py`](../tests/integration/modules/stats/test_one_session_once.py), [`tests/integration/modules/hevy/test_hevy_strava_match.py`](../tests/integration/modules/hevy/test_hevy_strava_match.py), [`tests/integration/modules/notifications/test_notifications.py`](../tests/integration/modules/notifications/test_notifications.py) |
 | The same body measurement sent twice, or by two users (P9.1) | the sample key is unique per user (`ON CONFLICT DO NOTHING`): a repeat is the same row, answered `200`, and writes nothing (the data version stays); the same measurement of another user is a row of their own | no fault test; integration: `test_the_same_measurement_twice_is_one_row` and `test_two_users_with_the_same_measurement_have_a_row_each` in [`tests/integration/modules/body/test_body_api.py`](../tests/integration/modules/body/test_body_api.py) |
 | A user's time zone that PostgreSQL does not know, at migration 0024 (P9.1) | the move of `body_metrics` fails as a whole in the migration's transaction: no row moved, no table dropped, the database stays at 0023; a count guard stops it the same way if a row did not arrive | no fault test; integration: `test_0024_stops_on_an_unknown_zone_before_any_row_moves` in [`tests/integration/migrations/test_body_measurements_migration.py`](../tests/integration/migrations/test_body_measurements_migration.py) |
+| The same weight from Hevy and from another source (P9.16; Hevy can mirror Apple Health) | `hevy` ranks last in a day's value, so another source's sample of that kind wins at any time of the day, and Hevy's counts only on a day without one, in the trend, the statistics and every other daily value; both rows stay | no fault test; integration: `test_another_source_s_weight_wins_over_hevy_s_in_the_trend_and_the_statistics` and `test_a_body_fat_from_another_source_wins_over_hevy_s` in [`tests/integration/modules/body/test_body_precedence.py`](../tests/integration/modules/body/test_body_precedence.py) |
+| Hevy's body measurement list not newest first (P9.16; its order was never seen, ADR 0040) | every run checks page 1: dates that do not fall strictly make it read every page, so an entry added at Hevy arrives in either order; the line says which (`order`, `read`). Page 1 cannot tell an order by creation that looks like one by date: a back-dated entry deeper than page 1 is not seen by a newest read. An owner check at P9.19 | no fault test; integration: `test_the_order_of_page_1_decides_what_a_daily_run_reads` (both orders of `fake_hevy`) in [`tests/integration/modules/hevy/test_hevy_body.py`](../tests/integration/modules/hevy/test_hevy_body.py); unit: `test_page_1_is_newest_first_only_while_its_dates_fall_strictly` in [`tests/unit/modules/hevy/test_body_values.py`](../tests/unit/modules/hevy/test_body_values.py) |
+| A Hevy body value changed, set to null or deleted at Hevy (P9.16) | the value is not in the Hevy key, so a change updates its row (same id); a null removes it; an entry gone from the list loses its rows once a read covers its date: a newest read from its oldest date on, an older entry only with a read of every page. An entry deleted at Hevy during a read can hide its neighbour at a page boundary until a later read | no fault test; integration: `test_a_changed_value_updates_one_row`, `test_a_nulled_value_removes_its_row` and `test_an_entry_gone_from_the_list_takes_its_rows_with_it` in [`tests/integration/modules/hevy/test_hevy_body.py`](../tests/integration/modules/hevy/test_hevy_body.py) |
+| A Hevy body value trainsync cannot store (P9.16): 0 or below, at or above the kind's limit after rounding, NaN, infinity | it counts as no value: not written, counted as `skipped` in the run's line, and its row removed as for a null; the run and the other values go on, and the table's check never refuses the run's transaction | no fault test; unit: `test_a_value_that_cannot_be_stored_is_skipped` in [`tests/unit/modules/hevy/test_body_values.py`](../tests/unit/modules/hevy/test_body_values.py); integration: `test_the_line_holds_counts_and_no_date_or_value` (a weight of 0 skipped, the body fat of the same entry written) in [`tests/integration/modules/hevy/test_hevy_body.py`](../tests/integration/modules/hevy/test_hevy_body.py); the removal of a row stored earlier is the null's, proven by `test_a_nulled_value_removes_its_row` |
