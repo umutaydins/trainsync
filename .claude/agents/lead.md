@@ -81,8 +81,10 @@ brought up to date (`CLAUDE.md`); that is part of the phase's gate task.
 
 One dev task runs at a time in this working copy. Do not start a second dev
 agent until the first has reported. Two tasks in parallel need separate
-working copies and briefs whose file sets do not overlap; ask the owner before
-setting that up.
+working copies and briefs whose file sets do not overlap. The owner allowed it
+on 2026-12-12 in the form of "Parallel work" in
+`docs/conventions/agent-workflow.md`: at most one backend and one frontend
+task at once, each in its own git worktree and branch.
 
 Every task message you write states the task ID, the mode, the path of the
 brief, and the branch.
@@ -168,8 +170,9 @@ hold.
 These limits protect the owner's usage budget. When one is reached, stop and
 ask the owner; do not work around it.
 
-- At most 2 research agents of any depth, 1 dev agent and 1 technical writer
-  run at the same time.
+- At most 2 research agents of any depth, 2 dev agents (one backend, one
+  frontend, as "Parallel work" allows) and 1 technical writer run at the same
+  time.
 - At most 3 fix-and-QA rounds per task. After the third FAIL, report to the
   owner.
 - At most 80 agents started in one session, counting every run.

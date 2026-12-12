@@ -144,6 +144,7 @@ Agents work isolated, so what one task learns reaches the next only through a fi
   - `docs/openapi.json` and `web/src/lib/api-types.ts`, which are generated from the API
   - `CLAUDE.md`, `AGENTS.md`, `.claude/` and `docs/conventions/`
 - An agent that needs a file outside its brief stops and asks.
+- Two dev tasks at once, from 2026-12-12, by the owner's words "u can run paralel agents for tasks which are not effected when they running together": at most one backend task and one frontend task at the same time, never two backend tasks (each adds a migration to the one chain and touches `src/trainsync/core/` and the API document). Each runs in its own git worktree on a branch of its own taken from the working branch, and is merged back into it, one at a time, when it closes. The frontend task changes nothing in a serialised area: it reads the generated types as the backend branch committed them and asks for a change through the lead. Heavy checks (`make verify-linux`, the fault suite, the smoke test, a red-edit harness) run one at a time on the machine, whichever task they belong to; the lead orders them. Research agents may run beside them as before.
 
 ## Unattended runs
 
