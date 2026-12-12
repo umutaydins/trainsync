@@ -3169,7 +3169,7 @@ export interface components {
             progress_pct: number | null;
             /**
              * Projected Date
-             * @description When the line reaches the target; null when it points away or is achieved
+             * @description When the line reaches the target; null with `insufficient_data` or without a line (fewer than 2 points), when the line is flat or points away from the target, and once achieved
              */
             projected_date: string | null;
             /**
@@ -4093,10 +4093,10 @@ export interface components {
         };
         /**
          * MeasurementSource
-         * @description Who wrote a sample (ADR 0042). P9.16 is to add `hevy`, ranked below the others.
+         * @description Who wrote a sample (ADR 0042). `hevy` (P9.16) ranks below the others in a day's value.
          * @enum {string}
          */
-        MeasurementSource: "manual" | "apple_health" | "apple_health_export" | "checkin";
+        MeasurementSource: "manual" | "apple_health" | "apple_health_export" | "checkin" | "hevy";
         /**
          * Metric
          * @enum {string}

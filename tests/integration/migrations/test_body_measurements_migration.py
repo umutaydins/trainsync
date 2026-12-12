@@ -312,11 +312,6 @@ async def test_the_checks_and_keys_hold(engine: AsyncEngine) -> None:
         m, g = _measurement, _goal
         cases = [
             ("kind steps", m(a, "steps", "1", "kg"), "ck_body_measurements_kind"),
-            (
-                "source hevy, until P9.16",
-                m(a, "weight", "80", "kg", "hevy"),
-                "ck_body_measurements_source",
-            ),
             ("weight in %", m(a, "weight", "80", "%"), "ck_body_measurements_unit"),
             ("body fat in kg", m(a, "body_fat_pct", "20", "kg"), "ck_body_measurements_unit"),
             ("weight 0", m(a, "weight", "0", "kg"), "ck_body_measurements_value"),
@@ -339,6 +334,12 @@ async def test_the_checks_and_keys_hold(engine: AsyncEngine) -> None:
                 "accepted",
             ),
             ("source checkin", m(a, "weight", "80.3", "kg", "checkin"), "accepted"),
+            ("source hevy (P9.16)", m(a, "weight", "80.4", "kg", "hevy"), "accepted"),
+            (
+                "source garmin",
+                m(a, "weight", "80.5", "kg", "garmin"),
+                "ck_body_measurements_source",
+            ),
             ("a's key k1", m(a, "weight", "70", "kg", key="k1"), "accepted"),
             (
                 "a's key k1 again",

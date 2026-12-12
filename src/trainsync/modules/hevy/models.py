@@ -58,6 +58,8 @@ class HevyConnection(Base):
     events_since: Mapped[datetime | None] = utc_timestamp(nullable=True)
     last_synced_at: Mapped[datetime | None] = utc_timestamp(nullable=True)
     last_webhook_at: Mapped[datetime | None] = utc_timestamp(nullable=True)
+    # The last body measurement read that wrote; null: the next one reads every page (P9.16).
+    body_synced_at: Mapped[datetime | None] = utc_timestamp(nullable=True)
     # A fixed word such as `invalid_key`, never a text from Hevy.
     last_error: Mapped[str | None] = mapped_column(Text)
 

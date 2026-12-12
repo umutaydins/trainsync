@@ -502,6 +502,7 @@ when the Hevy workout came first; the endurance figures keep the Strava activity
 | `HEVY_EVENTS_OVERLAP_MINUTES` | worker | `60` | Each incremental sync reads the events since its last start minus this many minutes (1–1440) |
 | `HEVY_SUMMARY_MAX_AGE_MINUTES` | worker | `90` | A workout the incremental sync imports gets its Telegram summary only if it ended less than this many minutes ago (1–1440); one the webhook brings always does |
 | `HEVY_STRAVA_MATCH_MINUTES` | worker | `20` | A Hevy workout and a Strava strength activity (`WeightTraining`, `Workout`, `Crossfit`) that start at most this many minutes apart count as one session (1–180) |
+| `HEVY_BODY_PAGES` | worker | `3` | Pages of 10 body measurements a daily read takes once one read of every page has finished, while Hevy lists them newest first; otherwise, and at 1000, every page (1–1000) |
 | `PUBLIC_API_BASE_URL` | API | `http://localhost:8000` | The API's public base, an `http` or `https` URL (a trailing `/` is dropped); the Hevy webhook URL the API hands out is `<base>/webhooks/hevy`. `compose.prod.yml` passes the value of `.env.prod` |
 
 ## API

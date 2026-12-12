@@ -198,7 +198,9 @@ class GoalProgressOut(BaseModel):
         "week) to `target_date`; null without a target date or a rate"
     )
     projected_date: date | None = Field(
-        description="When the line reaches the target; null when it points away or is achieved"
+        description="When the line reaches the target; null with `insufficient_data` or without a "
+        "line (fewer than 2 points), when the line is flat or points away from the target, and "
+        "once achieved"
     )
     on_track: bool | None = Field(
         description="Whether `projected_value` reaches the target; true when achieved; null "

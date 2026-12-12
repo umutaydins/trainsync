@@ -108,6 +108,10 @@ class Settings(BaseSettings):
     # A Hevy workout and a Strava strength activity that start at most this far apart are one
     # session.
     hevy_strava_match_minutes: int = Field(default=20, ge=1, le=180)
+    # Hevy body measurements (P9.16, ADR 0040): once one read of every page has finished, a run
+    # reads this many pages of 10 entries while page 1 comes newest first, else every page; 1000
+    # makes every run read every page.
+    hevy_body_pages: int = Field(default=3, ge=1, le=1000)
     # The API's public base (ADR 0025), for URLs the API hands out, such as the Hevy webhook's.
     public_api_base_url: str = "http://localhost:8000"
 

@@ -1,5 +1,6 @@
 """The five Hevy settings of P9.11: off by default, and a budget that stays within Hevy's limit.
-The three of the workout import (P9.14) and the two of the webhook (P9.15), with their bounds."""
+The three of the workout import (P9.14), the two of the webhook (P9.15) and the body read's
+(P9.16), with their bounds."""
 
 import pytest
 from pydantic import ValidationError
@@ -50,6 +51,9 @@ def test_requests_per_5min_accepts_its_bounds(value: int) -> None:
         ("hevy_summary_max_age_minutes", 1441),
         ("hevy_strava_match_minutes", 0),
         ("hevy_strava_match_minutes", 181),
+        # The body measurement read (P9.16).
+        ("hevy_body_pages", 0),
+        ("hevy_body_pages", 1001),
     ],
 )
 def test_out_of_bounds_is_refused(name: str, value: int) -> None:
@@ -99,3 +103,11 @@ def test_webhook_settings_defaults() -> None:
 )
 def test_webhook_settings_accept_their_bounds(name: str, value: int) -> None:
     assert getattr(make_settings(**{name: value}), name) == value
+
+
+def test_body_pages_default_and_bounds() -> None:
+    """P9.16: a daily body read takes the newest 3 pages while Hevy lists them newest first;
+    1000 makes every run read every page."""
+    assert make_settings().hevy_body_pages == 3
+    assert make_settings(hevy_body_pages=1).hevy_body_pages == 1
+    assert make_settings(hevy_body_pages=1000).hevy_body_pages == 1000

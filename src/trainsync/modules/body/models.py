@@ -21,12 +21,13 @@ class MeasurementKind(StrEnum):
 
 
 class MeasurementSource(StrEnum):
-    """Who wrote a sample (ADR 0042). P9.16 is to add `hevy`, ranked below the others."""
+    """Who wrote a sample (ADR 0042). `hevy` (P9.16) ranks below the others in a day's value."""
 
     MANUAL = "manual"  # entered by the user; also every row moved from `body_metrics` (0024)
     APPLE_HEALTH = "apple_health"  # the Shortcut (P9.2, not built yet)
     APPLE_HEALTH_EXPORT = "apple_health_export"  # the export file (P9.3, not built yet)
     CHECKIN = "checkin"  # the check-in's `body_weight_kg`
+    HEVY = "hevy"  # Hevy's body measurements, one per kind and date (P9.16, not built yet)
 
 
 # One unit per kind: the server never converts.
