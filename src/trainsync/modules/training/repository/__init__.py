@@ -6,7 +6,11 @@ they did not exist.
 """
 
 from trainsync.modules.training.repository.exercises import ExerciseRepository
-from trainsync.modules.training.repository.programs import ProgramRepository, ProgramTree
+from trainsync.modules.training.repository.programs import (
+    ProgramRepository,
+    ProgramTree,
+    WrittenVersion,
+)
 from trainsync.modules.training.repository.workouts import (
     ImportedWorkout,
     SetValues,
@@ -22,4 +26,5 @@ __all__ = [
     "SetValues",
     "WorkoutKeyset",
     "WorkoutRepository",
+    "WrittenVersion",
 ]

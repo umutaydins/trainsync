@@ -1,10 +1,14 @@
 """Programs with their days and planned exercises, and their versions (ADR 0043); one active
-program per user."""
+program per user.
+
+Every change of a program's content goes through `change`, one version per change. A writer of
+programs locks the program rows it changes before its first write, in id order, so it holds no
+`user_data_versions` row (ADR 0038) while it waits for another writer of the same user."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from trainsync.modules.training.models import (
@@ -14,13 +18,27 @@ from trainsync.modules.training.models import (
     ProgramExercise,
     ProgramVersion,
 )
-from trainsync.modules.training.program_snapshot import snapshot_of
+from trainsync.modules.training.program_snapshot import (
+    ProgramSnapshot,
+    SnapshotDay,
+    SnapshotExercise,
+    snapshot_of,
+)
 
 
 @dataclass(frozen=True, slots=True)
 class ProgramTree:
     program: Program
     days: list[tuple[ProgramDay, list[ProgramExercise]]]
+
+
+@dataclass(frozen=True, slots=True)
+class WrittenVersion:
+    """The program's version after a change: a new one, or the current one when the content was
+    already the same (nothing written)."""
+
+    version: int
+    created: bool
 
 
 class ProgramRepository:
@@ -50,15 +68,21 @@ class ProgramRepository:
         program = await self.get(program_id)
         if program is None:
             return None
+        return ProgramTree(program, await self._days(program_id))
+
+    async def _days(self, program_id: int) -> list[tuple[ProgramDay, list[ProgramExercise]]]:
+        """The days by place with their planned exercises, as the database holds them now: also
+        rows this session read before are read again."""
         days = list(
             await self._session.scalars(
                 select(ProgramDay)
                 .where(ProgramDay.program_id == program_id, ProgramDay.user_id == self._user_id)
                 .order_by(ProgramDay.day_index)
+                .execution_options(populate_existing=True)
             )
         )
         exercises = await self.day_exercises([d.id for d in days])
-        return ProgramTree(program, [(d, exercises.get(d.id, [])) for d in days])
+        return [(d, exercises.get(d.id, [])) for d in days]
 
     async def day(self, program_day_id: int) -> ProgramDay | None:
         return await self._session.scalar(
@@ -75,6 +99,7 @@ class ProgramRepository:
                 ProgramExercise.user_id == self._user_id,
             )
             .order_by(ProgramExercise.program_day_id, ProgramExercise.position)
+            .execution_options(populate_existing=True)
         )
         grouped: dict[int, list[ProgramExercise]] = {}
         for row in rows:
@@ -112,17 +137,85 @@ class ProgramRepository:
         await self._session.flush()
         return program
 
-    async def replace_days(
-        self, program_id: int, days: Sequence[tuple[ProgramDay, Sequence[ProgramExercise]]]
-    ) -> None:
-        """Swap all days and exercises of a program (workouts keep their history; their
-        `program_day_id` becomes null)."""
-        await self._session.execute(
-            delete(ProgramDay).where(
-                ProgramDay.program_id == program_id, ProgramDay.user_id == self._user_id
+    async def change(
+        self,
+        program_id: int,
+        content: ProgramSnapshot,
+        *,
+        source: ChangeSource,
+        reason: str | None = None,
+        restores: int | None = None,
+    ) -> WrittenVersion | None:
+        """Make `content` the program's content as its next version (ADR 0043); None when the
+        program is not the user's.
+
+        The program row is locked before anything is read or written, so two changes of one
+        program take turns, and the second compares its content with what the first committed:
+        nothing is written when they are equal, else the days are written by place and one
+        version numbered `current_version + 1` records the content, its source, its reason and,
+        for a revert, the number it restored."""
+        program = await self._session.scalar(
+            select(Program)
+            .where(Program.id == program_id, Program.user_id == self._user_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if program is None:
+            return None
+        days = await self._days(program_id)
+        current = snapshot_of(program, days)
+        if current == content:
+            return WrittenVersion(program.current_version, created=False)
+        program.name, program.goal, program.weeks = content.name, content.goal.value, content.weeks
+        program.days_per_week = len(content.days)
+        number = program.current_version + 1
+        program.current_version = number
+        await self._write_days(program_id, days, current, content)
+        self._session.add(
+            ProgramVersion(
+                user_id=self._user_id,
+                program_id=program_id,
+                version=number,
+                snapshot=content.model_dump(mode="json"),
+                change_source=source.value,
+                reason=reason,
+                restored_version=restores,
             )
         )
-        await self._add_days(program_id, days)
+        await self._session.flush()
+        return WrittenVersion(number, created=True)
+
+    async def _write_days(
+        self,
+        program_id: int,
+        days: Sequence[tuple[ProgramDay, Sequence[ProgramExercise]]],
+        current: ProgramSnapshot,
+        content: ProgramSnapshot,
+    ) -> None:
+        """A day is its place (ADR 0043): a kept place keeps its row, and its planned exercises
+        unless they differ (nothing points at them); new places are added at the end and the
+        places past the new end removed, their workouts' link becoming null."""
+        for place, (row, _) in enumerate(days[: len(content.days)]):
+            wanted = content.days[place]
+            row.name, row.weekday, row.start_time = wanted.name, wanted.weekday, wanted.start_time
+            if wanted.exercises != current.days[place].exercises:
+                await self._session.execute(
+                    delete(ProgramExercise).where(
+                        ProgramExercise.program_day_id == row.id,
+                        ProgramExercise.user_id == self._user_id,
+                    )
+                )
+                await self._add_exercises(row.id, [_planned(e) for e in wanted.exercises])
+        if len(days) > len(content.days):
+            await self._session.execute(
+                delete(ProgramDay).where(
+                    ProgramDay.program_id == program_id,
+                    ProgramDay.user_id == self._user_id,
+                    ProgramDay.day_index >= len(content.days),
+                )
+            )
+        added = list(enumerate(content.days))[len(days) :]
+        await self._add_days(program_id, [_day(place, day) for place, day in added])
 
     async def _add_days(
         self, program_id: int, days: Sequence[tuple[ProgramDay, Sequence[ProgramExercise]]]
@@ -132,16 +225,27 @@ class ProgramRepository:
             day.user_id = self._user_id
             self._session.add(day)
             await self._session.flush()
-            for position, exercise in enumerate(exercises):
-                exercise.program_day_id = day.id
-                exercise.position = position
-                exercise.user_id = self._user_id
-                self._session.add(exercise)
+            await self._add_exercises(day.id, exercises)
+
+    async def _add_exercises(self, day_id: int, exercises: Sequence[ProgramExercise]) -> None:
+        for position, exercise in enumerate(exercises):
+            exercise.program_day_id = day_id
+            exercise.position = position
+            exercise.user_id = self._user_id
+            self._session.add(exercise)
         await self._session.flush()
 
     async def activate(self, program_id: int) -> None:
-        """Make this the user's only active program."""
+        """Make this the user's only active program. The programs it changes, the active one and
+        this one, are locked in id order before anything is written: an activation and a change
+        of one of them take turns instead of deadlocking (ADR 0043)."""
         mine = Program.user_id == self._user_id
+        await self._session.execute(
+            select(Program.id)
+            .where(mine, or_(Program.active, Program.id == program_id))
+            .order_by(Program.id)
+            .with_for_update()
+        )
         await self._session.execute(
             update(Program)
             .where(mine, Program.active, Program.id != program_id)
@@ -158,3 +262,20 @@ class ProgramRepository:
             .returning(Program.id)
         )
         return result.scalar_one_or_none() is not None
+
+
+def _day(place: int, day: SnapshotDay) -> tuple[ProgramDay, list[ProgramExercise]]:
+    row = ProgramDay(day_index=place, name=day.name, weekday=day.weekday, start_time=day.start_time)
+    return row, [_planned(e) for e in day.exercises]
+
+
+def _planned(exercise: SnapshotExercise) -> ProgramExercise:
+    return ProgramExercise(
+        exercise_id=exercise.exercise_id,
+        sets=exercise.sets,
+        rep_min=exercise.rep_min,
+        rep_max=exercise.rep_max,
+        rest_seconds=exercise.rest_seconds,
+        start_weight_kg=exercise.start_weight_kg,
+        progression=exercise.progression.value,
+    )

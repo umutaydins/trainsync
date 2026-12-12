@@ -1356,7 +1356,7 @@ export interface paths {
         get: operations["get_program_v1_training_programs__program_id__get"];
         /**
          * Replace a program
-         * @description Replaces name, goal, weeks and all days. Logged workouts stay; their link to a replaced program day becomes null.
+         * @description Replaces name, goal, weeks and the days, day by day in order: a new version of the program when anything differs, none when nothing does. Workouts keep their link to the day at the same place; the link to a removed day becomes null.
          */
         put: operations["replace_program_v1_training_programs__program_id__put"];
         post?: never;

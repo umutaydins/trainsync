@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from trainsync.core.deps import SessionmakerDep
 from trainsync.core.errors import UNAUTHORIZED, error
 from trainsync.modules.auth.dependencies import CurrentUser
-from trainsync.modules.training.models import Program, ProgramDay, ProgramExercise
+from trainsync.modules.training.models import ChangeSource, Program, ProgramDay, ProgramExercise
 from trainsync.modules.training.program_schemas import (
     PlannedExerciseOut,
     ProgramDayOut,
@@ -16,6 +16,11 @@ from trainsync.modules.training.program_schemas import (
     ProgramList,
     ProgramOut,
     ProgramSummary,
+)
+from trainsync.modules.training.program_snapshot import (
+    ProgramSnapshot,
+    SnapshotDay,
+    SnapshotExercise,
 )
 from trainsync.modules.training.repository import ExerciseRepository, ProgramRepository, ProgramTree
 
@@ -57,14 +62,19 @@ async def program_out(session: AsyncSession, user_id: int, tree: ProgramTree) ->
     )
 
 
-async def _rows(
-    session: AsyncSession, user_id: int, body: ProgramIn
-) -> list[tuple[ProgramDay, list[ProgramExercise]]]:
+async def _require_exercises(session: AsyncSession, user_id: int, body: ProgramIn) -> None:
+    """`400` when a planned exercise is not one the user can see."""
     wanted = {e.exercise_id for day in body.days for e in day.exercises}
     known = await ExerciseRepository(session, user_id).by_ids(sorted(wanted))
     missing = sorted(wanted - known.keys())
     if missing:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"unknown exercise ids: {missing}")
+
+
+async def _rows(
+    session: AsyncSession, user_id: int, body: ProgramIn
+) -> list[tuple[ProgramDay, list[ProgramExercise]]]:
+    await _require_exercises(session, user_id, body)
     return [
         (
             ProgramDay(
@@ -85,6 +95,36 @@ async def _rows(
         )
         for index, day in enumerate(body.days)
     ]
+
+
+def _content(body: ProgramIn) -> ProgramSnapshot:
+    """The program the body describes, as a version holds it: days in order are places."""
+    return ProgramSnapshot(
+        format=1,
+        name=body.name,
+        goal=body.goal,
+        weeks=body.weeks,
+        days=tuple(
+            SnapshotDay(
+                name=day.name,
+                weekday=day.weekday,
+                start_time=day.start_time,
+                exercises=tuple(
+                    SnapshotExercise(
+                        exercise_id=e.exercise_id,
+                        sets=e.sets,
+                        rep_min=e.rep_min,
+                        rep_max=e.rep_max,
+                        rest_seconds=e.rest_seconds,
+                        start_weight_kg=e.start_weight_kg,
+                        progression=e.progression,
+                    )
+                    for e in day.exercises
+                ),
+            )
+            for day in body.days
+        ),
+    )
 
 
 @router.get(
@@ -159,8 +199,9 @@ async def get_program(
     "/programs/{program_id}",
     summary="Replace a program",
     description=(
-        "Replaces name, goal, weeks and all days. Logged workouts stay; their link to a "
-        "replaced program day becomes null."
+        "Replaces name, goal, weeks and the days, day by day in order: a new version of the "
+        "program when anything differs, none when nothing does. Workouts keep their link to the "
+        "day at the same place; the link to a removed day becomes null."
     ),
     response_model=ProgramOut,
     responses={**UNAUTHORIZED, 400: UNKNOWN_EXERCISE, 404: NOT_FOUND},
@@ -173,13 +214,11 @@ async def replace_program(
 ) -> ProgramOut:
     async with sessionmaker.begin() as session:
         repo = ProgramRepository(session, principal.user_id)
-        program = await repo.get(program_id)
-        if program is None:
+        if await repo.get(program_id) is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "program not found")
-        days = await _rows(session, principal.user_id, body)
-        program.name, program.goal, program.weeks = body.name, body.goal, body.weeks
-        program.days_per_week = len(days)
-        await repo.replace_days(program_id, days)
+        await _require_exercises(session, principal.user_id, body)
+        if await repo.change(program_id, _content(body), source=ChangeSource.USER) is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "program not found")  # deleted since
         return await load_program(session, principal.user_id, program_id)
 
 
