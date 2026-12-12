@@ -492,7 +492,9 @@ estimate is the latest daily weight of `body_measurements` (P9.1), exercise ener
 ### Training (Phase 6, per user since Phase 8)
 
 No `athlete_id`; every table has `user_id` (built-in exercises: NULL). `workouts.strava_activity_id`
-is a link, not a foreign key.
+is a link, not a foreign key. `program_versions` (P9.4, ADR 0043, migration 0026) holds one row
+per change of a program's content; `programs.current_version` is the latest one's number, and a
+workout keeps the version that was current when it started.
 
 ```mermaid
 erDiagram
@@ -501,9 +503,11 @@ erDiagram
     users ||--o{ workouts : "logs"
     users ||--o{ daily_checkins : "reports"
     programs ||--o{ program_days : "has"
+    programs ||--o{ program_versions : "versioned as"
     program_days ||--o{ program_exercises : "plans"
     exercises ||--o{ program_exercises : "used in"
     program_days |o--o{ workouts : "followed by"
+    program_versions |o--o{ workouts : "performed under"
     workouts ||--o{ workout_sets : "logs"
     exercises ||--o{ workout_sets : "of"
     workouts |o--o{ daily_checkins : "reported by"
@@ -531,6 +535,18 @@ erDiagram
         int days_per_week
         int weeks
         boolean active "at most one true per user"
+        timestamptz created_at
+        int current_version "the latest version's number"
+    }
+    program_versions {
+        bigint id PK
+        bigint user_id FK
+        bigint program_id FK "cascade"
+        int version "UK with program_id, from 1"
+        jsonb snapshot "the whole content, format 1, no ids"
+        varchar change_source "user | engine | llm"
+        text reason "nullable"
+        int restored_version "nullable, the version a revert restored"
         timestamptz created_at
     }
     program_days {
@@ -560,6 +576,7 @@ erDiagram
         bigint user_id FK
         uuid client_id UK "client-generated start, unique per user"
         bigint program_day_id FK "nullable"
+        bigint program_version_id FK "nullable, set null, the version at the start"
         timestamptz started_at
         timestamptz ended_at "nullable"
         text notes

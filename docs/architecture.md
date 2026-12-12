@@ -123,7 +123,7 @@ flowchart TB
 | `modules/body/` | body measurements per user (P9.1, ADR 0042, flow 7f): `body_measurements` (`models.py`), the sample key, the day key and the Hevy key per date (`keys.py`), a kind's value per local day with the rank by source (`daily.py`, `SOURCE_RANK`, `hevy` last since P9.16), the trend weight (`trend.py`) and derived lean mass (`lean_mass.py`), both pure, `BodyMeasurementRepository` (with `replace_hevy_days` and `delete_source` for the Hevy body read and disconnect, P9.16), `/v1/body`. A layer of its own between `training` and `activities`: every module that reads or writes a weight sits above it | `core`, `auth` (`CurrentUser`) |
 | `modules/sync/` | backfill, incremental, webhook intake/processing/retry, deauthorization, `/v1/sync/status`; since P9.15 the dispatch of an event of another source to the handler the worker injects (`SourceHandler`, flow 1e), and the callback after an upsert of a strength activity that queues `hevy_match_activities` by name | `activities`, `strava` |
 | `modules/hevy/` | the Hevy connection per user (ADR 0040): connection and encrypted key, `/v1/me/hevy`, the `hevy_disconnect` job, `HevyAccess` (the one way a job calls Hevy for a user) (P9.12); the exercise links (`/v1/me/hevy/exercises`), the committed map of Hevy's built-in templates (`builtin_map.json`), the muscle and equipment tables (`mapping.py`), the `hevy_sync_templates` job and its daily cron, `template_for` and `resolve` (P9.13); the workout import (P9.14, flow 1d): `hevy_workouts` (`workout_repository.py`), the pure projection of a Hevy workout (`projection.py`), the apply of one event and of one read of the events feed (`apply.py`, with `apply_updated` for P9.15), the re-projection and its `hevy_reproject` job (`reproject.py`), the first import and its `hevy_backfill` job (`backfill.py`), the incremental sync, its `hevy_sync` job and the `schedule_hevy_sync` cron (`incremental.py`); the webhook (P9.15, flow 1e): the secret (`webhook_secret.py`, `POST` and `DELETE /v1/me/hevy/webhook-secret`), the intake `POST /webhooks/hevy` (`webhook_router.py`), the processing of a Hevy event (`webhook.py`, the handler the worker injects into `sync`), which new workouts get a summary (`summary.py`), the Strava match and its `hevy_match_activities` job (`match.py`); the body measurement read (P9.16, flow 1f): the read, the values per date and kind and the write (`body.py`), the `hevy_sync_body` job and its daily `schedule_hevy_body` cron (`tasks.py`) | `auth`, `core`, `integrations`; by its layer `training` (exercises: `ExerciseRepository.ensure_custom`; workouts and sets: `WorkoutRepository`), `body` (`BodyMeasurementRepository`, P9.16), `activities`, `strava`; never `sync`, only its table `webhook_events` (P9.15) |
-| `modules/training/` | exercises, programs, workouts, sets, generator, progression, plates, `/v1/training` (its body-metric routes write and read through `body`) | `body`, `activities` |
+| `modules/training/` | exercises, programs, workouts, sets, generator, progression, plates, `/v1/training` (its body-metric routes write and read through `body`); program versions (P9.4, ADR 0043, flow 7b): `program_versions` (`models.py`), a program's content as one value (`program_snapshot.py`, pure, format 1), the typed diff of two contents (`program_diff.py`, pure), the one versioned write `ProgramRepository.change` (`repository/programs.py`), `/versions`, `/diff` and `/revert` (`routes/program_versions.py`, `program_version_schemas.py`) | `body`, `activities` |
 | `modules/checkin/` | daily check-ins, streaks, `/v1/checkins` | `training`, `body` |
 | `modules/nutrition/` | foods, logs, energy balance, free sugar, `/v1/nutrition` | `training`, `body`, `activities` |
 | `modules/coach/` | voice, intensity, guardrails, savage lines, schedule, message packs (`packs/`) | `training` |
@@ -256,10 +256,11 @@ Training (Phase 6, per user since Phase 8, no `athlete_id`; every table below ha
 | Table | Key columns | Notes |
 |---|---|---|
 | `exercises` | `id`, `user_id` (NULL = built-in), `slug` (unique among built-ins, and per user), `name`, `primary_muscle`, `secondary_muscles` (text[]), `equipment`, `movement_pattern` (nullable), `is_custom`, `created_at` | ~70 built-in rows seeded by migration 0005 from `training/seed_exercises.json`; `movement_pattern` feeds the program generator |
-| `programs` | `id`, `name`, `goal` (strength / hypertrophy / general), `days_per_week`, `weeks`, `active`, `created_at` | partial unique index: at most one active program per user |
+| `programs` | `id`, `name`, `goal` (strength / hypertrophy / general), `days_per_week`, `weeks`, `active`, `created_at`, `current_version` (migration 0026) | partial unique index: at most one active program per user. `current_version` is the latest version's number (at least 1, check) and the counter a writer raises under this row's lock (flow 7b); it has no default, so a program is inserted only by `ProgramRepository.add`, which writes its version 1 with it |
 | `program_days` | `id`, `program_id` (FK cascade), `day_index`, `name`, `weekday` (0–6, nullable), `start_time` (nullable); unique (`program_id`, `day_index`) | `weekday`/`start_time` drive the coach's reminders; null = default spread and `WORKOUT_REMINDER_TIME` (ADR 0030) |
 | `program_exercises` | `id`, `program_day_id` (FK cascade), `exercise_id`, `position`, `sets`, `rep_min`, `rep_max`, `rest_seconds`, `start_weight_kg`, `progression` | |
-| `workouts` | `id`, `client_id` (uuid, unique per user), `program_day_id` (nullable, set null), `started_at`, `ended_at`, `notes`, `strava_activity_id` (link, no FK), `source` (`app` / `hevy`, default `app`; migration 0022) | started with `PUT` by `client_id`: a retried start is one workout (ADR 0017); a `hevy` workout is imported from Hevy (`hevy_workouts`) and read-only here (ADR 0040). A `hevy` workout's `strava_activity_id` is written by the match (P9.15, flow 1e): its Strava strength twin, no unique index; an app workout's is never written by it (the demo seed writes its own). The consistency statistics leave out an activity that any workout of the user links to (flow 7e) |
+| `program_versions` | `id`, `user_id`, `program_id` (FK cascade), `version` (unique with `program_id`), `snapshot` (jsonb), `change_source` (user / engine / llm), `reason` (nullable), `restored_version` (nullable), `created_at`; index (`user_id`, `program_id`) | P9.4, ADR 0043, migration 0026: one row per change of a program's content, never changed once written; it goes with its program or its account. `snapshot` is the whole content after the change, format 1 (`training/program_snapshot.py`): name, goal, weeks and the days in place order, each with its weekday, start time and planned exercises in position order; no id and no `active`. Checks: `version` at least 1, `restored_version` (set by a revert, the number it restored) at least 1 and below `version`, `reason` at most 500 characters, `snapshot` a JSON object of at most 64 KiB. Version 1 is written with the program (`ProgramRepository.add`: `POST /programs`, the demo seed), and by migration 0026 for every program that existed before it, of its content then, dated by the migration; both as `user` without a reason. Every later version comes from `ProgramRepository.change`. Not in `VERSIONED_TABLES` (the statistics do not read it); exported with the user's data. Every version is `user` until P9.5 (`engine`) and P9.7 (`llm`) write theirs |
+| `workouts` | `id`, `client_id` (uuid, unique per user), `program_day_id` (nullable, set null), `program_version_id` (nullable, FK `program_versions` set null, partial index; migration 0026), `started_at`, `ended_at`, `notes`, `strava_activity_id` (link, no FK), `source` (`app` / `hevy`, default `app`; migration 0022) | started with `PUT` by `client_id`: a retried start is one workout (ADR 0017); a start from a program day stores the version of the day's program current at the start (flow 7b), which a repeated start, a later change and a revert never move; a free workout, a Hevy one and one from before migration 0026 have none, and no answer shows it yet; a `hevy` workout is imported from Hevy (`hevy_workouts`) and read-only here (ADR 0040). A `hevy` workout's `strava_activity_id` is written by the match (P9.15, flow 1e): its Strava strength twin, no unique index; an app workout's is never written by it (the demo seed writes its own). The consistency statistics leave out an activity that any workout of the user links to (flow 7e) |
 | `workout_sets` | `id`, `client_id` (uuid, unique per user), `workout_id` (FK cascade), `exercise_id`, `set_index`, `reps`, `weight_kg` numeric(6,2), `rpe`, `is_warmup`, `completed_at`, `rest_seconds` | upsert on `client_id`: a retried log is one row |
 | `daily_checkins` | `id`, `date` (unique per user, local day), `status` (done / partial / skipped / rest / sick_or_injured), `workout_id` (nullable, set null), `reason_note`, `sleep_hours`, `energy_1_5`, `body_weight_kg`, `created_at`, `updated_at` | upsert on (`user_id`, `date`); a body weight is also written as that date's day entry in `body_measurements` (source `checkin`, in the user's zone), the row `PUT /v1/training/body-metrics/{day}` writes too (P6.9, ADR 0020, ADR 0042) |
 
@@ -834,7 +835,72 @@ RPE 1–10 in 0.5 steps) and JSON numbers in responses.
 - Exercises: `GET /exercises?q=&muscle=&equipment=`; custom ones via `POST /exercises` and
   `PATCH /exercises/{id}` (built-ins are read-only, `409`).
 - Programs: CRUD under `/programs`, `GET /programs/active`, `POST /programs/{id}/activate`
-  (one active at a time).
+  (one active at a time). Every program answer carries `version`, the program's current version
+  (P9.4; optional in the API document).
+- Program versions (P9.4, ADR 0043): every change of a program's content is one numbered row of
+  `program_versions`, and one function writes it, `ProgramRepository.change`:
+  - **The versioned write.** `change` locks the program row (`SELECT … FOR UPDATE`, scoped to the
+    user) before it reads or writes anything, takes the snapshot of the rows and compares it with
+    the new content. An equal content writes nothing and answers the current version: a repeated
+    `PUT`, or a weight sent as `100` where `100.00` is stored. Else it writes the content and one
+    version numbered `current_version + 1` with its source, its reason and, for a revert,
+    `restored_version`, in the request's one transaction. A second writer of the same program
+    waits at the lock and then compares with what the first committed, so the numbers follow
+    each other without a gap or a duplicate; the unique key (`program_id`, `version`) is the
+    backstop.
+  - **A day is its place.** The content's days in order are the places 0, 1, …: a kept place
+    keeps its `program_days` row (its name, weekday and start time updated, its planned exercises
+    replaced only when they differ; nothing points at a planned exercise), new places are added
+    at the end, and the places past the new end are removed, their workouts' `program_day_id`
+    becoming null. So the workouts of kept days keep their day, and the next-day rotation and the
+    adherence go on counting them. A client that reorders days moves their content, not the rows.
+  - **Which routes write a version.** `POST /programs` writes version 1 with the program
+    (`ProgramRepository.add`), and so does the demo seed. `PUT /programs/{id}` (the program looked
+    up first, so `404` comes before the `400` of an unknown exercise) and `POST
+    /programs/{id}/revert` go through `change`. Activation, delete and generate write none:
+    `activate` changes a state, not content; a delete takes the program's versions with it
+    (cascade), and its workouts stay with both links null; generate is a preview.
+    `test_every_write_route_under_programs_is_classified` fails on a write route under `/programs`
+    that is in neither list.
+  - **Activation's lock order.** `activate` first locks the programs it changes, the active one
+    and the new one, in id order, and only then writes. An activation and an edit of one of those
+    programs take turns at the program rows instead of deadlocking on the user's
+    `user_data_versions` row (ADR 0038).
+  - **Reads.** `GET /programs/{id}/versions`: newest first, keyset by number (`limit` 1–200,
+    default 50; `before`; `next_before`, null on the last page), with `current_version`.
+    `GET /programs/{id}/diff?from=&to=` (both required): the typed list of `program_diff.py`,
+    sixteen kinds told apart by `type` (the program renamed, its goal or weeks changed; a day
+    added, removed, renamed or rescheduled; an exercise added, removed or swapped, a day's
+    exercises reordered; sets, reps, rest, weight or progression changed). A day's exercises pair
+    by exercise id and occurrence, the unpaired ones as swaps in order of place, the rest as
+    additions and removals. `from` equal to `to` gives no changes, `from` above `to` reads the
+    change backwards. Its `exercises` holds the exercises the changes name that the caller can
+    see: one the caller cannot see is left out, in practice a deleted custom exercise, which no
+    route deletes today (A23 of `docs/log/P9.4-brief.md`).
+  - **Revert.** `POST /programs/{id}/revert` (`{"version": n, "reason": …}`) makes version n's
+    content the program's content as a new version with `restored_version` n: the history only
+    grows. It checks the content's exercises as create and the `PUT` do (`400 unknown exercise
+    ids`); a content that already equals version n's writes nothing and answers `200` with the
+    current version. A day that version n had and the current content lacks comes back as a new
+    row: workouts whose link became null when it was removed stay null.
+  - **A workout's version.** A start from a program day (`PUT /workouts/{client_id}`) stores
+    `program_version_id`, the version of the day's program current when the start's statement
+    runs (a scalar subquery in the insert); a repeated start keeps the first one, and a later
+    change never moves it. Free, Hevy and earlier workouts have none. No workout answer shows it,
+    and `planned` reads the day's current exercises, as before.
+  - **Isolation, export, deletion.** `program_versions` carries `user_id` with `ON DELETE
+    CASCADE`; every read and write is scoped to the caller, and another user's program or version
+    answers `404` like a missing one. `GET /v1/me/export` holds the user's versions and the
+    workouts' `program_version_id`; the purge removes them with the user (ADR 0037). Migration
+    0026 is reversible: its downgrade drops the versions and the workouts' links to them, and
+    every other row stays.
+  - **Not built yet.** No screen shows the versions, a diff or a revert: the web's program
+    timeline and diff view come with P9.8, the bot's approvals with P9.9. The web's program editor
+    drops each day's weekday and start time when it saves (ADR 0043, "Consequences"), so a save of
+    a program whose days have a schedule writes a version with `day_rescheduled` entries until
+    P9.18 fixes the editor (A11 of `docs/log/P9.4-brief.md`). Every version is the user's today;
+    the engine's (`engine`, P9.5) and the LLM layer's (`llm`, P9.7) come with those tasks, through
+    `change`, and P9.17 pushes a new version to Hevy.
 - Workouts: `PUT /workouts/{client_id}` (idempotent start, free or `program_day_id`),
   `GET /workouts` (keyset on `(started_at, id)`, ADR 0009), `GET /workouts/{id}`,
   `POST /workouts/{id}/finish`, `DELETE`.
@@ -1079,3 +1145,6 @@ The bot stays an API client (read and write, its service key acting as the linke
 | Hevy's body measurement list not newest first (P9.16; its order was never seen, ADR 0040) | every run checks page 1: dates that do not fall strictly make it read every page, so an entry added at Hevy arrives in either order; the line says which (`order`, `read`). Page 1 cannot tell an order by creation that looks like one by date: a back-dated entry deeper than page 1 is not seen by a newest read. An owner check at P9.19 | no fault test; integration: `test_the_order_of_page_1_decides_what_a_daily_run_reads` (both orders of `fake_hevy`) in [`tests/integration/modules/hevy/test_hevy_body.py`](../tests/integration/modules/hevy/test_hevy_body.py); unit: `test_page_1_is_newest_first_only_while_its_dates_fall_strictly` in [`tests/unit/modules/hevy/test_body_values.py`](../tests/unit/modules/hevy/test_body_values.py) |
 | A Hevy body value changed, set to null or deleted at Hevy (P9.16) | the value is not in the Hevy key, so a change updates its row (same id); a null removes it; an entry gone from the list loses its rows once a read covers its date: a newest read from its oldest date on, an older entry only with a read of every page. An entry deleted at Hevy during a read can hide its neighbour at a page boundary until a later read | no fault test; integration: `test_a_changed_value_updates_one_row`, `test_a_nulled_value_removes_its_row` and `test_an_entry_gone_from_the_list_takes_its_rows_with_it` in [`tests/integration/modules/hevy/test_hevy_body.py`](../tests/integration/modules/hevy/test_hevy_body.py) |
 | A Hevy body value trainsync cannot store (P9.16): 0 or below, at or above the kind's limit after rounding, NaN, infinity | it counts as no value: not written, counted as `skipped` in the run's line, and its row removed as for a null; the run and the other values go on, and the table's check never refuses the run's transaction | no fault test; unit: `test_a_value_that_cannot_be_stored_is_skipped` in [`tests/unit/modules/hevy/test_body_values.py`](../tests/unit/modules/hevy/test_body_values.py); integration: `test_the_line_holds_counts_and_no_date_or_value` (a weight of 0 skipped, the body fat of the same entry written) in [`tests/integration/modules/hevy/test_hevy_body.py`](../tests/integration/modules/hevy/test_hevy_body.py); the removal of a row stored earlier is the null's, proven by `test_a_nulled_value_removes_its_row` |
+| Two edits of one program at once, or an edit beside an activation of the same user (P9.4) | every writer of program content locks the program row before its first write, and an activation locks the programs it changes in id order first, so they take turns: the second edit compares its content with what the first committed and is numbered right after it, without a gap or a duplicate; an activation and an edit no longer deadlock on the user's statistics version row (ADR 0038); another user's edit or activation does not wait | no fault test; integration: `test_two_edits_of_one_program_are_numbered_one_after_the_other`, `test_an_activation_beside_an_edit_does_not_deadlock` and `test_the_program_is_locked_before_anything_is_written` (the recorded statements) in [`tests/integration/modules/training/test_program_versions.py`](../tests/integration/modules/training/test_program_versions.py) |
+| A program edit or a revert sent again (a retry, a second tap; P9.4) | the content is compared under the program row lock: an equal one writes no row and no version, the user's data version stays, and the answer holds the current version; a weight in another form (`100` against `100.00`) is the same content | no fault test; integration: `test_an_edit_that_changes_nothing_writes_nothing` in [`tests/integration/modules/training/test_program_versions.py`](../tests/integration/modules/training/test_program_versions.py); the repeated body in `test_put_keeps_the_days_and_answers_the_version` and the reverts to the current content in `test_revert_restores_the_snapshot_as_a_new_version` in [`tests/integration/modules/training/test_program_versions_api.py`](../tests/integration/modules/training/test_program_versions_api.py) |
+| A program edited while workouts follow its days, one of them still open (P9.4) | a day is its place: the workouts of a kept place keep their day, so the next-day rotation and the adherence go on; a removed place's workouts lose the link, and a day added again at that place is a new row they are not bound to; an open workout keeps the version it started under | no fault test; integration: `test_days_keep_their_place_and_their_workouts` and `test_a_workout_keeps_the_version_it_started_under` in [`tests/integration/modules/training/test_program_versions.py`](../tests/integration/modules/training/test_program_versions.py); `test_put_keeps_the_days_and_answers_the_version` in [`tests/integration/modules/training/test_program_versions_api.py`](../tests/integration/modules/training/test_program_versions_api.py) |

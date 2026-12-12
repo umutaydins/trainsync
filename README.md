@@ -267,7 +267,12 @@ Gym training and food logging next to the Strava data (per user since Phase 8), 
 
 - **Programs**: `/training/programs` generates a full-body, upper/lower or push/pull/legs program
   from days per week, goal, equipment and session length, deterministically and without an LLM
-  ([ADR 0018](docs/decisions/0018-rule-based-programs.md)); edit, save, activate.
+  ([ADR 0018](docs/decisions/0018-rule-based-programs.md)); edit, save, activate. Since P9.4
+  every change of a program's content is a numbered version: two versions compare as a typed
+  diff, and a revert brings an earlier one back as a new version. A day is its place in the
+  program, so an edit keeps the workouts of every day it keeps; a removed day's workouts lose the
+  link ([ADR 0043](docs/decisions/0043-program-versions-snapshots-days-by-place-revert.md)). In the API
+  only: the web's program timeline and diff view come with P9.8.
 - **Workout screen** (`/training/workout/<id>`, phone-first): planned sets with last time's
   numbers and the suggested weight (double progression: +2.5 kg, +5 kg for lower body, −10 %
   after two missed sessions), ✓ to log, workout and rest timers that stay right when the screen
@@ -565,6 +570,16 @@ curl -s -H 'X-API-Key: dev-key-1' 'http://localhost:8000/v1/body/trend?from=2026
 curl -s -H 'X-API-Key: dev-key-1' -H 'Content-Type: application/json' \
   -d '{"kind":"weight","target":78,"target_date":"2026-12-31"}' http://localhost:8000/v1/goals
 curl -s -H 'X-API-Key: dev-key-1' http://localhost:8000/v1/goals/<id>/progress
+
+# Program versions (P9.4, ADR 0043; in the API only, the web shows them from P9.8).
+# Newest first, 20 per page; pass next_before back as before for the next page
+curl -s -H 'X-API-Key: dev-key-1' 'http://localhost:8000/v1/training/programs/<id>/versions?limit=20'
+# What changed from version 2 to version 3, as a typed list (exercise swapped, sets changed, …)
+curl -s -H 'X-API-Key: dev-key-1' 'http://localhost:8000/v1/training/programs/<id>/diff?from=2&to=3'
+# Version 2's content again, as the next version (the history only grows)
+curl -s -H 'X-API-Key: dev-key-1' -H 'Content-Type: application/json' \
+  -d '{"version":2,"reason":"Back to the heavier start"}' \
+  http://localhost:8000/v1/training/programs/<id>/revert
 
 # Sync health: runs per athlete, webhook backlog and dead letters, rate-limit usage, circuit state
 curl -s -H 'X-API-Key: dev-key-1' http://localhost:8000/v1/sync/status

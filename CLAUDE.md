@@ -79,7 +79,8 @@ src/trainsync/
                    #   sync, the workout import (raw plus projection, first import, incremental
                    #   sync, re-projection), the webhook and its secret, the Strava match, the
                    #   body measurement read (/v1/me/hevy, /webhooks/hevy)
-    training/      #   exercises, programs, workouts, sets, progression, plates (/v1/training)
+    training/      #   exercises, programs and their versions (snapshot, diff, revert), workouts,
+                   #   sets, progression, plates (/v1/training)
     body/          #   body measurements (sample, day and Hevy keys), the value per local day, trend
                    #   weight, lean mass (/v1/body); own layer between training and activities
                    #   (ADR 0042)
