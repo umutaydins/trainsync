@@ -90,7 +90,8 @@ src/trainsync/
                    #   own layer between chat and admin|users
     chat/          #   Telegram conversation over the read API (bot features, read-API client),
                    #   chat links (/v1/me/telegram, /v1/telegram/chats)
-    notifications/ #   worker senders per user: new activity, check-in, coach, stack alerts
+    notifications/ #   worker senders per user: new activity, Hevy workout summary, check-in,
+                   #   coach, stack alerts
     models.py      #   imports every models.py (complete Base.metadata)
   entrypoints/     # thin composition roots
     api/           #   app factory, middleware (incl. demo read-only), health, router registry
