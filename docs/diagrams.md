@@ -735,7 +735,7 @@ erDiagram
         text hevy_routine_id UK "nullable, unique with user_id"
         bigint hevy_folder_id "nullable"
         int program_version "at least 1"
-        bytea payload_hash "nullable, SHA-256 of the routine last sent"
+        bytea payload_hash "nullable, SHA-256 of the day last sent, refused or with nothing to send"
         timestamptz pushed_at "nullable"
         timestamptz create_sent_at "nullable, a create whose result is not stored"
         text last_error "nullable, a fixed word with ids"
@@ -2410,7 +2410,7 @@ sequenceDiagram
         W->>H: POST /v1/routine_folders (the program's name)
         W->>DB: lock my connection, store the folder id, clear the marker
     end
-    loop each day in place order whose routine is missing or whose payload hash changed
+    loop each day in place order whose hash changed (its payload and the templates of the exercises it leaves out)
         opt an exercise without a template
             W->>H: GET /v1/exercise_templates once, take my unlinked custom template of that name, else POST /v1/exercise_templates
             W->>DB: lock my connection, link it as pushed
@@ -2435,5 +2435,5 @@ sequenceDiagram
     else
         W-->>Q: pushed, or unchanged (nothing written at Hevy)
     end
-    Note over W,H: Over Hevy's limit of a kind (40 routine creates, 20 updates, 20 folder creates per 5 minutes) → Retry until the oldest write leaves the window.<br/>429, budget closed, breaker open → Retry until the window or the breaker opens, outage or an unreadable create answer → Retry after 60 s, the marker kept.<br/>Hevy 404 to an update → the routine is made again. A refused routine keeps its hash and hevy_refused, a refused template leaves its exercise out.
+    Note over W,H: Over Hevy's limit of a kind (40 routine creates, 20 updates, 20 folder creates per 5 minutes) → Retry until the oldest write leaves the window.<br/>429, budget closed, breaker open → Retry until the window or the breaker opens, outage or an unreadable create answer → Retry after 60 s, the marker kept.<br/>Hevy 404 to an update → the routine is made again. A refused routine keeps its hash and hevy_refused, a refused template leaves its exercise out and stays in the day's hash: neither is sent again until the day changes.
 ```

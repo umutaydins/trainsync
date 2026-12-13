@@ -245,9 +245,13 @@ class HevyRoutineRepository:
         )
         await self._count_created(-1)
 
-    async def set_error(self, day_id: int, error: str | None) -> None:
+    async def store_unsent(self, day_id: int, payload_hash: bytes, error: str) -> None:
+        """A day with nothing to send: why, and its hash, so the same day is not tried again
+        until it changes (A34); its routine and a create's marker stay as they are."""
         await self._session.execute(
-            update(HevyRoutine).where(self._days([day_id])).values(last_error=error)
+            update(HevyRoutine)
+            .where(self._days([day_id]))
+            .values(payload_hash=payload_hash, last_error=error)
         )
 
     async def _count_created(self, change: int) -> None:

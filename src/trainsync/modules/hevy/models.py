@@ -235,7 +235,8 @@ class HevyRoutine(Base):
     hevy_folder_id: Mapped[int | None] = mapped_column(BigInteger)
     # The program's version the routine was last written for, or that the row was made under.
     program_version: Mapped[int] = mapped_column(Integer)
-    # SHA-256 of the payload last sent, also of one Hevy refused; null: none sent yet.
+    # SHA-256 of the day last sent (`routines.payload_hash`: the payload, with the templates of
+    # the exercises it left out), also of one Hevy refused or with nothing to send; null: none yet.
     payload_hash: Mapped[bytes | None] = mapped_column(LargeBinary(32))
     # When the routine was last written at Hevy.
     pushed_at: Mapped[datetime | None] = utc_timestamp(nullable=True)

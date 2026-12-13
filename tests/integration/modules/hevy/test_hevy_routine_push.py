@@ -737,6 +737,150 @@ async def test_a_template_hevy_refuses_leaves_its_exercise_out(
     )
 
 
+# A day whose custom exercise's template Hevy refuses (A34): alone it sends nothing
+# (`no_exercises`), beside the bench it sends the rest (`template_failed:<id>`).
+REFUSED_DAYS = {"sent nothing": [LANDMINE], "sent the rest": ["bench-press", LANDMINE]}
+
+
+async def _refused_day(
+    app: FastAPI,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: TokenCipher,
+    fake_hevy: FakeHevyState,
+    monkeypatch: pytest.MonkeyPatch,
+    alice: Account,
+    day: str,
+) -> int:
+    """alice's one-day program, made while the fake refuses every template create; answers her
+    custom exercise's id."""
+    await connect_pushing(sessionmaker, cipher, alice, KEY_1)
+
+    def refuse(*_: Any, **__: Any) -> str:
+        raise UnknownReferenceError("exercise_type")
+
+    monkeypatch.setattr(fake_hevy, "create_template", refuse)
+    async with signed_in(app, alice) as api:
+        await active_program(api, sessionmaker, [("Upper A", REFUSED_DAYS[day])])
+    async with sessionmaker() as session:
+        custom = await session.scalar(
+            select(Exercise.id).where(Exercise.user_id == alice.id, Exercise.name == LANDMINE)
+        )
+    assert custom is not None
+    return int(custom)
+
+
+@pytest.mark.parametrize("day", list(REFUSED_DAYS))
+async def test_a_refused_template_is_not_sent_again_while_the_day_is_unchanged(
+    day: str,
+    app: FastAPI,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: TokenCipher,
+    fake_hevy: FakeHevyState,
+    fake_hevy_client: httpx.AsyncClient,
+    push: Callable[[int], Run],
+    monkeypatch: pytest.MonkeyPatch,
+    alice: Account,
+) -> None:
+    """A34 (acceptance row 2): the day keeps the hash of the draft that met the refused template
+    create, with its `last_error`; the next run, as the daily cron's, reads no template list and
+    sends no template and no routine: the fake's call log holds nothing new."""
+    custom = await _refused_day(app, sessionmaker, cipher, fake_hevy, monkeypatch, alice, day)
+    assert await push(alice.id)() == "pushed"
+    (row,) = await routine_rows(sessionmaker, alice.id)
+    error = "no_exercises" if day == "sent nothing" else f"template_failed:{custom}"
+    assert row.last_error == error
+    before = await fake_requests(fake_hevy_client)
+
+    outcome = await push(alice.id)()
+
+    assert requests_between(before, await fake_requests(fake_hevy_client)) == {}
+    assert outcome == "unchanged"
+    assert await routine_rows(sessionmaker, alice.id) == [row]
+
+
+@pytest.mark.parametrize("day", list(REFUSED_DAYS))
+async def test_a_changed_day_sends_its_refused_template_again(
+    day: str,
+    app: FastAPI,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: TokenCipher,
+    fake_hevy: FakeHevyState,
+    fake_hevy_client: httpx.AsyncClient,
+    push: Callable[[int], Run],
+    monkeypatch: pytest.MonkeyPatch,
+    alice: Account,
+) -> None:
+    """A34: alice renames the custom exercise whose template Hevy refused, so the day's draft
+    changed: the next run sends that template create again. The fake takes it now, and the day's
+    routine goes out with it, made for the day that sent nothing and written again for the day
+    that sent the rest; the error is cleared."""
+    custom = await _refused_day(app, sessionmaker, cipher, fake_hevy, monkeypatch, alice, day)
+    assert await push(alice.id)() == "pushed"
+    monkeypatch.undo()  # the fake takes template creates again
+    async with signed_in(app, alice) as api:
+        renamed = await api.patch(
+            f"/v1/training/exercises/{custom}", json={"name": "Zercher Squat"}
+        )
+        assert renamed.status_code == 200, renamed.text
+    before = await fake_requests(fake_hevy_client)
+
+    outcome = await push(alice.id)()
+
+    requests = requests_between(before, await fake_requests(fake_hevy_client))
+    assert "GET /v1/exercise_templates" in requests
+    routine_call = {
+        "sent nothing": {"POST /v1/routines": {"201": 1}},
+        "sent the rest": {"PUT /v1/routines/{routine_id}": {"200": 1}},
+    }[day]
+    assert {k: v for k, v in requests.items() if k != "GET /v1/exercise_templates"} == {
+        "POST /v1/exercise_templates": {"200": 1},
+        **routine_call,
+    }
+    assert outcome == "pushed"
+    account = fake_hevy.account_number(1)
+    (made,) = [t.id for t in account.templates.values() if t.title == "Zercher Squat"]
+    (row,) = await routine_rows(sessionmaker, alice.id)
+    assert row.last_error is None
+    routine = account.routines[row.hevy_routine_id or ""]
+    sent = [e["exercise_template_id"] for e in routine.exercises]
+    assert sent == ([made] if day == "sent nothing" else [BENCH, made])
+
+
+@pytest.mark.parametrize("day", list(REFUSED_DAYS))
+async def test_a_changed_day_refused_again_is_not_sent_again(
+    day: str,
+    app: FastAPI,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: TokenCipher,
+    fake_hevy: FakeHevyState,
+    fake_hevy_client: httpx.AsyncClient,
+    push: Callable[[int], Run],
+    monkeypatch: pytest.MonkeyPatch,
+    alice: Account,
+) -> None:
+    """A34: after the rename the fake still refuses the template: the run sends the create again
+    and the day keeps the hash of its changed draft, so the run after it makes no Hevy call."""
+    custom = await _refused_day(app, sessionmaker, cipher, fake_hevy, monkeypatch, alice, day)
+    assert await push(alice.id)() == "pushed"
+    async with signed_in(app, alice) as api:
+        renamed = await api.patch(
+            f"/v1/training/exercises/{custom}", json={"name": "Zercher Squat"}
+        )
+        assert renamed.status_code == 200, renamed.text
+    before = await fake_requests(fake_hevy_client)
+    await push(alice.id)()
+    after = await fake_requests(fake_hevy_client)
+    assert requests_between(before, after)["POST /v1/exercise_templates"] == {"400": 1}
+
+    outcome = await push(alice.id)()
+
+    assert requests_between(after, await fake_requests(fake_hevy_client)) == {}
+    assert outcome == "unchanged"
+    (row,) = await routine_rows(sessionmaker, alice.id)
+    error = "no_exercises" if day == "sent nothing" else f"template_failed:{custom}"
+    assert row.last_error == error
+
+
 async def test_another_program_activated_leaves_the_routines_unmanaged(
     app: FastAPI,
     sessionmaker: async_sessionmaker[AsyncSession],

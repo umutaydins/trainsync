@@ -7,17 +7,22 @@ progression suggests for the next session (ADR 0018), left out when there is non
 the one `GET /v1/training/programs/active/next-day` shows. An exercise without a template is left
 out and named. No warm-up set, superset or exercise note (out of the spec's scope).
 
-A routine is written again only when the hash of what would be sent changed (plan 2.2 of
-docs/log/P9.17-brief.md): the SHA-256 of its canonical JSON, exactly the body `HevyClient` sends
-without the `{"routine": ...}` wrapper. The program's name, its version and the time are not in it.
+A routine is written again only when its day's hash changed (plan 2.2 of docs/log/P9.17-brief.md):
+the SHA-256 of its canonical JSON, exactly the body `HevyClient` sends without the
+`{"routine": ...}` wrapper. The program's name, its version and the time are not in it. An
+exercise left out joins the hash as the template the push would create for it (A34), so a day
+whose template create Hevy refused is tried again only when the day changes, a rename of that
+exercise included; a day that leaves nothing out has the hash of its body alone.
 """
 
 import hashlib
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 
 from trainsync.integrations.hevy.models import (
+    NewExerciseTemplate,
     RepRange,
     RoutineDraft,
     RoutineDraftExercise,
@@ -92,8 +97,11 @@ def _set(exercise: RoutineExercise) -> RoutineDraftSet:
     return RoutineDraftSet(type="normal", weight_kg=weight, reps=exercise.rep_min)
 
 
-def payload_hash(draft: RoutineDraft) -> bytes:
-    """SHA-256 of the routine's canonical JSON: the body as sent, keys sorted, no spaces."""
+def payload_hash(draft: RoutineDraft, left_out: Sequence[NewExerciseTemplate] = ()) -> bytes:
+    """SHA-256 of the routine's canonical JSON: the body as sent, keys sorted, no spaces; with the
+    templates of the exercises it leaves out, in place order, under `left_out`."""
     body = draft.model_dump(mode="json", exclude_none=True)
+    if left_out:
+        body["left_out"] = [t.model_dump(mode="json", exclude_none=True) for t in left_out]
     text = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(text.encode()).digest()

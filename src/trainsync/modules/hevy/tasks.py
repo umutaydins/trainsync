@@ -561,7 +561,8 @@ async def hevy_push_routines(ctx: dict[str, Any], user_id: int) -> str:
     queued, deferred or running, so many triggers make one push.
 
     Outcome: pushed (a write went out or a create was settled) / unchanged (nothing written at
-    Hevy: no call, or only the template list read and template creates Hevy refused) / off
+    Hevy: no call when nothing changed, else only the template list read and template creates
+    Hevy refused, which are not sent again until their day changes) / off
     (the switch is off: nothing is sent, rows of days outside the active program are removed) /
     paused (Hevy off, or the key refused) / skipped (no live connection). Deferred through arq's
     `Retry`: a rate limit, the open breaker or an outage (`deferred`), Hevy's per-account limit

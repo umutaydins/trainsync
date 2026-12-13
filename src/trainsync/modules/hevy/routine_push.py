@@ -16,9 +16,11 @@ One run reads, then writes in short transactions, and never holds a session whil
 5. A template for each exercise without one, for a day that needs a write: a custom template of
    the user's with the exercise's name that no link names is taken first, else one is made; its
    link is `pushed`. A template Hevy refuses leaves its exercise out of the routine.
-6. Each day's routine: made once (a marker as the folder's), or written again only when the hash
-   of its payload changed. A routine the user deleted in Hevy is made again; a payload Hevy
-   refused is not sent again until it changes.
+6. Each day's routine: made once (a marker as the folder's), or written again only when the day's
+   hash changed: its payload, with the template each exercise left out would be made with. A
+   routine the user deleted in Hevy is made again; a payload Hevy refused, and a day that met a
+   refused template create (with nothing to send, or sent without that exercise), keep their
+   hash, so neither is sent again, its template creates included, until the day changes.
 7. The back-link of earlier workouts: when the run stored a routine id it did not have, the
    user's Hevy workouts started from it are re-projected (`reproject_these`), so a workout
    imported before its routine's id was stored gets its day (spec item 8).
@@ -519,9 +521,9 @@ async def _unlinked_custom(run: _Run, title: str) -> ExerciseTemplate | None:
     )
 
 
-async def _make_template(run: _Run, exercise: ExerciseOut) -> ExerciseTemplate | None:
-    """A custom template at Hevy with the reverse mapping (A3); `None` when Hevy refuses it."""
-    new = NewExerciseTemplate(
+def _new_template(exercise: ExerciseOut) -> NewExerciseTemplate:
+    """The custom template made for an exercise, by the reverse mapping (A3)."""
+    return NewExerciseTemplate(
         title=exercise.name,
         exercise_type=mapping.hevy_exercise_type(exercise.equipment),
         equipment_category=mapping.hevy_equipment(exercise.equipment),
@@ -530,6 +532,11 @@ async def _make_template(run: _Run, exercise: ExerciseOut) -> ExerciseTemplate |
             exercise.secondary_muscles, exercise.primary_muscle
         ),
     )
+
+
+async def _make_template(run: _Run, exercise: ExerciseOut) -> ExerciseTemplate | None:
+    """A custom template at Hevy; `None` when Hevy refuses it."""
+    new = _new_template(exercise)
 
     async def create(hevy: HevyClient, key: SecretStr) -> str:
         return await hevy.create_exercise_template(key, new, priority="low")
@@ -562,14 +569,21 @@ async def _make_template(run: _Run, exercise: ExerciseOut) -> ExerciseTemplate |
 async def _day(run: _Run, folder_id: int, planned: PlannedDay) -> None:
     day_id = planned.day.program_day_id
     payload = routine_payload(planned.day, folder_id, run.note)
-    if _needs_write(run.rows[day_id], payload):
+    hashed = _day_hash(planned, payload)
+    if _needs_write(run.rows[day_id], hashed):
         payload = routine_payload(await _templates(run, planned), folder_id, run.note)
+        hashed = _day_hash(planned, payload)
     run.counts.left_out += len(payload.left_out)
     if not payload.draft.exercises:
-        if run.rows[day_id].last_error != NO_EXERCISES:
-            await _write(run.sessionmaker, run.user_id, lambda r: r.set_error(day_id, NO_EXERCISES))
+        row = run.rows[day_id]
+        if (row.last_error, row.payload_hash) != (NO_EXERCISES, hashed):
+            await _write(
+                run.sessionmaker,
+                run.user_id,
+                lambda r: r.store_unsent(day_id, hashed, NO_EXERCISES),
+            )
         return
-    if not _needs_write(run.rows[day_id], payload):
+    if not _needs_write(run.rows[day_id], hashed):
         run.counts.unchanged += 1
         return
     row = run.rows[day_id]
@@ -586,18 +600,30 @@ async def _day(run: _Run, folder_id: int, planned: PlannedDay) -> None:
             await _write(run.sessionmaker, run.user_id, lambda r: r.clear_marks([day_id]))
             run.rows[day_id] = replace(row, create_sent_at=None)
     routine_id = run.rows[day_id].hevy_routine_id
-    if routine_id is not None and await _update(run, day_id, routine_id, folder_id, payload):
+    if routine_id is not None and await _update(
+        run, day_id, routine_id, folder_id, payload, hashed
+    ):
         return
-    await _make_routine(run, day_id, folder_id, payload)
+    await _make_routine(run, day_id, folder_id, payload, hashed)
 
 
-def _needs_write(row: RoutineRow, payload: RoutinePayload) -> bool:
-    """A routine not made yet, or one whose payload changed (R6). A routine taken from Hevy's list
-    has no hash; a payload Hevy refused keeps its, so it is not sent again until it changes."""
-    return row.payload_hash != payload_hash(payload.draft)
+def _day_hash(planned: PlannedDay, payload: RoutinePayload) -> bytes:
+    """The day's hash (R6): its routine as sent, with the template each exercise it leaves out
+    would be made with (A34)."""
+    left_out = [_new_template(planned.exercises[i]) for i in payload.left_out]
+    return payload_hash(payload.draft, left_out)
 
 
-async def _make_routine(run: _Run, day_id: int, folder_id: int, payload: RoutinePayload) -> None:
+def _needs_write(row: RoutineRow, hashed: bytes) -> bool:
+    """A routine not made yet, or a day whose hash changed (R6). A routine taken from Hevy's list
+    has no hash; a payload Hevy refused keeps its, and so does a day that met a refused template
+    create, so neither is sent again until the day changes (Q19, A34)."""
+    return row.payload_hash != hashed
+
+
+async def _make_routine(
+    run: _Run, day_id: int, folder_id: int, payload: RoutinePayload, hashed: bytes
+) -> None:
     draft = payload.draft
     await _before(run, WriteKind.ROUTINE_CREATE, [day_id])
 
@@ -607,9 +633,9 @@ async def _make_routine(run: _Run, day_id: int, folder_id: int, payload: Routine
     try:
         routine = await _create(run, create)
     except HevyBadRequest as exc:
-        await _refused(run, day_id, payload, WriteKind.ROUTINE_CREATE, exc)
+        await _refused(run, day_id, hashed, WriteKind.ROUTINE_CREATE, exc)
         return
-    written = _written(run, folder_id, payload)
+    written = _written(run, folder_id, payload, hashed)
     await _write(
         run.sessionmaker, run.user_id, lambda r: r.store_created(day_id, routine.id, written)
     )
@@ -624,7 +650,7 @@ async def _make_routine(run: _Run, day_id: int, folder_id: int, payload: Routine
 
 
 async def _update(
-    run: _Run, day_id: int, routine_id: str, folder_id: int, payload: RoutinePayload
+    run: _Run, day_id: int, routine_id: str, folder_id: int, payload: RoutinePayload, hashed: bytes
 ) -> bool:
     """Write the routine again; `False` when Hevy no longer has it (deleted in the app): the row
     forgets it and the caller makes it again (Q18)."""
@@ -641,19 +667,19 @@ async def _update(
         run.rows[day_id] = replace(run.rows[day_id], hevy_routine_id=None, payload_hash=None)
         return False
     except HevyBadRequest as exc:
-        await _refused(run, day_id, payload, WriteKind.ROUTINE_UPDATE, exc)
+        await _refused(run, day_id, hashed, WriteKind.ROUTINE_UPDATE, exc)
         return True
-    written = _written(run, folder_id, payload)
+    written = _written(run, folder_id, payload, hashed)
     await _write(run.sessionmaker, run.user_id, lambda r: r.store_updated(day_id, written))
     run.rows[day_id] = replace(run.rows[day_id], payload_hash=written.payload_hash)
     run.counts.updated += 1
     return True
 
 
-def _written(run: _Run, folder_id: int, payload: RoutinePayload) -> Written:
+def _written(run: _Run, folder_id: int, payload: RoutinePayload, hashed: bytes) -> Written:
     left_out = ",".join(str(i) for i in payload.left_out)
     return Written(
-        payload_hash=payload_hash(payload.draft),
+        payload_hash=hashed,
         program_version=run.plan.version,
         pushed_at=run.clock(),
         last_error=f"template_failed:{left_out}" if left_out else None,
@@ -662,10 +688,9 @@ def _written(run: _Run, folder_id: int, payload: RoutinePayload) -> Written:
 
 
 async def _refused(
-    run: _Run, day_id: int, payload: RoutinePayload, kind: WriteKind, exc: HevyBadRequest
+    run: _Run, day_id: int, hashed: bytes, kind: WriteKind, exc: HevyBadRequest
 ) -> None:
-    """Hevy refused the payload: its hash and the status kept, never Hevy's text (Q19)."""
-    hashed = payload_hash(payload.draft)
+    """Hevy refused the payload: the day's hash and the status kept, never Hevy's text (Q19)."""
     error = f"hevy_refused:{exc.status_code}"
     await _write(run.sessionmaker, run.user_id, lambda r: r.store_refused(day_id, hashed, error))
     run.rows[day_id] = replace(
