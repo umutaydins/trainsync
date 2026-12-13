@@ -18,6 +18,7 @@ const READ_WRITE_PATCH: readonly Method[] = [...READ_WRITE, "PATCH"];
 const READ_PATCH: readonly Method[] = ["GET", "PATCH"];
 const READ_DELETE: readonly Method[] = ["GET", "DELETE"];
 const POST_ONLY: readonly Method[] = ["POST"];
+const PUT_ONLY: readonly Method[] = ["PUT"];
 const DELETE_ONLY: readonly Method[] = ["DELETE"];
 
 /** Shown when the API refuses the session (expired, revoked, signed out elsewhere). */
@@ -44,14 +45,20 @@ export const RULES: readonly { pattern: RegExp; methods: readonly Method[] }[] =
   { pattern: /^\/v1\/me\/sessions\/\d{1,20}$/, methods: DELETE_ONLY },
   { pattern: /^\/v1\/me\/(?:telegram|strava)$/, methods: READ_DELETE },
   { pattern: /^\/v1\/me\/telegram\/code$/, methods: POST_ONLY },
+  // Hevy (P9.18, ADR 0040): the connection (read, connect with a key, the routine push switch,
+  // disconnect), the webhook secret (make, remove), the exercise links (list, re-link one). A
+  // template id is Hevy's: 8 characters for a built-in template, a UUID for the user's own.
+  { pattern: /^\/v1\/me\/hevy$/, methods: ["GET", "PUT", "PATCH", "DELETE"] },
+  { pattern: /^\/v1\/me\/hevy\/webhook-secret$/, methods: ["POST", "DELETE"] },
+  { pattern: /^\/v1\/me\/hevy\/exercises$/, methods: READ },
+  { pattern: /^\/v1\/me\/hevy\/exercises\/[A-Za-z0-9-]{1,64}$/, methods: PUT_ONLY },
   { pattern: /^\/v1\/me\/export$/, methods: READ },
   { pattern: /^\/v1\/me\/coach-preview$/, methods: READ },
   // Owner only; the API answers 403 to everyone else.
   { pattern: /^\/v1\/admin\/(?:invites|users)$/, methods: ["GET", "POST"] },
   { pattern: /^\/v1\/admin\/invites\/\d{1,20}$/, methods: DELETE_ONLY },
   { pattern: /^\/v1\/admin\/users\/\d{1,20}\/reset-link$/, methods: POST_ONLY },
-  // Partial updates of a food (P6.4) or a custom exercise (P6.2) are the only PATCHes; the first
-  // matching rule wins.
+  // Partial updates of a food (P6.4) or a custom exercise (P6.2); the first matching rule wins.
   { pattern: /^\/v1\/nutrition\/foods\/\d{1,20}$/, methods: READ_WRITE_PATCH },
   { pattern: /^\/v1\/training\/exercises\/\d{1,20}$/, methods: READ_WRITE_PATCH },
   // `/v1/training/**`, `/v1/nutrition/**`, `/v1/checkins/**` (the roots included).

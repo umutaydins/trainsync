@@ -1,0 +1,26 @@
+{
+  "errors": {
+    "invalidKey": "Hevy did not accept this key. Check it and enter it again.",
+    "invalidRequest": "The request could not be read. Try again.",
+    "notConnected": "Hevy is not connected.",
+    "accountTaken": "This Hevy account is already connected to another trainsync account.",
+    "accountDiffers": "You are connected to another Hevy account. Disconnect it first.",
+    "disconnecting": "Your Hevy data is still being removed. Try again in a minute.",
+    "unavailable": "Hevy cannot be reached right now. Nothing was saved; try again later.",
+    "linkNotFound": "This Hevy exercise is no longer in your list. Reload the page.",
+    "exerciseNotFound": "That exercise is not available. Pick another one.",
+    "off": "Hevy is turned off on this server.",
+    "failed": "That did not work. Try again."
+  },
+  "skipped": {
+    "reasons": {
+      "no_link": "Not linked to a trainsync exercise yet",
+      "unknown_type": "A kind of exercise trainsync does not know",
+      "not_projected_type": "Timed or distance sets, not stored here",
+      "no_reps": "No reps entered",
+      "reps_out_of_range": "Reps out of range",
+      "weight_out_of_range": "Weight out of range",
+      "untracked": "The exercise is set to not tracked"
+    }
+  }
+}

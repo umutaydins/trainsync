@@ -1,0 +1,26 @@
+{
+  "errors": {
+    "invalidKey": "Hevy bu anahtarı kabul etmedi. Kontrol edip yeniden gir.",
+    "invalidRequest": "İstek okunamadı. Yeniden dene.",
+    "notConnected": "Hevy bağlı değil.",
+    "accountTaken": "Bu Hevy hesabı başka bir trainsync hesabına bağlı.",
+    "accountDiffers": "Başka bir Hevy hesabına bağlısın. Önce onun bağlantısını kes.",
+    "disconnecting": "Hevy verilerin hâlâ siliniyor. Bir dakika sonra yeniden dene.",
+    "unavailable": "Hevy'ye şu an ulaşılamıyor. Hiçbir şey kaydedilmedi; daha sonra yeniden dene.",
+    "linkNotFound": "Bu Hevy egzersizi artık listende yok. Sayfayı yenile.",
+    "exerciseNotFound": "Bu egzersiz kullanılamıyor. Başka birini seç.",
+    "off": "Hevy bu sunucuda kapalı.",
+    "failed": "Bu olmadı. Yeniden dene."
+  },
+  "skipped": {
+    "reasons": {
+      "no_link": "Henüz bir trainsync egzersizine bağlı değil",
+      "unknown_type": "trainsync'in tanımadığı bir egzersiz türü",
+      "not_projected_type": "Süre ya da mesafe setleri, burada saklanmaz",
+      "no_reps": "Tekrar sayısı girilmemiş",
+      "reps_out_of_range": "Tekrar sayısı aralık dışında",
+      "weight_out_of_range": "Ağırlık aralık dışında",
+      "untracked": "Egzersiz takip edilmiyor olarak ayarlı"
+    }
+  }
+}
