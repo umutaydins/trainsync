@@ -47,3 +47,14 @@ export type SkipReason = (typeof SKIP_REASONS)[number];
 export function isSkipReason(value: string): value is SkipReason {
   return (SKIP_REASONS as readonly string[]).includes(value);
 }
+
+/**
+ * A workout imported from Hevy: read-only here, its four writes answer `409 managed_by_hevy`. The
+ * API's `source` is optional in the generated types and a missing one means `app` (P9.14, A23).
+ */
+export function isHevyWorkout(workout: { source?: "app" | "hevy" }): boolean {
+  return workout.source === "hevy";
+}
+
+/** The API's answer to a write on a Hevy workout (set PUT or DELETE, finish, delete). */
+export const MANAGED_BY_HEVY = "managed_by_hevy";

@@ -123,6 +123,45 @@ describe("legal pages", () => {
     expect(screen.getByRole("link", { name: "me@trainsync.example" })).toBeInTheDocument();
   });
 
+  it.each<["en" | "tr", string, string[]]>([
+    [
+      "en",
+      "Your Hevy data",
+      [
+        "If you connect Hevy: your Hevy workouts as Hevy sent them",
+        "your Hevy API key, which is stored encrypted",
+        "reads your Hevy workouts, your exercise templates and your body measurements",
+        "keeps only a hash of its secret",
+        "Those routines stay in your Hevy account: Hevy does not let trainsync delete them.",
+        "The key is deleted at once; then your imported Hevy workouts and their sets, the exercise links, the routine mapping and the body measurements from Hevy are deleted from trainsync.",
+        "The exercises the sync made for you stay, and nothing is deleted in your Hevy account.",
+        "A body measurement from Hevy that you delete in trainsync comes back with the next read while Hevy still holds it",
+        "workouts imported from Strava or Hevy included, are sent to Anthropic's Claude API, an AI provider",
+      ],
+    ],
+    [
+      "tr",
+      "Hevy verilerin",
+      [
+        "Hevy'yi bağlarsan: Hevy antrenmanların",
+        "şifreli saklanan Hevy API anahtarın",
+        "Hevy antrenmanlarını, egzersiz şablonlarını ve vücut ölçümlerini",
+        "anahtarın yalnızca bir özetini (hash) saklar",
+        "Bu rutinler Hevy hesabında kalır",
+        "Anahtar hemen silinir",
+        "Eşitlemenin senin için oluşturduğu egzersizler kalır ve Hevy hesabında hiçbir şey silinmez.",
+        "bir sonraki okumada geri gelir",
+        "Strava'dan ya da Hevy'den aktarılan antrenmanlar dahil",
+      ],
+    ],
+  ])("privacy in %s says what Hevy data is read, kept and removed (scope item 5)", async (lang, heading, sentences) => {
+    locale.current = lang;
+    renderWithIntl(await PrivacyPage(), lang);
+    expect(screen.getByRole("heading", { level: 2, name: heading })).toBeInTheDocument();
+    const text = document.body.textContent ?? "";
+    for (const sentence of sentences) expect(text, sentence).toContain(sentence);
+  });
+
   it.each<[string, () => Promise<ReactElement>]>([
     ["privacy", () => PrivacyPage()],
     ["terms", () => TermsPage()],

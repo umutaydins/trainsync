@@ -140,5 +140,11 @@
     "saved": "Bağlantı kaydedildi. Hevy antrenmanların arka planda güncelleniyor.",
     "empty": "Burada egzersiz yok",
     "emptyHint": "Başka bir filtre seç."
+  },
+  "workout": {
+    "badge": "Hevy",
+    "badgeLabel": "Hevy'den aktarıldı",
+    "readOnly": "Bu antrenman Hevy'den geliyor ve burada salt okunur. Değişikliği Hevy'de yap; bir sonraki eşitlemeyle buraya gelir.",
+    "skipped": "Bu antrenmanın bazı setleri aktarılmadı"
   }
 }

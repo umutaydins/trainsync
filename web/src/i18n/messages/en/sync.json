@@ -85,5 +85,26 @@
     },
     "reconnect": "Reconnect Strava",
     "details": "Technical details"
+  },
+  "hevy": {
+    "title": "Hevy",
+    "status": {
+      "active": "Syncing",
+      "invalid": "Key refused",
+      "disconnecting": "Disconnecting"
+    },
+    "invalidKey": "Hevy refused your key. Syncing waits until you enter a new one.",
+    "fixKey": "Enter a new key in Connections",
+    "firstImport": "First import",
+    "importPages": "{read} of {count} pages",
+    "importStarted": "Starting",
+    "importFinished": "Finished {time}",
+    "lastSynced": "Last sync",
+    "never": "Not yet",
+    "workouts": "Workouts imported",
+    "breaker": "Hevy circuit breaker",
+    "budget": "Hevy requests, 5 minutes (shared)",
+    "budgetHint": "Every user of this server shares Hevy's budget; syncing waits when it runs low.",
+    "blocked": "Blocked after a 429 from Hevy until {time}"
   }
 }

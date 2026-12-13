@@ -18,6 +18,7 @@
           "training": "Girdiğin antrenman verileri: antrenmanlar, setler, programlar, günlük check-in'ler ve kişisel rekorlar.",
           "nutrition": "Girdiğin beslenme ve vücut verileri: yemek günlüğün, beslenme profilin (cinsiyet, doğum yılı, boy, günlük hareket düzeyi, hedefler) ve kilon.",
           "strava": "Strava'yı bağlarsan: Strava aktivitelerin ve sporcu kimliğin, bir de şifrelenmiş olarak saklanan Strava erişim anahtarları.",
+          "hevy": "Hevy'yi bağlarsan: Hevy antrenmanların Hevy'nin gönderdiği haliyle, Hevy egzersiz şablonların ve trainsync egzersizlerine nasıl bağlandıkları, tarihe göre vücut ağırlığın, yağ oranın ve yağsız kütlen, ve şifreli saklanan Hevy API anahtarın.",
           "telegram": "Telegram'ı bağlarsan: trainsync botuyla olan sohbetinin kimliği, böylece bot sana yazabilir.",
           "settings": "Ayarların: koç tonu, hatırlatmalar, sessiz saatler ve benzeri tercihler."
         }
@@ -27,9 +28,17 @@
         "body": "trainsync, Strava aktivitelerini yalnızca onları sana göstermek ve kendi istatistiklerini hesaplamak için okur. Bu veriler asla satılmaz, başka kullanıcılarla ya da kimseyle paylaşılmaz ve reklam için kullanılmaz.",
         "control": "Strava bağlantısını istediğin an Ben sayfasından kesebilir ya da trainsync'in erişimini Strava ayarlarından kaldırabilirsin. Bağlantıyı kesmek Strava anahtarlarını ve aktivitelerini trainsync'ten siler; hesabını silmek de onları siler."
       },
+      "hevy": {
+        "title": "Hevy verilerin",
+        "body": "Hevy'yi API anahtarınla bağlarsan trainsync, Hevy antrenmanlarını, egzersiz şablonlarını ve vücut ölçümlerini (vücut ağırlığı, yağ oranı ve yağsız kütle) sana göstermek ve kendi istatistiklerini hesaplamak için okur. Anahtar şifreli saklanır ve bir daha gösterilmez. Bunların hiçbiri satılmaz, başka kullanıcılarla paylaşılmaz ve reklam için kullanılmaz.",
+        "webhook": "Hevy'nin webhook'unu kurarsan trainsync, bir bildirimin Hevy'den geldiğini doğrulamak için anahtarın yalnızca bir özetini (hash) saklar.",
+        "push": "“Programımı Hevy'ye gönder” seçeneğini açarsan trainsync etkin programını Hevy hesabına rutin olarak yazar. Bu rutinler Hevy hesabında kalır: Hevy trainsync'in onları silmesine izin vermez.",
+        "leaving": "Hevy bağlantısını istediğin zaman Ben → Bağlantılar'dan kesebilirsin. Anahtar hemen silinir; ardından aktarılan Hevy antrenmanların ve setleri, egzersiz bağlantıları, rutin eşleştirmesi ve Hevy'den gelen vücut ölçümleri trainsync'ten silinir. Eşitlemenin senin için oluşturduğu egzersizler kalır ve Hevy hesabında hiçbir şey silinmez. Hesabını silmek de bunların hepsini siler.",
+        "bodyRead": "Hevy'den gelen bir vücut ölçümünü trainsync'te silersen, Hevy onu tuttuğu sürece bir sonraki okumada geri gelir: değiştirmek ya da silmek için Hevy'yi kullan."
+      },
       "services": {
         "title": "Diğer servisler",
-        "body": "Ada ya da barkoda göre yemek aramaları Open Food Facts'e sorulur (kişisel veri gönderilmez). Botta serbest metinle soru sorma açıksa, sorduğun soru ve cevap için gereken antrenman verileri, cevabı yazması için Anthropic'in Claude API'sine gönderilir."
+        "body": "Ada ya da barkoda göre yemek aramaları Open Food Facts'e sorulur (kişisel veri gönderilmez). Botta serbest metinle soru sorma açıksa, sorduğun soru ve cevap için gereken antrenman sayıları, Strava'dan ya da Hevy'den aktarılan antrenmanlar dahil, cevabı yazması için bir yapay zekâ sağlayıcısı olan Anthropic'in Claude API'sine gönderilir."
       },
       "export": {
         "title": "Dışa aktarma ve silme",

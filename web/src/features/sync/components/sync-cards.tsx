@@ -17,12 +17,12 @@ type SyncErrorCode = NonNullable<SyncRun["error_code"]>;
 const RECONNECT: ReadonlySet<SyncErrorCode> = new Set(["strava_auth", "deauthorized"]);
 
 const RUN_TONES: Record<string, Tone> = { succeeded: "ok", running: "accent", paused: "warn", failed: "bad" };
-const BREAKER_TONES: Record<BreakerState, Tone> = { closed: "ok", half_open: "warn", open: "bad" };
+export const BREAKER_TONES: Record<BreakerState, Tone> = { closed: "ok", half_open: "warn", open: "bad" };
 const WARN_RATIO = 0.8;
 const BAD_RATIO = 0.95;
 const PERCENT = 100;
 
-function useSyncFormat() {
+export function useSyncFormat() {
   const format = useFormatter();
   return {
     count: (n: number) => format.number(n),
@@ -30,7 +30,7 @@ function useSyncFormat() {
   };
 }
 
-function Block({ id, title, action, children }: { id: string; title: string; action?: ReactNode; children: ReactNode }) {
+export function Block({ id, title, action, children }: { id: string; title: string; action?: ReactNode; children: ReactNode }) {
   return (
     <Card aria-labelledby={id}>
       <CardHeader>
@@ -149,7 +149,7 @@ export function Webhooks({ status }: { status: SyncStatus }) {
   );
 }
 
-function UsageBar({ label, ratio }: { label: string; ratio: number }) {
+export function UsageBar({ label, ratio }: { label: string; ratio: number }) {
   const id = useId();
   const percent = Math.round(Math.min(Math.max(ratio, 0), 1) * PERCENT);
   return (

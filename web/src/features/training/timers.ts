@@ -81,8 +81,11 @@ export interface SetDraft {
   error?: SetError;
 }
 
-/** Why a row is in `error`: numbers out of the API's bounds, or the API refused the set (4xx). */
-export const SET_ERRORS = ["reps", "weight", "rejected"] as const;
+/**
+ * Why a row is in `error`: numbers out of the API's bounds, the API refused the set (4xx), or the
+ * workout is imported from Hevy (`409 managed_by_hevy`).
+ */
+export const SET_ERRORS = ["reps", "weight", "rejected", "managedByHevy"] as const;
 export type SetError = (typeof SET_ERRORS)[number];
 
 function isSetError(value: unknown): value is SetError {

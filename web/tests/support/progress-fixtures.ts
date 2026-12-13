@@ -235,6 +235,7 @@ export function program(overrides: Partial<ProgramOut> = {}): ProgramOut {
     weeks: 8,
     active: true,
     created_at: "2026-09-01T08:00:00Z",
+    version: 1,
     days: [
       { id: 11, day_index: 0, name: "Upper A", weekday: 0, start_time: null, exercises: [planned(1, "Bench Press"), planned(2, "Row")] },
       { id: 12, day_index: 1, name: "Lower A", weekday: 2, start_time: null, exercises: [planned(3, "Squat")] },

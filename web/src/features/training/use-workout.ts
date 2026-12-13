@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { MANAGED_BY_HEVY } from "@/features/hevy/types";
 import { SET_DONE_VIBRATION_MS, primeAudio, vibrate } from "@/features/training/alerts";
 import { enqueue, flushQueue, isRetryable, readQueue } from "@/features/training/retry-queue";
 import {
@@ -31,8 +32,11 @@ import type { MutationResult } from "@/lib/mutate";
 export type Send = (path: string, body: unknown) => Promise<MutationResult<unknown>>;
 export type Finish = (workoutId: number) => Promise<MutationResult<WorkoutDetail>>;
 
-/** Why finishing did not work: sets still in the retry queue, or the API's answer (status). */
-export type FinishError = { kind: "pending"; count: number } | { kind: "failed"; status: number };
+/**
+ * Why finishing did not work: sets still in the retry queue, a workout imported from Hevy
+ * (`409 managed_by_hevy`), or the API's answer (status).
+ */
+export type FinishError = { kind: "pending"; count: number } | { kind: "managedByHevy" } | { kind: "failed"; status: number };
 
 export interface WorkoutOptions {
   initial: WorkoutDetail;
@@ -51,6 +55,11 @@ export interface WorkoutOptions {
  * the retry queue, the rest timer and finishing. Everything persists to localStorage until the
  * workout is finished, so a reload or a locked phone loses nothing.
  */
+/** A write refused because the workout is imported from Hevy (R3 of P9.18). */
+function isManagedByHevy(result: MutationResult<unknown>): boolean {
+  return !result.ok && result.status === 409 && result.error === MANAGED_BY_HEVY;
+}
+
 export function useWorkout({ initial, exercises, now, store, send, finish, newId, restLabel }: WorkoutOptions) {
   const workoutId = initial.id;
   const exerciseMap = useMemo(() => new Map(exercises.map((e) => [e.id, e])), [exercises]);
@@ -145,7 +154,7 @@ export function useWorkout({ initial, exercises, now, store, send, finish, newId
       setQueued(readQueue(store).length);
       updateRow(row.clientId, { status: "queued", error: undefined });
     } else {
-      updateRow(row.clientId, { status: "error", error: "rejected" });
+      updateRow(row.clientId, { status: "error", error: isManagedByHevy(result) ? "managedByHevy" : "rejected" });
     }
   }
 
@@ -181,7 +190,7 @@ export function useWorkout({ initial, exercises, now, store, send, finish, newId
     const result = await finish(workoutId);
     setFinishing(false);
     if (!result.ok || !result.data) {
-      setFinishError({ kind: "failed", status: result.status });
+      setFinishError(isManagedByHevy(result) ? { kind: "managedByHevy" } : { kind: "failed", status: result.status });
       return;
     }
     clearWorkoutState(store, workoutId);

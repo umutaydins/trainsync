@@ -85,5 +85,26 @@
     },
     "reconnect": "Strava'yı yeniden bağla",
     "details": "Teknik ayrıntılar"
+  },
+  "hevy": {
+    "title": "Hevy",
+    "status": {
+      "active": "Eşitleniyor",
+      "invalid": "Anahtar reddedildi",
+      "disconnecting": "Bağlantı kesiliyor"
+    },
+    "invalidKey": "Hevy anahtarını reddetti. Eşitleme, yeni bir anahtar girene kadar bekler.",
+    "fixKey": "Bağlantılar'da yeni anahtar gir",
+    "firstImport": "İlk içe aktarım",
+    "importPages": "{read} / {count} sayfa",
+    "importStarted": "Başlıyor",
+    "importFinished": "Bitti {time}",
+    "lastSynced": "Son eşitleme",
+    "never": "Henüz yok",
+    "workouts": "Aktarılan antrenmanlar",
+    "breaker": "Hevy devre kesici",
+    "budget": "Hevy istekleri, 5 dakika (ortak)",
+    "budgetHint": "Bu sunucunun tüm kullanıcıları Hevy'nin istek bütçesini paylaşır; bütçe azalınca eşitleme bekler.",
+    "blocked": "Hevy'den 429 geldi, {time} saatine kadar engelli"
   }
 }

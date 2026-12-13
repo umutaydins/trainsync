@@ -140,5 +140,11 @@
     "saved": "Link saved. Your Hevy workouts are updated in the background.",
     "empty": "No exercises here",
     "emptyHint": "Choose another filter."
+  },
+  "workout": {
+    "badge": "Hevy",
+    "badgeLabel": "Imported from Hevy",
+    "readOnly": "This workout comes from Hevy and is read-only here. Change it in Hevy; the change comes in with the next sync.",
+    "skipped": "Some sets of this workout were not imported"
   }
 }
