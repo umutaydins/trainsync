@@ -1,10 +1,10 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ToastProvider } from "@/components/ui/toast";
-import { HevyCard } from "@/features/hevy/components/hevy-card";
+import { HevyCard, POLL_MS } from "@/features/hevy/components/hevy-card";
 import type { HevyConnection, HevySync } from "@/features/hevy/types";
 import type { Locale } from "@/i18n/config";
 import { violations } from "./support/axe";
@@ -47,6 +47,14 @@ function renderCard(
   );
 }
 
+/**
+ * Passes `count` poll intervals on the fake clock, one `act` each: React commits a round's answer
+ * when its `act` ends, and only then arms the next round's timer.
+ */
+async function passIntervals(count: number) {
+  for (let i = 0; i < count; i += 1) await act(() => vi.advanceTimersByTimeAsync(POLL_MS));
+}
+
 function keyField(): HTMLInputElement {
   return screen.getByLabelText(/Hevy API key/) as HTMLInputElement;
 }
@@ -71,6 +79,9 @@ beforeEach(() => {
   window.localStorage.clear();
   window.sessionStorage.clear();
 });
+
+// The polling tests run on fake timers; every other test of the file keeps real ones.
+afterEach(() => vi.useRealTimers());
 
 describe("Hevy card: not connected and connecting (scope item 1, R1)", () => {
   it("says what connecting does, links Hevy's site and plans, and offers a password field without a name", () => {
@@ -171,27 +182,26 @@ describe("Hevy card: connected", () => {
   });
 
   it("asks again while the import runs and stops once it has finished", async () => {
+    vi.useFakeTimers();
     const pages = (read: number, finished: string | null) =>
       hevySync({ first_import: { started_at: "2026-12-09T08:00:02Z", finished_at: finished, pages_read: read, page_count: 5 } });
     const answers = [
       [hevyConnection({ backfill_finished_at: null }), pages(3, null)],
       [hevyConnection(), pages(5, "2026-12-09T08:04:30Z")],
     ] as const;
-    // The second round waits until the test has seen the first one: no race with a fast poll.
-    let release: () => void = () => undefined;
-    const gate = new Promise<void>((resolve) => (release = resolve));
     let round = 0;
     fetchMock.mockImplementation(async (url) => {
-      if (round >= 1) await gate;
       if (String(url) === "/api/ts/v1/me/hevy") return json(answers[Math.min(round, 1)]![0]);
       const body = { hevy: answers[Math.min(round, 1)]![1] };
       round += 1;
       return json(body);
     });
-    renderCard({ initial: hevyConnection({ backfill_finished_at: null }), pollMs: FAST });
-    expect(await screen.findByText("Importing your Hevy history: page 3 of 5")).toBeInTheDocument();
-    release();
-    expect(await screen.findByTestId("hevy-imported")).toBeInTheDocument();
+    renderCard({ initial: hevyConnection({ backfill_finished_at: null }), pollMs: POLL_MS });
+    // Each round runs only when the fake clock passes one interval: no race with the poll.
+    await passIntervals(1);
+    expect(screen.getByText("Importing your Hevy history: page 3 of 5")).toBeInTheDocument();
+    await passIntervals(1);
+    expect(screen.getByTestId("hevy-imported")).toBeInTheDocument();
     const settled = fetchMock.mock.calls.length;
     expect(calls().slice(0, 4).map(({ call }) => call)).toEqual([
       "GET /api/ts/v1/me/hevy",
@@ -199,13 +209,14 @@ describe("Hevy card: connected", () => {
       "GET /api/ts/v1/me/hevy",
       "GET /api/ts/v1/sync/status",
     ]);
-    await act(() => new Promise((resolve) => setTimeout(resolve, FAST * 6)));
+    await passIntervals(6);
     expect(fetchMock.mock.calls.length).toBe(settled);
   });
 
   it("does not ask again once the import has finished", async () => {
-    renderCard({ initial: hevyConnection(), pollMs: FAST });
-    await act(() => new Promise((resolve) => setTimeout(resolve, FAST * 6)));
+    vi.useFakeTimers();
+    renderCard({ initial: hevyConnection(), pollMs: POLL_MS });
+    await passIntervals(6);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -344,7 +355,7 @@ describe("Hevy card: webhook (flow 1e, R1)", () => {
     expect(writes().map(({ call }) => call)).toEqual(["POST /api/ts/v1/me/hevy/webhook-secret", "POST /api/ts/v1/me/hevy/webhook-secret"]);
   });
 
-  it("removes after confirming, also while the values are shown, and offers Create again", async () => {
+  it("removes after confirming, from the state after Done, then offers Create again", async () => {
     fetchMock.mockResolvedValueOnce(json(FAKE_WEBHOOK, 201)).mockResolvedValueOnce(new Response(null, { status: 204 }));
     renderCard({ initial: hevyConnection() });
     await userEvent.click(screen.getByRole("button", { name: "Create webhook secret" }));

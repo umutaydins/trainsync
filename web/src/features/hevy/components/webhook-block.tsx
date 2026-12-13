@@ -17,9 +17,11 @@ const WEBHOOK_SECRET = "/v1/me/hevy/webhook-secret";
  * Hevy's webhook (flow 1e): make a secret, and the URL and the header value to paste at Hevy are
  * shown once, with a copy button each; then the last delivery, Rotate and Remove.
  *
- * The secret lives in this component's state alone, from the answer to "Done", Rotate (replaced),
- * Remove or Disconnect (the block unmounts); leaving or reloading the page drops it too, and the API
- * cannot show it again (only its SHA-256 is kept). The connection only learns `webhook_secret_set`.
+ * The secret lives in this component's state alone, from the answer to "Done". "Done" drops the shown
+ * values before Rotate or Remove can be pressed: both render only while nothing is shown, and a Rotate
+ * shows its new values the same way. A Disconnect unmounts the block, and leaving or reloading the
+ * page drops them too; the API cannot show the secret again (only its SHA-256 is kept). The
+ * connection only learns `webhook_secret_set`.
  *
  * Hevy's webhook form is described by no public source, so the steps name no field label
  * (`docs/research/hevy-key-page-and-webhook-form.md`, finding (b); brief A11). The value is pasted
@@ -61,7 +63,6 @@ export function WebhookBlock({
     const result = await del(WEBHOOK_SECRET);
     setBusy(false);
     if (!result.ok) return setError(message(result));
-    setShown(null);
     setConfirm(null);
     onChange({ webhook_secret_set: false });
   }
