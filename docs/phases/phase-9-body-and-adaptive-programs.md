@@ -22,7 +22,7 @@ the adaptive engine work for someone who logs in Hevy.
    proposals inbox with diff view.
 9. Bot: weekly review with approve/reject buttons; neutral body-data messages.
 
-Hevy (task files P9.11–P9.19, after the P9.10 gate; P9.11–P9.15 need nothing from tasks 1–9):
+Hevy (task files P9.11–P9.19; planned after the P9.10 gate, built before it under the owner's delegation of 2026-12-08, with P9.1 and P9.4, which P9.16 and P9.17 need; P9.11–P9.15 need nothing from tasks 1–9):
 
 10. Hevy client (budget for the shared IP limit, retries, breaker) and `fake_hevy`.
 11. Connection per user with the user's own API key, encrypted; disconnect deletes Hevy data.
