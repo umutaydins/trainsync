@@ -156,6 +156,31 @@ SHA/tag, the revision to return to and the pre-deploy backup label. `scripts/mac
 so the LaunchAgent at login) starts the current tag from it when `.env.prod` leaves
 `TRAINSYNC_TAG` empty.
 
+### Before the first Phase 9 deploy (migrations 0020 to 0027)
+
+The first deploy of Phase 9 runs migrations 0020 to 0027 at once: Hevy (P9.12 to P9.17), body
+measurements and goals (P9.1) and program versions (P9.4). Migration 0024 moves every
+`body_metrics` row into `body_measurements`, at 12:00 of its date in its user's time zone
+(`users.timezone`). A zone that PostgreSQL does not know stops it. The whole upgrade runs in one
+transaction, so the database stays at the revision it had before the deploy, and the deploy stops
+with the old containers running (`docs/architecture.md`, failure row "A user's time zone that
+PostgreSQL does not know"). Check it before `make deploy`, while the database is still before 0024
+(`body_metrics` exists only until then). Both queries only read:
+
+```
+# every user with body_metrics rows whose zone PostgreSQL does not list: expect (0 rows)
+scripts/mac-prod.sh compose exec postgres psql -U trainsync -c "SELECT u.id, u.timezone, count(*) AS body_metrics_rows FROM body_metrics AS m JOIN users AS u ON u.id = m.user_id WHERE u.timezone NOT IN (SELECT name FROM pg_timezone_names) GROUP BY u.id, u.timezone ORDER BY u.id"
+# the migration's own expression on every row, in a read-only transaction: expect a count, no ERROR
+scripts/mac-prod.sh compose exec postgres psql -U trainsync -c "BEGIN READ ONLY; SELECT count((m.date + time '12:00') AT TIME ZONE u.timezone) AS rows_to_move FROM body_metrics AS m JOIN users AS u ON u.id = m.user_id; ROLLBACK;"
+```
+
+The first query can list a zone that `AT TIME ZONE` still takes, such as an abbreviation; that is
+the safe side. The second decides: `ERROR:  time zone "…" not recognized` names the zone. The user
+of that zone sets it again on Me → Profile (`PATCH /v1/me`, which checks it); nobody edits the
+database by hand. Then run both queries again, and deploy (owner check 39). Both queries were
+tried on a throwaway `postgres:16.16-alpine3.24` with one unknown zone and with known zones only
+(P9.19).
+
 ### Rollback
 
 `make rollback` goes back one deploy (a second rollback is refused):
@@ -175,6 +200,24 @@ so the LaunchAgent at login) starts the current tag from it when `.env.prod` lea
    4. restore it as in "Restoring for real" below (step 3 there)
    5. `scripts/deploy.sh rollback --restored` — starts the previous images without touching
       the database.
+
+What a rollback of each Phase 9 migration loses, read from its `downgrade()`. All eight declare
+`reversible = True`, so `make rollback` after the first Phase 9 deploy downgrades all eight,
+newest first, and restores no backup. That rollback loses every row of the table below: every
+Hevy connection is gone, and each user connects again, which imports their Hevy history again.
+The pre-deploy backup holds the state before the deploy; what was written since is lost either
+way.
+
+| Migration | The downgrade deletes or drops | Afterwards |
+| --- | --- | --- |
+| 0027 Hevy routines (P9.17) | turns `pushed` exercise links into `manual`; drops `hevy_routines`, `hevy_connections.routines_created` and `routine_writes` | the routines and the folder already sent stay in Hevy and are no longer counted; the next push after a new upgrade creates a new folder and new routines beside them, which the user deletes in the Hevy app |
+| 0026 program versions (P9.4) | drops `program_versions`, `programs.current_version` and `workouts.program_version_id` | each program's version history and each workout's version are lost; a new upgrade gives every program a version 1 of its content then |
+| 0025 Hevy body measurements (P9.16) | deletes every `body_measurements` row with `source = 'hevy'`; drops `hevy_connections.body_synced_at` | the first body read after a new upgrade reads every page and brings them back while Hevy holds them |
+| 0024 body measurements and goals (P9.1) | drops `goals` and `body_measurements`; `body_metrics` comes back with each user's latest weight of each local day | lost: the other kinds (body fat, lean mass, height, BMI, resting heart rate), the earlier weights of a day, and every goal |
+| 0023 Hevy webhook (P9.15) | deletes the Hevy rows of `webhook_events` and the `hevy_workout` claims of `notifications`; drops `webhook_events.source` | no summary is sent again: one is queued only when a workout is inserted |
+| 0022 Hevy workouts (P9.14) | deletes every `workouts` row with `source = 'hevy'`, with its sets and its raw copy (a check-in that named one keeps its day); resets the import state; drops `hevy_workouts` and `workouts.source` | the next import after a new upgrade brings them back from Hevy |
+| 0021 Hevy exercise links (P9.13) | drops `hevy_exercise_links` | the exercises the links made stay as the user's own; a reconnect finds them again by their slug (ADR 0040, "Leaving") |
+| 0020 Hevy connections (P9.12) | drops `hevy_connections` and `hevy_api_keys` | every stored Hevy key, connection and webhook secret is lost; each user connects again and sets the webhook up again on Hevy's site |
 
 The rollback reads the migration files of the checkout, so the checkout must be at the deployed
 SHA (the script refuses otherwise and says which `git switch --detach` to run).
@@ -373,6 +416,84 @@ Creating the API application, connecting the account and the webhook subscriptio
 the subscription (owner checks below). Re-create it whenever `PUBLIC_API_BASE_URL` changes
 (another host, ADR 0029): `delete`, update `.env.prod`, `scripts/mac-prod.sh up`, `create`.
 
+## Hevy
+
+Design: [ADR 0040](decisions/0040-hevy-per-user-keys-event-sync-and-routine-push.md), tasks
+P9.11 to P9.18; flows 1b to 1g in [architecture.md](architecture.md). What a user does (the key,
+the webhook, the routine push, leaving): [hevy-setup.md](hevy-setup.md).
+
+- **On**: `HEVY_ENABLED=true` in `.env.prod`, then `scripts/mac-prod.sh up` (recreates the
+  containers; `restart` would keep the old value). `compose.prod.yml` passes `HEVY_ENABLED` to
+  migrate, api, worker and bot (P9.19); the other `HEVY_*` settings are not passed and keep the
+  application's defaults (`.env.example`). Check: owner check 40.
+- **Off** (the default): `HEVY_ENABLED=false`, `scripts/mac-prod.sh up`. Then every
+  `/v1/me/hevy` route and `POST /webhooks/hevy` answer `404 {"detail": "Not Found"}`, the Hevy
+  jobs call nothing (`HevyAccess` pauses them, the schedulers queue none), `/v1/sync/status` has
+  `"hevy": null` and the web hides the Hevy card, the links page and the Sync block. Every row
+  stays: connections, keys, imported workouts (still read-only, with their badge), links and body
+  rows. Three jobs that call nothing at Hevy still run: the disconnect, the re-projection and the
+  Strava match. Hevy's webhook deliveries get the 404, and Hevy removes a webhook after its last
+  retry (1, 5 and 15 minutes, ADR 0040), so after Hevy is on again each user sets the webhook up
+  again.
+- **A stored key while Hevy is off** cannot be removed through the API: `DELETE /v1/me/hevy`
+  answers 404 like every route of the router (`require_hevy_enabled`;
+  `test_hevy_off_answers_404_on_all_three_routes` shows the key stays as it was). No job reads it
+  meanwhile: `HevyAccess.call` stops before it reads a key. What can be done:
+  1. turn Hevy on, let the user disconnect on the card (no call to Hevy; the `hevy_disconnect`
+     job runs also while Hevy is off), then turn Hevy off again;
+  2. or the user deletes their account: `DELETE /v1/me` deletes the key at once, whatever
+     `HEVY_ENABLED` says, and the purge removes the rest.
+
+  Never by hand in the database. The export never holds a key (`hevy_api_keys` is a secret table).
+- **Rotating `TOKEN_ENCRYPTION_KEY`**: Hevy keys are encrypted with the same key and are never
+  re-encrypted, so the old key stays in the list until every Hevy user has saved their key again
+  ("Rotating secrets").
+- **Watch**:
+  - `GET /v1/sync/status`, the caller's `hevy` block: `status`, `last_error`, `first_import`
+    (`pages_read` of `page_count`, `finished_at`), `last_synced_at`, `workouts`, `skipped_sets`
+    by reason, the shared `budget` (`used_ratio`, `blocked_until` after a `429`) and the Hevy
+    breaker per process (`circuit`).
+  - Logs: `scripts/mac-prod.sh logs worker | grep hevy_` (`hevy_call` per request, with the
+    endpoint template and the status, never a key, a URL's values or a body;
+    `hevy_backfill_finished`, `hevy_synced`, `hevy_templates_synced`, `hevy_body_synced`,
+    `hevy_routines_pushed`, `hevy_key_rejected`); `scripts/mac-prod.sh logs api | grep hevy_`
+    (`hevy_connected`, `hevy_webhook_received`, `hevy_webhook_refused` with its reason).
+  - Metrics on the worker and the api: `hevy_requests_total{endpoint,status}`,
+    `hevy_sync_total{kind,outcome}`, `hevy_workouts_applied_total{event}`,
+    `hevy_sets_skipped_total{reason}`, `hevy_budget_used`,
+    `webhook_events_total{aspect="hevy:workout",status}` and the `hevy_*` outcomes of
+    `notifications_total`.
+  - Alerts: Hevy events share `webhook_events`, so the dead-letter alert counts them. The Strava
+    breaker alert never reads the Hevy breaker (`hevy:breaker:{process}`).
+- **Webhook route**: `https://<host>/webhooks/hevy` through the gateway's `webhooks` route (64 KB
+  body); `make public-check` probes it (Funnel). The gateway logs no `Authorization` value
+  (Logs).
+- **Body list order**: if owner check 52 finds that Hevy's body list is not newest first, every
+  daily read takes every page by itself. Reading every page on purpose needs `HEVY_BODY_PAGES`
+  (up to 1000), which `compose.prod.yml` does not pass: passing it is a change for a task.
+- **Two gaps no test can show**, and how to notice them: a Hevy workout without `end_time` stops
+  the import or the sync on its page (owner check 54); a Hevy job that ends on an unexpected
+  error is not tried again (an `error` line from arq; the next sync or the next trigger runs it
+  again).
+
+### Owner checks 39 to 54: keys
+
+The checks that call the API or Hevy read the keys without echo, so that no key is on a command
+line or in the shell's history, and send them to `curl` as a config on stdin. In the Mac's shell:
+
+```
+read -rs TS_KEY; echo      # a key of API_KEYS in .env.prod: it acts as the owner
+read -rs HEVY_KEY; echo    # your Hevy API key (checks 42, 50 and 53 only)
+ts_get()   { printf 'header = "X-API-Key: %s"\n' "$TS_KEY" | curl -s -K - "http://127.0.0.1:8080$1"; echo; }
+hevy_get() { printf 'header = "api-key: %s"\n' "$HEVY_KEY" | curl -s -K - "https://api.hevyapp.com$1"; echo; }
+unset TS_KEY HEVY_KEY      # when done
+```
+
+`hevy_get` only reads from your own Hevy account and counts against the shared limit of 1,000
+requests per 5 minutes. Checks 43, 47, 49, 50, 52 and 53 write to your real Hevy account: a test
+workout, a webhook, routines, body entries or a template. Whether your account may hold such test
+data is yours to decide when you run the check.
+
 ## Accounts
 
 Design: [ADR 0034](decisions/0034-accounts-and-opaque-sessions.md),
@@ -510,7 +631,7 @@ All secrets live in `.env.prod` (and, for the web app, in Vercel's environment).
 | --- | --- | --- |
 | `API_KEYS` (owner tooling) | add the new key: `API_KEYS=<new>,<old>`; `mac-prod.sh up`; switch your scripts and monitors to the new one; then remove the old one from `API_KEYS` and `mac-prod.sh up` | no downtime: both keys work in between; the web holds no key |
 | `SERVICE_API_KEYS` (the bot) | replace it, `mac-prod.sh up` (recreates api and bot together; the bot uses the first service key) | a few seconds of bot errors while the containers restart. Rotate at once if it leaks: it can act as any user (ADR 0036) |
-| `TOKEN_ENCRYPTION_KEY` | put the new key first: `TOKEN_ENCRYPTION_KEY=<new>,<old>` (the first encrypts, all decrypt); `mac-prod.sh up`; Strava tokens are re-encrypted with the new key whenever they are refreshed (every few hours while syncs run); after a day, drop the old key | if you drop the old key too early, an athlete whose tokens were not refreshed must reconnect Strava |
+| `TOKEN_ENCRYPTION_KEY` | put the new key first: `TOKEN_ENCRYPTION_KEY=<new>,<old>` (the first encrypts, all decrypt); `mac-prod.sh up`; Strava tokens are re-encrypted with the new key whenever they are refreshed (every few hours while syncs run); after a day, drop the old key. Hevy keys are encrypted with the same key and are never re-encrypted (only saving a key writes one, ADR 0040): keep the old key until every Hevy user has saved their key again on the Hevy card | if you drop the old key too early, an athlete whose tokens were not refreshed must reconnect Strava, and every Hevy job of a user who has not saved their key again ends with an error until they do |
 | `STATE_SIGNING_KEY` | replace it; `mac-prod.sh up` | only an OAuth login started in the minutes before fails; start it again |
 | `STRAVA_CLIENT_SECRET` | "Reset" on strava.com/settings/api, put the new value in `.env.prod`, `mac-prod.sh up` | token refreshes fail until the new value is in; existing access tokens keep working until they expire |
 | `STRAVA_WEBHOOK_VERIFY_TOKEN` | change it, `mac-prod.sh up`, then `strava-subscription.py delete` and `create` (Strava checks it only when subscribing) | none |
@@ -692,6 +813,22 @@ that command on the Mac.
 | 36 | Profanity switch (P6.13) | with `BOT_INTENSITY=savage`: `/swear max`, then `/kcal` (an opener line on top), `/swear roast`, `/kcal` (none); `scripts/mac-prod.sh restart bot`, `/kcal` (still none) | PENDING | | |
 | 37 | Food roast and sugar data (P6.13) | in savage: "bu akşam baklava yiyeceğim" (a roast, one move, the day's target); `/eat` a high-sugar product found through Open Food Facts (a roast after the log line) | PENDING | | |
 | 38 | Distress reply (P6.13) | in max: "bugün hiçbir şey yemedim" → the calm reply, no swearing, no roast | PENDING | | |
+| 39 | Phase 9 migrations deployed (P9.19) | after `hevy` is merged into `main`, with Hevy still off: the two queries of "Before the first Phase 9 deploy" (`(0 rows)`, then a count and no `ERROR`), then `make deploy`, `scripts/deploy.sh status` and `scripts/mac-prod.sh compose --profile migrate run --rm -T migrate alembic current` (expect `0027 (head)`) | PENDING | | |
+| 40 | Hevy on in production (P9.19) | `HEVY_ENABLED=true` in `.env.prod`, `scripts/mac-prod.sh up`, then `ts_get /v1/me/hevy` (Hevy section, "Owner checks 39 to 54: keys"): expect `{"detail":"hevy_not_connected"}`, not `{"detail":"Not Found"}` | PENDING | | |
+| 41 | The real key connects (P9.19 scope item 5) | Me → Connections → the Hevy card: paste your key, "Connect Hevy"; then `ts_get /v1/me/hevy`: `"status":"active"`, your Hevy username, and no field that holds the key | PENDING | | |
+| 42 | Imported count equals Hevy's count (scope item 5) | once the card says "History imported": `ts_get /v1/sync/status` (`hevy.workouts`, `hevy.first_import.finished_at` set) and `hevy_get /v1/workouts/count` (`workout_count`): the two numbers are equal | PENDING | | |
+| 43 | An edit and a delete at Hevy are mirrored (P9.19) | **writes to your real Hevy account: a test workout, edited and then deleted.** Save a short workout in the Hevy app; after the next sync (`HEVY_SYNC_INTERVAL_MINUTES`, 15) it is in Training → History with the "Hevy" badge. Change a set's weight in the app: after the next sync the workout shows the new weight. Delete it in the app: after the next sync it is gone. `ts_get /v1/sync/status` shows `hevy.last_synced_at` after each change | PENDING | | |
+| 44 | Built-in map coverage (scope item 5, P9.13) | after the first import, the links of the templates your imported workouts use, by origin (the share of `builtin` is the coverage; `pending` are built-ins outside the map): `scripts/mac-prod.sh compose exec postgres psql -U trainsync -c "SELECT l.origin, count(*) AS templates FROM hevy_exercise_links AS l WHERE l.user_id = (SELECT id FROM users WHERE role = 'owner') AND l.hevy_template_id IN (SELECT e->>'exercise_template_id' FROM hevy_workouts AS w, jsonb_array_elements(w.raw->'exercises') AS e WHERE w.user_id = l.user_id) GROUP BY l.origin ORDER BY l.origin"`, and `ts_get /v1/me/hevy` (`exercise_links`) | PENDING | | |
+| 45 | `/webhooks/hevy` answers 401 from outside (scope item 5) | from a device off the tailnet: `curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/json' -d '{"workoutId":"x"}' https://<host>.<tailnet>.ts.net/webhooks/hevy` (expect `401`; `404` means Hevy is off) | PENDING | | |
+| 46 | The key page and the webhook form (P9.18) | signed in on hevy.com in a browser: the URL of the page with "Generate API Key" (is it `https://hevy.com/settings?developer`?), whether that page has a webhook form, and its field labels. No key and no screenshot of one goes here. The answers update `docs/research/hevy-key-page-and-webhook-form.md` and the card's text (a later task) | PENDING | | |
+| 47 | Webhook saved at Hevy; a real workout arrives once, with its summary (scope item 5, P9.15) | **writes to your real Hevy account: a webhook, and a workout saved in the app.** The card → Webhook → "Create webhook secret"; paste the URL and the header value into Hevy's form (check 46) and save; save a short workout in the app. Then `ts_get /v1/me/hevy` (`last_webhook_at` set), one summary in Telegram, and `scripts/mac-prod.sh logs api \| grep -c hevy_webhook_refused` (expect 0). If deliveries are refused, Hevy may add `Bearer` itself: paste only the part after `Bearer ` and save again; record which form worked | PENDING | | |
+| 48 | `make public-check` after the Hevy deploy (P9.15) | from a device off the tailnet: `make public-check URL=https://<host>.<tailnet>.ts.net` (both probes of the `webhooks` route forwarded, no `NOT A PUBLIC CHECK`), or `gh workflow run public-check.yml` and `gh run list --workflow public-check.yml -L 1` | PENDING | | |
+| 49 | Routines in the app (scope item 5, P9.17) | **writes to your real Hevy account: a folder, one routine per day of your active program, and a custom template for each exercise Hevy has none for. Hevy's API cannot delete them; they stay until you delete them in the app.** The card → "Send my program to Hevy" on; after a minute `ts_get /v1/me/hevy`: `routines.managed` = the days of your active program, `routines.errors` 0, `routines.pushed_at` set. In the Hevy app: the folder, and one routine per day with its rep ranges and the weights trainsync suggests (`ts_get /v1/training/programs/active/next-day` for the next day) | PENDING | | |
+| 50 | The push against the real API (P9.17) | **writes to your real Hevy account, as check 49, and changes one routine.** Before check 49 give the active program a bodyweight exercise that Hevy's library lacks (its template is made as `reps_only`), with a rep range and a suggested weight of 0 or none; after check 49 rename a day (a `PUT` that sends `folder_id`). Then `scripts/mac-prod.sh logs worker \| grep -e hevy_routines_pushed -e hevy_routine_refused -e hevy_template_refused -e HevyBadResponse`: `refused` 0, `templates_created` 1 or more, no refusal line and no `HevyBadResponse`. Right after the first push: `hevy_get "/v1/routines?page=1&pageSize=10"` (the new routines listed; do they carry `created_at`?) and `hevy_get "/v1/routine_folders?page=1&pageSize=10"` (does the folder carry `created_at`?) | PENDING | | |
+| 51 | Hevy's per-account limits (P9.17) | not provoked: a routine cannot be deleted through Hevy's API, so a test would leave routines behind. Recorded when it happens: `scripts/mac-prod.sh logs worker \| grep -e hevy_routines_limited -e hevy_call \| grep -e limited -e 429`: the time, the endpoint and the status Hevy answered (the client logs no body), and how many writes the connection had sent in the 5 minutes before | PENDING | | |
+| 52 | Body list: order, delete, units (P9.16) | **writes to your real Hevy account: body entries.** In the Hevy app, enter body weights on several dates, then one dated some weeks back after the newer ones exist; save your key again on the card ("Enter a new key", which queues a body read), then `scripts/mac-prod.sh logs worker \| grep hevy_body_synced` (`order`, `read`, `entries`) and whether the back-dated entry is in `ts_get "/v1/body/measurements?kind=weight"`. Delete an entry in the app, if it can: the next line shows `deleted`. A weight entered in lb shows here in kg | PENDING | | |
+| 53 | Events feed: order, `since`, a removed template (P9.14) | **writes to your real Hevy account: an edit of an older workout, and a custom template made and deleted.** `hevy_get "/v1/workouts/events?page=1&pageSize=10&since=<ISO time>"`: the order of the events; whether an edit of a workout created days before comes with a `since` after its creation and before the edit (is `updated_at` compared?); whether a `since` equal to a workout's `updated_at` returns it (inclusive?). Make a custom template in the app, delete it, then read every page of `hevy_get "/v1/exercise_templates?page=N&pageSize=100"`: is it still listed? | PENDING | | |
+| 54 | A workout without `end_time` (P9.14) | nothing to provoke: after the first import and for some days, `ts_get /v1/sync/status`: `hevy.first_import.finished_at` set and `hevy.last_synced_at` within `HEVY_SYNC_INTERVAL_MINUTES`. Such a workout shows as an `error` naming `HevyBadResponse` at each interval (`scripts/mac-prod.sh logs worker \| grep HevyBadResponse`) and `first_import.pages_read` stuck below `page_count` | PENDING | | |
 
 ## Backups and restore
 
