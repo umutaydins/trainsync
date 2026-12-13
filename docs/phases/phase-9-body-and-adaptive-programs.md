@@ -96,6 +96,13 @@ Hevy tasks:
 | P9.18 web | `web/tests/hevy-card.test.tsx`, `hevy-errors.test.ts`, `hevy-links.test.tsx`, `hevy-workouts.test.tsx`; `web/e2e/hevy.spec.ts` (CI's `e2e` job) | **PENDING**: 46 |
 | P9.19 gate | This section; operations.md ("Before the first Phase 9 deploy", the rollback table, "Hevy", owner checks 39 to 54); `docs/hevy-setup.md`; ADR 0040 ("Built differently", "Open points"); diagrams 1, 2, 3, 5b, 21, 25, 36, 37, 39 and 40; the demo's Hevy workouts (`unit/entrypoints/demo/test_demo_seed.py`, `integration/entrypoints/demo/test_demo_reset.py`, `make demo-check`); README | **PENDING**: 39 |
 
+The automated gates of the Hevy part ran green on the P9.19 tree on 2026-12-13 (`docs/log/P9.19.md`):
+`make verify` (as `make verify-linux`: unit 1811, integration 764), `make test-fault` (19, the
+seven Hevy tests among them), `make web-verify` (in a `node:22-alpine` container: 751 tests),
+`make web-e2e` (through a container harness: 15 passed, the four screenshot tests skipped),
+`make prod-check`, `make demo-check`, and `mermaid.parse` of every changed diagram. CI runs them on
+`hevy`'s pull request.
+
 **Phase 9 is not ticked in README Status**: tasks 2, 3 and 5 to 9 (P9.2, P9.3, P9.5 to P9.10) are
 not done, and the Hevy owner checks 39 to 54 are open. The Hevy part is built and tested; it waits
 for the owner checks.

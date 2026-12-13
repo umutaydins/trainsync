@@ -17,8 +17,8 @@ owner checks 39 to 54 record what only the real account can show.
 
 ## 2. Getting your API key
 
-The key is made on the Hevy website, not in the app
-([research](research/hevy-key-page-and-webhook-form.md), a third-party guide):
+The key is made on the Hevy website, not in the app, as a third-party guide describes it
+([research](research/hevy-key-page-and-webhook-form.md)):
 
 1. Go to <https://hevy.com> and sign in.
 2. Open Settings, then Developer.

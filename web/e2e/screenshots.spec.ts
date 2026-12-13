@@ -1,9 +1,12 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-import { test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+
+import type { WorkoutPage } from "@/features/training/types";
 
 import {
+  API_URL,
   APP_PAGES,
   NOT_FOUND_PAGE,
   DESKTOP,
@@ -91,4 +94,37 @@ test("public pages", async ({ page }) => {
       await shoot(page, url);
     });
   }
+});
+
+/**
+ * P9.19: the Hevy screens for a user connected to `fake-hevy` (only fake data: an `e2e-…@example.com`
+ * account and the fake's seeded workouts). `fake-hevy-key-2`, because `hevy.spec.ts` holds
+ * `fake-hevy-key-1` and one Hevy account belongs to one user. The webhook block is never used, so
+ * no secret is on screen. Disconnects at the end, so the test can run again on the same database.
+ */
+test("Hevy screens for a user connected to fake-hevy", async ({ page, request }) => {
+  const user = await createUser(request, "hevy-screens");
+  const auth = { Authorization: `Bearer ${user.token}` };
+  const connected = await request.put(`${API_URL}/v1/me/hevy`, {
+    data: { api_key: "fake-hevy-key-2" },
+    headers: auth,
+  });
+  expect(connected.status(), await connected.text()).toBe(201);
+  // The worker imports in the background: the first import has finished once this is set.
+  const imported = async () =>
+    (await apiGet<{ backfill_finished_at: string | null }>(request, "/v1/me/hevy", {}, user.token)).backfill_finished_at;
+  await expect.poll(imported, { timeout: 120_000 }).not.toBeNull();
+  const workouts = await apiGet<WorkoutPage>(request, "/v1/training/workouts", { limit: "100" }, user.token);
+  const skipped = workouts.items.find((w) => w.source === "hevy" && Object.keys(w.skipped_sets ?? {}).length > 0);
+  if (!skipped) throw new Error("no imported workout with skipped sets");
+
+  await login(page, user);
+  await shoot(page, "/me/connections", "hevy-connections");
+  await shoot(page, "/me/connections/hevy/exercises", "hevy-exercises");
+  await shoot(page, "/training/history", "hevy-history");
+  await shoot(page, `/training/history/${skipped.id}`, "hevy-workout");
+  await shoot(page, "/sync", "hevy-sync");
+
+  const removed = await request.delete(`${API_URL}/v1/me/hevy`, { headers: auth });
+  expect(removed.status()).toBe(202);
 });

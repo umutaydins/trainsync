@@ -33,6 +33,10 @@ log the gym and the food next to it in one place.
   streaks and adherence on the web
 - Invite-only accounts (Phase 8): email + password, per-user data, Strava connection, Telegram
   chat and coach settings; nobody can read another user's rows
+- Hevy per user (Phase 9, off unless `HEVY_ENABLED`): connect with your own Hevy API key, and
+  your Hevy workouts (read-only here, with a "Hevy" badge) and body measurements come in through
+  the events feed and Hevy's webhook; your active program can go back to Hevy as routines with the
+  suggested weights ([docs/hevy-setup.md](docs/hevy-setup.md))
 
 ## Screenshots
 From the Playwright run (`make web-e2e`) against the compose stack with fake Strava data.
@@ -50,6 +54,16 @@ From the Playwright run (`make web-e2e`) against the compose stack with fake Str
 | Activities | Activity detail | Sync |
 |---|---|---|
 | ![Activity list with filters and Load more](docs/img/activities.png) | ![Activity detail](docs/img/activity.png) | ![Sync status: backfill run and the Strava rate budget](docs/img/sync.png) |
+
+Hevy on a phone (375 px), from the screenshot test "Hevy screens" (`SCREENSHOTS_DIR` set,
+`web/e2e/screenshots.spec.ts`) against the compose stack with `fake-hevy`'s seeded account
+`fake-hevy-key-2`: only fake data. In a full-page phone shot the fixed tab bar lies over the middle
+of the page.
+
+| Hevy card | Exercise links | A Hevy workout |
+|---|---|---|
+| ![Me → Connections: the Hevy card, connected, with the import, the links, the routine push switch and the webhook block](docs/img/hevy-connection-light.png) | ![Hevy exercise links: the filter and one link set to not tracked](docs/img/hevy-exercises-light.png) | ![A Hevy workout: the badge, the read-only note and the sets that were not imported](docs/img/hevy-workout-light.png) |
+| ![The Hevy card in the dark theme](docs/img/hevy-connection-dark.png) | ![Hevy exercise links in the dark theme](docs/img/hevy-exercises-dark.png) | ![A Hevy workout in the dark theme](docs/img/hevy-workout-dark.png) |
 
 ## Live demo
 `https://<project>-git-…vercel.app` (placeholder until the owner fills in the Vercel preview
@@ -485,8 +499,12 @@ P9.13 the worker reads each connected user's exercise templates (at connect and 
 link them to trainsync exercises. Since P9.14 the worker imports each connected user's Hevy
 workouts into the training history, the whole history once and then the changes every 15
 minutes (`HEVY_SYNC_INTERVAL_MINUTES`); there they are read-only. The local compose stack points `HEVY_API_BASE_URL` at the `fake-hevy` service on
-port 8002 (seeded keys `fake-hevy-key-1`, `fake-hevy-key-2`); `compose.prod.yml` and
-`compose.demo.yml` leave Hevy off. The local stack leaves it off too unless you set
+port 8002 (seeded keys `fake-hevy-key-1`, `fake-hevy-key-2`). `compose.demo.yml` leaves Hevy
+off. `compose.prod.yml` passes `HEVY_ENABLED` from `.env.prod`, off unless set there (P9.19), and
+none of the other `HEVY_*` settings, which keep the defaults below in production; turning it on
+and the owner checks of the real account are in [docs/operations.md](docs/operations.md#hevy), a
+user's steps (the key, the webhook, the routine push, leaving) in
+[docs/hevy-setup.md](docs/hevy-setup.md). The local stack leaves it off too unless you set
 `HEVY_ENABLED=true` in `.env` or the shell (`HEVY_ENABLED=true docker compose up -d --build`);
 then connect on Me → Connections with `fake-hevy-key-1`. `make web-e2e` turns it on for its own
 stack.
@@ -519,8 +537,8 @@ value of that kind from another source (a weight entered here, a check-in), so i
 in the web's weight chart, the statistics and the trend weight. A value changed, cleared or deleted
 in Hevy is changed or removed here by a later read; disconnecting Hevy deletes them. Until one
 read of every page has finished, a read takes every page; after that each read takes the newest
-`HEVY_BODY_PAGES` pages while Hevy lists them newest first, else every page (that order is not
-yet checked against the real API). No screen shows the state of this read: the web's Hevy card
+`HEVY_BODY_PAGES` pages while Hevy lists them newest first, else every page (that order is
+owner check 52 in [docs/operations.md](docs/operations.md#owner-checks)). No screen shows the state of this read: the web's Hevy card
 shows the import and the last sync, and `/privacy` says what the read takes (P9.18).
 
 Since P9.17 the worker sends a user's active program to Hevy as routines once they switch it on
@@ -538,8 +556,8 @@ account: after another program is activated or a day is removed, its routine sta
 disconnecting stops the writes and leaves the routines. A workout logged in Hevy from such a
 routine counts as that program day, so the next day moves on. The web's Hevy card has the
 switch and shows the counts, with a text for routines left unmanaged and for days not sent
-completely (P9.18). That the routines
-appear in the Hevy app with the suggested weights is an owner check at P9.19.
+completely (P9.18). That the routines appear in the Hevy app with the suggested weights is owner
+check 49 in [docs/operations.md](docs/operations.md#owner-checks).
 
 | Variable | Used by | Default | Purpose |
 |---|---|---|---|
@@ -615,8 +633,14 @@ curl -s -H 'X-API-Key: dev-key-1' -H 'Content-Type: application/json' \
   -d '{"version":2,"reason":"Back to the heavier start"}' \
   http://localhost:8000/v1/training/programs/<id>/revert
 
-# Hevy (P9.17, with HEVY_ENABLED and a connection): send the active program to Hevy as routines,
-# then read the switch and the routine counts (managed, unmanaged, errors, pushed_at)
+# Hevy (with HEVY_ENABLED; the local stack's fake-hevy key, never a real one on a command line).
+# Connect: 201 new, 200 a new key; the first import, the template sync and the body read start
+curl -s -X PUT -H 'X-API-Key: dev-key-1' -H 'Content-Type: application/json' \
+  -d '{"api_key":"fake-hevy-key-1"}' http://localhost:8000/v1/me/hevy
+# The webhook's URL and Authorization value, shown once (a second call replaces the secret)
+curl -s -X POST -H 'X-API-Key: dev-key-1' http://localhost:8000/v1/me/hevy/webhook-secret
+# Send the active program to Hevy as routines (P9.17), then read the switch and the routine
+# counts (managed, unmanaged, errors, pushed_at)
 curl -s -X PATCH -H 'X-API-Key: dev-key-1' -H 'Content-Type: application/json' \
   -d '{"push_routines":true}' http://localhost:8000/v1/me/hevy
 curl -s -H 'X-API-Key: dev-key-1' http://localhost:8000/v1/me/hevy
@@ -730,7 +754,11 @@ workflow (manual dispatch) runs the same on a GitHub-hosted runner and uploads t
 | [0037](docs/decisions/0037-strava-per-user-fair-sync-deletion-export.md) | Strava per user, fair sync, account deletion and data export |
 | [0038](docs/decisions/0038-progress-stats-aggregation.md) | Progress statistics: local-day SQL aggregation, period rules, trigger-versioned cache |
 | [0039](docs/decisions/0039-web-ui-stack.md) | Web UI stack: Tailwind v4 tokens, shadcn-style primitives, next-intl from the user's settings, mobile-first shell, shell-only service worker |
-| [0040](docs/decisions/0040-hevy-per-user-keys-event-sync-and-routine-push.md) | Hevy per user: personal API keys, sync from the events feed, raw plus projection, routines pushed from the active program (planned, Phase 9) |
+| [0040](docs/decisions/0040-hevy-per-user-keys-event-sync-and-routine-push.md) | Hevy per user: personal API keys, sync from the events feed, raw plus projection, routines pushed from the active program |
+| [0041](docs/decisions/0041-editing-hevy-workouts-from-trainsync.md) | Editing a Hevy workout from trainsync (proposed, nothing built on it) |
+| [0042](docs/decisions/0042-body-measurements-trend-weight-and-goals.md) | Body measurements per sample, trend weight by EMA, goals in the statistics |
+| [0043](docs/decisions/0043-program-versions-snapshots-days-by-place-revert.md) | Program versions: whole snapshots, days by place, revert as a new version |
+| [0044](docs/decisions/0044-friendly-sync-errors-and-a-rolling-heatmap.md) | Sync error codes for people, a rolling heatmap (numbered 0040 on `main` until M2) |
 
 ## Status
 - [x] Phase 1 — Foundation, OAuth, Strava client
@@ -741,4 +769,4 @@ workflow (manual dispatch) runs the same on a GitHub-hosted runner and uploads t
 - [x] Phase 6 — Strength training, programs and nutrition
 - [ ] Phase 7 — Deploy (Mac backend + Vercel web) — built and tested; waiting for the owner checks in [docs/operations.md](docs/operations.md#owner-checks) ([evidence](docs/phases/phase-7-deploy.md#evidence))
 - [x] Phase 8 — Multi-user (invite-only accounts, per-user data, Strava and Telegram) and progress statistics (P8.10 API, P8.11 bot `/stats` and weekly / monthly digests), and the new web UI (P8.12–P8.17: design tokens and primitives, tr/en, sign-up, onboarding, settings, admin, Today, Progress, Workout, Food, e2e + axe + Lighthouse gate, [ADR 0039](docs/decisions/0039-web-ui-stack.md)) — deployed together with Phase 7 once its owner checks pass
-- [ ] Phase 9 — Body composition, Apple Health and adaptive programs, and Hevy sync (workouts in, routines out; P9.11–P9.19, [ADR 0040](docs/decisions/0040-hevy-per-user-keys-event-sync-and-routine-push.md)) — not started
+- [ ] Phase 9 — Body composition, Apple Health and adaptive programs, and Hevy sync (workouts in, routines out; P9.11–P9.19, [ADR 0040](docs/decisions/0040-hevy-per-user-keys-event-sync-and-routine-push.md)) — Hevy (P9.11–P9.19) built and tested; waiting for the owner checks 39–54 in [docs/operations.md](docs/operations.md#owner-checks) ([evidence](docs/phases/phase-9-body-and-adaptive-programs.md#evidence)). Body measurements and goals (P9.1) and program versions (P9.4) done, in the API only; Apple Health, the adaptive engine and targets, the LLM layer, the progress hub and the bot's weekly review (P9.2, P9.3, P9.5–P9.10) not started
