@@ -10,7 +10,7 @@
     "profile": { "title": "Profil", "hint": "Ad, saat dilimi, dil, tema" },
     "security": { "title": "Güvenlik", "hint": "Şifre ve oturum açık cihazlar" },
     "coach": { "title": "Koç ve hatırlatmalar", "hint": "Ton, check-in, sessiz saatler, özetler" },
-    "connections": { "title": "Bağlantılar", "hint": "Strava ve Telegram" },
+    "connections": { "title": "Bağlantılar", "hint": "trainsync'e bağlı uygulama ve servisler" },
     "data": { "title": "Veriler", "hint": "Dışa aktar · Hesabı sil" },
     "admin": { "title": "Yönetim", "hint": "Davetler ve hesaplar" }
   },

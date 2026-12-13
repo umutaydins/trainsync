@@ -13,6 +13,7 @@
     "failed": "Bu olmadı. Yeniden dene."
   },
   "skipped": {
+    "total": "{count, plural, other {# set aktarılmadı}}",
     "reasons": {
       "no_link": "Henüz bir trainsync egzersizine bağlı değil",
       "unknown_type": "trainsync'in tanımadığı bir egzersiz türü",
@@ -22,5 +23,85 @@
       "weight_out_of_range": "Ağırlık aralık dışında",
       "untracked": "Egzersiz takip edilmiyor olarak ayarlı"
     }
+  },
+  "card": {
+    "title": "Hevy",
+    "body": "Hevy'de kaydettiğin antrenmanlar buraya kendiliğinden gelir ve salt okunur kalır.",
+    "connected": "Hevy bağlandı. Geçmişin içe aktarılıyor.",
+    "keySaved": "Yeni anahtar kaydedildi",
+    "disconnected": "Hevy bağlantısı kesildi",
+    "connectedAs": "{name} olarak bağlı",
+    "connectedPlain": "Bağlı",
+    "status": {
+      "active": "Eşitleniyor",
+      "invalid": "Hevy anahtarı reddetti",
+      "disconnecting": "Hevy verilerin burada siliniyor"
+    },
+    "lastSync": "Son eşitleme {time}",
+    "neverSynced": "Henüz eşitlenmedi",
+    "invalidKey": "Hevy anahtarını reddetti. Eşitleme ve Hevy'ye gönderim, yeni bir anahtar girene kadar bekler.",
+    "importStarting": "Hevy geçmişinin içe aktarımı başlıyor…",
+    "importing": "Hevy geçmişin içe aktarılıyor: sayfa {read} / {count}",
+    "imported": "Geçmiş {date} tarihinde içe aktarıldı",
+    "workouts": "{count, plural, =0 {Henüz Hevy antrenmanı aktarılmadı} other {# Hevy antrenmanı aktarıldı}}",
+    "links": "{count, plural, =0 {Henüz bağlı Hevy egzersizi yok} other {# Hevy egzersizi bağlı}}",
+    "linksCounts": "{created} senin için oluşturuldu, {pending} ilk kullanımda oluşturulacak, {untracked} takip edilmiyor",
+    "reviewLinks": "Egzersiz bağlantılarını gözden geçir",
+    "disconnecting": "Hevy verilerin burada siliniyor… Bu biraz sürer.",
+    "loadFailed": "Hevy bağlantın yüklenemedi"
+  },
+  "connect": {
+    "notConnected": "Bağlı değil",
+    "doesImport": "Hevy antrenmanların içe aktarılır ve salt okunur olarak eşitlenir.",
+    "doesLinks": "Her Hevy egzersizi bir trainsync egzersizine bağlanır; her bağlantıyı değiştirebilirsin.",
+    "doesBody": "Vücut ağırlığın, yağ oranın ve yağsız kütlen Hevy'den okunur.",
+    "doesKey": "Anahtarın şifreli saklanır ve bir daha gösterilmez.",
+    "where": "Anahtarını <site>hevy.com</site> sitesinde oluştur: giriş yap, Settings → Developer'ı aç ve “Generate API Key”i seç. Hevy API'sini yalnızca <plans>Hevy Pro</plans> üyelerine açıyor.",
+    "keyLabel": "Hevy API anahtarı",
+    "newKeyLabel": "Yeni Hevy API anahtarı",
+    "keyHint": "Anahtarı Hevy'nin gösterdiği gibi yapıştır.",
+    "connect": "Hevy'yi bağla",
+    "saveKey": "Yeni anahtar gir",
+    "connecting": "Bağlanıyor…"
+  },
+  "push": {
+    "label": "Programımı Hevy'ye gönder",
+    "body": "Etkin programın Hevy'de her gün için bir rutin olur, trainsync'in önerdiği ağırlıklarla. Hevy'de bu rutinlerde yaptığın değişiklikler bir sonraki güncellemede üzerine yazılır.",
+    "managed": "{count, plural, =0 {Hevy'de henüz rutin yok.} other {Hevy'de # rutin güncel tutuluyor.}}",
+    "pushedAt": "Son gönderim {time}.",
+    "notPushed": "Henüz gönderilmedi.",
+    "unmanaged": "{count, plural, other {trainsync'in oluşturduğu # rutin artık programındaki bir güne karşılık gelmiyor.}} Bu rutinler Hevy'de kalır, Hevy trainsync'in onları silmesine izin vermez; istersen Hevy uygulamasında sil.",
+    "errors": "{count, plural, other {# program günü tam gönderilemedi:}} Hevy reddetti, bir egzersiz dışarıda kaldı ya da günde gönderilecek bir şey yok. Günü değiştirmek onu yeniden gönderir."
+  },
+  "webhook": {
+    "title": "Webhook",
+    "body": "Webhook ile Hevy, kaydedilen bir antrenmanı bir sonraki eşitlemeyi beklemeden hemen trainsync'e bildirir.",
+    "create": "Webhook anahtarı oluştur",
+    "onceOnly": "İki değeri de şimdi kopyala: yalnızca bir kez gösterilirler.",
+    "url": "Webhook adresi",
+    "header": "Authorization başlığı değeri",
+    "stepUrl": "hevy.com'da Hevy'nin geliştirici ayarlarında bir webhook ekle ve bu adresi yapıştır.",
+    "stepHeader": "Bu değeri, gösterildiği gibi, authorization başlığı olarak yapıştır ve kaydet.",
+    "lastDelivery": "Hevy'den son bildirim {time}",
+    "noDelivery": "Hevy'den henüz bildirim gelmedi",
+    "rotate": "Anahtarı yenile",
+    "rotateTitle": "Yeni bir webhook anahtarı oluşturulsun mu?",
+    "rotateBody": "Eski anahtar hemen çalışmayı bırakır. Yeni değerleri Hevy'ye yapıştır.",
+    "remove": "Webhook'u kaldır",
+    "removeTitle": "Webhook anahtarı kaldırılsın mı?",
+    "removeBody": "Hevy'nin bir sonraki bildirimi reddedilir. Webhook'u Hevy'nin sitesinden de kaldır.",
+    "copyLabel": "{label} kopyala",
+    "copyFailed": "Kopyalanamadı. Metni seçip kendin kopyala."
+  },
+  "disconnect": {
+    "action": "Hevy bağlantısını kes",
+    "title": "Hevy bağlantısı kesilsin mi?",
+    "body": "Eşitleme hemen durur.",
+    "deletedTitle": "Burada silinir",
+    "deleted": "Önce Hevy anahtarın, ardından aktarılan antrenmanlar ve setleri, egzersiz bağlantıları, rutin eşleştirmesi ve Hevy'den gelen vücut ölçümleri.",
+    "staysHereTitle": "Burada kalır",
+    "staysHere": "Eşitlemenin senin için oluşturduğu egzersizler ve trainsync'te kaydettiğin her şey.",
+    "staysAtHevyTitle": "Hevy'de kalır",
+    "staysAtHevy": "Hevy hesabındaki her şey, trainsync'in gönderdiği rutinler de."
   }
 }
