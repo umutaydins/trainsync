@@ -21,7 +21,14 @@ from trainsync.integrations.hevy.errors import HevyCircuitOpen, HevyRateLimited,
 from trainsync.modules.body.repository import HevyDaysWritten
 from trainsync.modules.hevy.access import HevyAccess, HevyPausedError
 from trainsync.modules.hevy.apply import AppliedEvent
-from trainsync.modules.hevy.backfill import BACKFILL, SKIPPED, YIELDED, ImportRun, run_backfill
+from trainsync.modules.hevy.backfill import (
+    BACKFILL,
+    FINISHED,
+    SKIPPED,
+    YIELDED,
+    ImportRun,
+    run_backfill,
+)
 from trainsync.modules.hevy.body import BODY, BodyRead, day_values, read_body, store_body
 from trainsync.modules.hevy.incremental import (
     IMPORT_PENDING,
@@ -41,6 +48,7 @@ from trainsync.modules.hevy.routine_push import (
     PushRun,
     PushStoppedError,
     pushes_due,
+    queue_push,
     run_push,
 )
 from trainsync.modules.hevy.routine_push import (
@@ -231,6 +239,8 @@ async def hevy_backfill(ctx: dict[str, Any], user_id: int) -> str:
         HEVY_SYNC.labels(kind=BACKFILL, outcome=run.outcome).inc()
         if run.outcome == YIELDED:
             raise Retry(defer=YIELD_DEFER)
+        if run.outcome == FINISHED:  # once, at the end: the history is in (P9.17, Q9)
+            await queue_push(deps.queue, deps.sessionmaker, user_id, "backfill")
         return run.outcome
 
 
@@ -302,6 +312,9 @@ async def hevy_sync(ctx: dict[str, Any], user_id: int) -> str:
                 unchanged=run.applied[AppliedEvent.UNCHANGED],
                 stale=run.applied[AppliedEvent.STALE],
             )
+            if run.applied[AppliedEvent.UPDATED] + run.applied[AppliedEvent.DELETED] > 0:
+                # A workout changed: a suggestion may have (P9.17, Q9).
+                await queue_push(deps.queue, deps.sessionmaker, user_id, "sync")
         HEVY_SYNC.labels(kind=INCREMENTAL, outcome=run.outcome).inc()
         return run.outcome
 
@@ -489,6 +502,8 @@ async def hevy_reproject(ctx: dict[str, Any], user_id: int, template_id: str | N
             changed=done.changed,
         )
         HEVY_SYNC.labels(kind=REPROJECT, outcome="reprojected").inc()
+        if done.changed > 0:  # its sets changed: a suggestion may have (P9.17, Q9)
+            await queue_push(deps.queue, deps.sessionmaker, user_id, "reproject")
         return "reprojected"
 
 
@@ -624,6 +639,7 @@ def _pushed(user_id: int, run: PushRun) -> str:
             templates_taken=counts.templates_taken,
             left_out=counts.left_out,
             refused=counts.refused,
+            relinked=counts.relinked,
         )
     if run.rerun:
         log.info("hevy_routines_rerun", user_id=user_id)

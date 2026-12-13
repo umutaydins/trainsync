@@ -3,10 +3,13 @@
 
 Every writer of a Hevy workout takes its locks in one order: the user's connection first, held
 exclusively (`lock_live`), so one user's Hevy writers take turns and a disconnect waits (A39);
-the `workouts` row second (A7); what it reads of the stored copy it reads while it holds both.
-Last in its transaction the apply links the workout to its Strava strength twin, or drops a link
-that no longer holds (P9.15, `match.relink`). Nothing here calls Hevy, queues a job or sends a
-message: an imported history is not news (R6). `apply_updated` is public for P9.15's webhook
+then the user's program rows `FOR KEY SHARE` (`ProgramRepository.hold_shared`), so it takes turns
+with a program edit that removes a day (P9.17, A7); the `workouts` row next (A7); what it reads of
+the stored copy it reads while it holds them. A workout started from a routine of the user's
+mapping gets that program day and the version the routine was pushed with, once (P9.17, spec
+item 8). Last in its transaction the apply links the workout to its Strava strength twin, or drops
+a link that no longer holds (P9.15, `match.relink`). Nothing here calls Hevy, queues a job or
+sends a message: an imported history is not news (R6). `apply_updated` is public for P9.15's webhook
 (A8), and it names the workout it inserted, whose summary the webhook and the incremental sync
 queue (P9.15, R5); `apply_events` applies one read of the events feed, for the first import and
 the incremental sync.
@@ -33,9 +36,10 @@ from trainsync.modules.hevy.projection import (
     workout_client_id,
 )
 from trainsync.modules.hevy.repository import HevyConnectionRepository
+from trainsync.modules.hevy.routine_repository import HevyRoutineRepository
 from trainsync.modules.hevy.workout_repository import HevyWorkoutRepository, RawWorkout
 from trainsync.modules.training.models import WorkoutSource
-from trainsync.modules.training.repository import WorkoutRepository
+from trainsync.modules.training.repository import ProgramRepository, WorkoutRepository
 
 # The events paths (the first import, the incremental sync, the webhook) queue the template sync
 # for sets without a link this late, under its one job id: while it waits arq refuses that id, so
@@ -158,6 +162,7 @@ async def apply_updated(
     async with sessionmaker.begin() as session:
         if not await HevyConnectionRepository(session, user_id).lock_live():
             return NOT_LIVE
+        await ProgramRepository(session, user_id).hold_shared()  # before a workout row (A7)
         held, inserted = await WorkoutRepository(session, user_id).lock_imported(row)
         stored = await HevyWorkoutRepository(session, user_id).stored(workout.id)
         if stored is None or workout.updated_at >= stored.hevy_updated_at:
@@ -186,6 +191,7 @@ async def apply_deleted(
     async with sessionmaker.begin() as session:
         if not await HevyConnectionRepository(session, user_id).lock_live():
             return NOT_LIVE
+        await ProgramRepository(session, user_id).hold_shared()  # before a workout row (A7)
         raws = HevyWorkoutRepository(session, user_id)
         workouts = WorkoutRepository(session, user_id)
         found = await raws.stored(hevy_workout_id)
@@ -215,7 +221,8 @@ async def write_projection(
 ) -> Written:
     """Project the workout through the user's links and write the result into the held
     `workouts` row, its sets and its raw copy, each only where a value differs. The exercises of
-    `pending` links are made first, and only for templates with a set to store (A27)."""
+    `pending` links are made first, and only for templates with a set to store (A27). A workout
+    started from a routine of the user's mapping gets its day and version (`link_day`)."""
     link_repository = HevyExerciseLinkRepository(session, user_id)
     links = await link_repository.projection_links(
         {exercise.exercise_template_id for exercise in workout.exercises}
@@ -241,7 +248,26 @@ async def write_projection(
         skipped=projection.skipped,
     )
     changed = await HevyWorkoutRepository(session, user_id).put(stored, now) or changed
+    changed = await link_day(session, user_id, workout_id, workout.routine_id) or changed
     return Written(changed, projection.skipped, projection.unlinked)
+
+
+async def link_day(
+    session: AsyncSession, user_id: int, workout_id: int, routine_id: str | None
+) -> bool:
+    """The back-link (P9.17 spec item 8): a Hevy workout started from a routine the user's mapping
+    holds is that routine's program day, under the version it was pushed with. Set once, while
+    the workout has no day, and never moved by a later apply; a routine no longer mapped links
+    nothing. `True` when the row changed."""
+    if routine_id is None:
+        return False
+    found = await HevyRoutineRepository(session, user_id).day_of(routine_id)
+    if found is None:
+        return False
+    workouts = WorkoutRepository(session, user_id)
+    return await workouts.link_program_day(
+        workout_id, found.program_day_id, found.program_version_id
+    )
 
 
 def counted(applied: Applied, skipped: Mapping[SkipReason, int] | None = None) -> Applied:

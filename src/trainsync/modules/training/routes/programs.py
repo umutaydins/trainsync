@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Path, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from trainsync.core.deps import SessionmakerDep
+from trainsync.core.deps import JobQueueDep, SessionmakerDep, SettingsDep
 from trainsync.core.errors import UNAUTHORIZED, error
 from trainsync.modules.auth.dependencies import CurrentUser
 from trainsync.modules.training.models import ChangeSource, Program, ProgramDay, ProgramExercise
@@ -23,6 +23,7 @@ from trainsync.modules.training.program_snapshot import (
     SnapshotExercise,
 )
 from trainsync.modules.training.repository import ExerciseRepository, ProgramRepository, ProgramTree
+from trainsync.modules.training.routes.workout_common import queue_routine_push
 
 router = APIRouter(prefix="/v1/training", tags=["training"])
 
@@ -210,18 +211,26 @@ async def get_program(
 async def replace_program(
     principal: CurrentUser,
     sessionmaker: SessionmakerDep,
+    settings: SettingsDep,
+    queue: JobQueueDep,
     program_id: Annotated[int, Path(examples=[PROGRAM_ID_EXAMPLE])],
     body: ProgramIn,
 ) -> ProgramOut:
     async with sessionmaker.begin() as session:
         repo = ProgramRepository(session, principal.user_id)
-        if await repo.get(program_id) is None:
+        program = await repo.get(program_id)
+        if program is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "program not found")
         content = _content(body)
         await require_exercises(session, principal.user_id, content)
-        if await repo.change(program_id, content, source=ChangeSource.USER) is None:
+        written = await repo.change(program_id, content, source=ChangeSource.USER)
+        if written is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "program not found")  # deleted since
-        return await load_program(session, principal.user_id, program_id)
+        answer = await load_program(session, principal.user_id, program_id)
+    # After the commit: a new version of the active program changes its routines (P9.17).
+    if written.created and answer.active:
+        await queue_routine_push(queue, settings, principal.user_id)
+    return answer
 
 
 @router.delete(
@@ -253,6 +262,8 @@ async def delete_program(
 async def activate_program(
     principal: CurrentUser,
     sessionmaker: SessionmakerDep,
+    settings: SettingsDep,
+    queue: JobQueueDep,
     program_id: Annotated[int, Path(examples=[PROGRAM_ID_EXAMPLE])],
 ) -> ProgramOut:
     async with sessionmaker.begin() as session:
@@ -260,4 +271,7 @@ async def activate_program(
         if await repo.get(program_id) is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "program not found")
         await repo.activate(program_id)
-        return await load_program(session, principal.user_id, program_id)
+        answer = await load_program(session, principal.user_id, program_id)
+    # After the commit: the active program is what the routines carry (P9.17).
+    await queue_routine_push(queue, settings, principal.user_id)
+    return answer

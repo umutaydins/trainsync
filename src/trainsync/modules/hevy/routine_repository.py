@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from trainsync.modules.hevy.models import HevyConnection, HevyRoutine
 from trainsync.modules.hevy.pacing import WriteKind, decide_write
+from trainsync.modules.training.models import ProgramDay, ProgramVersion
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,6 +26,15 @@ class RoutineCounts:
     unmanaged: int
     errors: int  # rows with a `last_error`
     pushed_at: datetime | None  # the latest write of a routine at Hevy
+
+
+@dataclass(frozen=True, slots=True)
+class LinkedDay:
+    """The day a routine of the user's mapping stands for, and the version row of the program
+    version it was last pushed with: what a Hevy workout started from it is projected with."""
+
+    program_day_id: int
+    program_version_id: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +96,34 @@ class HevyRoutineRepository:
             )
             for row in found
         }
+
+    async def day_of(self, routine_id: str) -> LinkedDay | None:
+        """The user's day of this Hevy routine and the version row its row names; `None` for a
+        routine the user's mapping does not hold (another user's, one left unmanaged, or one not
+        stored yet)."""
+        row = (
+            await self._session.execute(
+                select(HevyRoutine.program_day_id, ProgramVersion.id)
+                .join(
+                    ProgramDay,
+                    and_(
+                        ProgramDay.id == HevyRoutine.program_day_id,
+                        ProgramDay.user_id == self._user_id,
+                    ),
+                )
+                .join(
+                    ProgramVersion,
+                    and_(
+                        ProgramVersion.program_id == ProgramDay.program_id,
+                        ProgramVersion.version == HevyRoutine.program_version,
+                    ),
+                )
+                .where(
+                    HevyRoutine.user_id == self._user_id, HevyRoutine.hevy_routine_id == routine_id
+                )
+            )
+        ).one_or_none()
+        return None if row is None else LinkedDay(row[0], row[1])
 
     async def remove_except(self, day_ids: Collection[int]) -> int:
         """Remove the rows of days outside `day_ids` (the active program's); their routines stay

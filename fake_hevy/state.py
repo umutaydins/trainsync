@@ -176,6 +176,7 @@ class FakeHevyState:
                 raise ValueError("workout id already exists")
             workout.created_at = workout.updated_at = now
             workout.description = change.description
+            workout.routine_id = change.routine_id
             account.workouts[workout.id] = workout
             account.deleted.pop(workout.id, None)
             return workout

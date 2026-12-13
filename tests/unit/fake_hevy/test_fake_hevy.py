@@ -132,6 +132,24 @@ async def test_control_add_edit_delete_show_in_the_feed(
     assert unknown.status_code == 404
 
 
+async def test_a_control_add_names_the_routine_the_workout_was_started_from(
+    fake_hevy_client: httpx.AsyncClient,
+) -> None:
+    """P9.17: a workout the user starts in the app from a routine carries its `routine_id`; one
+    added without it has none."""
+    body = {"action": "add", "routine_id": "a-routine-of-account-1"}
+    added = await fake_hevy_client.post("/_control/workouts", json=body)
+    assert added.status_code == 200, added.text
+    assert added.json()["workout"]["routine_id"] == "a-routine-of-account-1"
+    workout_id = added.json()["id"]
+    fetched = await fake_hevy_client.get(f"/v1/workouts/{workout_id}", headers=KEY_1)
+    assert fetched.status_code == 200
+    assert fetched.json()["routine_id"] == "a-routine-of-account-1"
+    free = await fake_hevy_client.post("/_control/workouts", json={"action": "add"})
+    assert free.status_code == 200, free.text
+    assert free.json()["workout"]["routine_id"] is None
+
+
 def test_seed_is_deterministic_and_has_every_set_kind(fake_clock: FakeClock) -> None:
     def seeded(seed: int) -> FakeHevyState:
         return FakeHevyState(FakeHevyConfig(rng_seed=seed), fake_clock)

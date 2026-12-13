@@ -15,7 +15,8 @@ goes back to `pending` until then). An outage or any other error is raised: the 
 `failed`, and the retry cron tries it again as it does a Strava event.
 
 A workout this apply inserted gets its summary queued (P9.15 spec item 6, R5); an edit, or a
-workout the sync brought first, gets none.
+workout the sync brought first, gets none. An apply that wrote queues the routine push while the
+user's push is on (P9.17, Q9).
 """
 
 from collections.abc import Awaitable, Callable, Mapping
@@ -29,6 +30,7 @@ from trainsync.integrations.hevy.models import Workout
 from trainsync.modules.hevy.access import HevyPausedError
 from trainsync.modules.hevy.apply import TEMPLATE_SYNC_DEFER, AppliedEvent, apply_updated
 from trainsync.modules.hevy.repository import HevyConnectionRepository
+from trainsync.modules.hevy.routine_push import queue_push
 from trainsync.modules.hevy.summary import WEBHOOK, queue_summary
 from trainsync.modules.hevy.tasks import HevyDeps
 
@@ -85,7 +87,10 @@ async def handle_webhook_event(
         await queue_summary(deps.queue, user_id, applied.inserted, WEBHOOK)
     if applied.unlinked:
         await deps.queue.enqueue_hevy_sync_templates(user_id, defer=TEMPLATE_SYNC_DEFER)
-    return (APPLIED if applied.event is AppliedEvent.UPDATED else UNCHANGED), None
+    if applied.event is not AppliedEvent.UPDATED:
+        return UNCHANGED, None
+    await queue_push(deps.queue, deps.sessionmaker, user_id, WEBHOOK)
+    return APPLIED, None
 
 
 def _ids(payload: Mapping[str, object]) -> tuple[int, str]:

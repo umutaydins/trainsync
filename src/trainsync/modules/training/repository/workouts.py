@@ -262,7 +262,8 @@ class WorkoutRepository:
 
     async def update_imported(self, workout_id: int, workout: ImportedWorkout) -> bool:
         """`started_at`, `ended_at`, `notes`, `source`, only where one differs; never
-        `program_day_id` or `strava_activity_id` (P9.17, P9.15). `True` when the row changed."""
+        `program_day_id` (`link_program_day` sets it once) or `strava_activity_id` (P9.15).
+        `True` when the row changed."""
         fields = _imported_fields(workout)
         del fields["client_id"]
         current = Workout.__table__.c
@@ -274,6 +275,21 @@ class WorkoutRepository:
                 or_(*(current[name].is_distinct_from(value) for name, value in fields.items())),
             )
             .values(**fields)
+            .returning(Workout.id)
+            .execution_options(synchronize_session=False)
+        )
+        return changed is not None
+
+    async def link_program_day(self, workout_id: int, program_day_id: int, version_id: int) -> bool:
+        """The program day and version of an imported workout, set once: only while it has no day,
+        as an app workout keeps the day and version it started with (ADR 0043). Only
+        `modules/hevy/apply.py` writes it, for a Hevy workout started from a routine trainsync
+        pushed (P9.17). A removed day clears it by its own `SET NULL`. `True` when the row
+        changed."""
+        changed = await self._session.scalar(
+            update(Workout)
+            .where(Workout.id == workout_id, self._mine(), Workout.program_day_id.is_(None))
+            .values(program_day_id=program_day_id, program_version_id=version_id)
             .returning(Workout.id)
             .execution_options(synchronize_session=False)
         )

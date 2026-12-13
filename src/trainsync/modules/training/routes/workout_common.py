@@ -1,12 +1,13 @@
-"""Shared by the workout and set routes: the 404 lookup, the read-only check of an imported
-workout and the best-effort coach event."""
+"""Shared by the workout, set and program routes: the 404 lookup, the read-only check of an
+imported workout, the best-effort coach event and the best-effort routine push."""
 
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from trainsync.core.errors import error
-from trainsync.core.jobs import CoachEvents
+from trainsync.core.jobs import CoachEvents, JobQueue
 from trainsync.core.logging import get_logger
+from trainsync.core.settings import Settings
 from trainsync.modules.training.models import Workout, WorkoutSource
 from trainsync.modules.training.repository import WorkoutRepository
 
@@ -48,3 +49,18 @@ async def coach_event(events: CoachEvents, job: str, object_id: int) -> None:
         await events.coach_event(job, object_id)
     except Exception as exc:
         log.warning("coach_event_not_queued", job=job, object_id=object_id, error=str(exc))
+
+
+async def queue_routine_push(queue: JobQueue, settings: Settings, user_id: int) -> None:
+    """After a write that changes what the user's Hevy routines carry (an activation, a new
+    version of the active program, a finished workout), queue the routine push by job name
+    (P9.17 spec item 6; `training` never imports `hevy`, ADR 0033). Nothing while
+    `HEVY_ENABLED` is false; whether the user's push is on is the job's to decide (A5). Best
+    effort: a queue problem is logged with the error's type, never its text, and never fails
+    the write it follows."""
+    if not settings.hevy_enabled:
+        return
+    try:
+        await queue.enqueue_hevy_push_routines(user_id)
+    except Exception as exc:
+        log.warning("hevy_push_not_queued", user_id=user_id, error=type(exc).__name__)

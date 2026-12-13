@@ -8,7 +8,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Body, HTTPException, Path, Query, Response, status
 
-from trainsync.core.deps import ClockDep, CoachEventsDep, SessionmakerDep, SettingsDep
+from trainsync.core.deps import ClockDep, CoachEventsDep, JobQueueDep, SessionmakerDep, SettingsDep
 from trainsync.core.errors import UNAUTHORIZED, error
 from trainsync.modules.activities.router import as_utc
 from trainsync.modules.auth.dependencies import CurrentUser
@@ -25,6 +25,7 @@ from trainsync.modules.training.routes.workout_common import (
     coach_event,
     get_or_404,
     get_writable_or_404,
+    queue_routine_push,
 )
 from trainsync.modules.training.schemas import decode_cursor, encode_cursor
 from trainsync.modules.training.workout_detail import (
@@ -185,6 +186,7 @@ async def finish_workout(
     settings: SettingsDep,
     clock: ClockDep,
     events: CoachEventsDep,
+    queue: JobQueueDep,
     workout_id: Annotated[int, Path(examples=[WORKOUT_ID_EXAMPLE])],
     body: Annotated[
         WorkoutFinish | None,
@@ -195,7 +197,8 @@ async def finish_workout(
     ended_at = as_utc(body.ended_at) or clock()
     async with sessionmaker.begin() as session:
         workout = await get_writable_or_404(session, principal.user_id, workout_id)
-        if workout.ended_at is None:
+        finished = workout.ended_at is None
+        if finished:
             if ended_at < workout.started_at:
                 raise HTTPException(
                     status.HTTP_400_BAD_REQUEST, "`ended_at` is before `started_at`"
@@ -208,6 +211,8 @@ async def finish_workout(
             session, principal.user_id, workout, progression_rules(settings)
         )
     await coach_event(events, "coach_workout_finished", detail.id)
+    if finished:  # its sets now count in the suggestions the routines carry (P9.17)
+        await queue_routine_push(queue, settings, principal.user_id)
     return detail
 
 

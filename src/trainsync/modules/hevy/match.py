@@ -10,8 +10,9 @@ nearest pair is linked first, so the nearer workout gets it and the other takes 
 none. Only Hevy workouts' links are written here; an app workout's link (the demo seed writes
 them) is never changed, and its activity counts as taken.
 
-Two writers keep the links, both under the user's connection held first (`lock_live`) and then
-the workout rows (ADR 0040, "One user's Hevy writers take turns"): the apply of a Hevy workout
+Two writers keep the links, both under the user's connection held first (`lock_live`), then the
+user's program rows `FOR KEY SHARE` (P9.17, A7) and then the workout rows (ADR 0040, "One user's
+Hevy writers take turns"): the apply of a Hevy workout
 relinks that workout last in its transaction (a new workout, an edited start, an activity deleted
 meanwhile, all decided by one rule; a deleted workout takes its link with it), and the job
 `hevy_match_activities`, which `sync` queues by name after it upserts a strength activity,
@@ -31,7 +32,7 @@ from trainsync.core.logging import get_logger
 from trainsync.modules.activities.models import STRENGTH_SPORT_TYPES, Activity
 from trainsync.modules.hevy.repository import HevyConnectionRepository
 from trainsync.modules.training.models import Workout, WorkoutSource
-from trainsync.modules.training.repository import WorkoutRepository
+from trainsync.modules.training.repository import ProgramRepository, WorkoutRepository
 
 log = get_logger(__name__)
 
@@ -80,11 +81,13 @@ async def match_activities(
     window: timedelta,
 ) -> int | None:
     """Relink the user's Hevy workouts that start within the window of one of these activities
-    or link to one of them, in one transaction: the connection first, then each workout row. The
-    links changed; `None` when the user has no live Hevy connection (nothing is written)."""
+    or link to one of them, in one transaction: the connection first, then the user's programs,
+    then each workout row. The links changed; `None` when the user has no live Hevy connection
+    (nothing is written)."""
     async with sessionmaker.begin() as session:
         if not await HevyConnectionRepository(session, user_id).lock_live():
             return None
+        await ProgramRepository(session, user_id).hold_shared()  # before a workout row (A7)
         found = await session.scalars(_near(user_id, strava_activity_ids, window))
         workouts = WorkoutRepository(session, user_id)
         held = [workout_id for workout_id in found if await workouts.lock(workout_id) is not None]

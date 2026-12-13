@@ -11,7 +11,7 @@ from trainsync.modules.body.models import MeasurementSource
 from trainsync.modules.body.repository import BodyMeasurementRepository
 from trainsync.modules.hevy.models import HevyApiKey, HevyConnection, HevyStatus
 from trainsync.modules.training.models import WorkoutSource
-from trainsync.modules.training.repository import WorkoutRepository
+from trainsync.modules.training.repository import ProgramRepository, WorkoutRepository
 
 # The `last_error` of a connection whose stored key Hevy refused: a fixed word, never Hevy's text.
 KEY_REFUSED = "invalid_key"
@@ -149,18 +149,24 @@ class HevyConnectionRepository:
         (P9.14), and the user's Hevy body measurements (P9.16). The exercises the links made stay
         the user's, and so do the workouts logged here and the body measurements of every other
         source (ADR 0040, "Leaving"). `False` when there is none: removed already, or connected
-        again, and then nothing is deleted."""
-        removed = await self._session.scalar(
-            delete(HevyConnection)
-            .where(
-                HevyConnection.user_id == self._user_id,
-                HevyConnection.status == HevyStatus.DISCONNECTING.value,
-            )
-            .returning(HevyConnection.user_id)
+        again, and then nothing is deleted.
+
+        The locks of every writer of the user's Hevy workouts, in their order: the connection
+        first (A39), then the user's program rows `FOR KEY SHARE` (P9.17, A7), and only then the
+        deletes. The connection's delete reaches the routine mapping (`hevy_routines`) by
+        cascade, and so does a program edit's delete of a day: held before the programs, those
+        rows would let the two wait for each other."""
+        mine = (
+            HevyConnection.user_id == self._user_id,
+            HevyConnection.status == HevyStatus.DISCONNECTING.value,
         )
-        if removed is None:
+        held = await self._session.scalar(
+            select(HevyConnection.user_id).where(*mine).with_for_update()
+        )
+        if held is None:
             return False
-        # The connection first, as every Hevy writer of the user takes it first (A39).
+        await ProgramRepository(self._session, self._user_id).hold_shared()
+        await self._session.execute(delete(HevyConnection).where(*mine))
         await WorkoutRepository(self._session, self._user_id).delete_from(WorkoutSource.HEVY)
         await BodyMeasurementRepository(self._session, self._user_id).delete_source(
             MeasurementSource.HEVY

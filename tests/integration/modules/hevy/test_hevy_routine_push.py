@@ -1,10 +1,11 @@
-"""The routine push against fake_hevy (P9.17, plan part 3; ADR 0040, "Routine push").
+"""The routine push against fake_hevy (P9.17, plan parts 3 and 4; ADR 0040, "Routine push").
 
 alice is on fake account 1 and bob on fake account 2; the job's clock is the fake's, so a marker
 and the `created_at` Hevy's list gives compare on one clock. A "kill" is a `BaseException` raised
 by the write right after a call, which no `except Exception` catches: the worker stopped between
 Hevy's answer and the commit of its result (R1)."""
 
+import uuid
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from datetime import timedelta
@@ -20,153 +21,58 @@ from sqlalchemy import event, select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from structlog.testing import capture_logs
 
-from fake_hevy.seed import FakeAccount
+from fake_hevy.seed import FakeExercise, FakeSet, FakeWorkout, template
 from fake_hevy.state import FakeHevyState, UnknownReferenceError
 from fake_strava.clock import FakeClock
-from tests.support.accounts import OWNER_ID, Account, signed_in
+from tests.support.accounts import Account, signed_in
 from tests.support.hevy import NOW
-from tests.support.hevy_connections import KEY_1, KEY_2, connect_hevy
-from tests.support.hevy_links import job_ctx, link_template, links_of
+from tests.support.hevy_connections import KEY_1, KEY_2, connect_hevy, queued
+from tests.support.hevy_links import NoQueue, job_ctx, link_template, links_of
+from tests.support.hevy_routines import (
+    PROGRAM,
+    PROGRAMS,
+    active_program,
+    connect_pushing,
+    exercise_ids,
+    fake_requests,
+    ours,
+    program_body,
+    program_of,
+    requests_between,
+    routine_rows,
+    routines_made,
+    switch_push,
+)
+from tests.support.hevy_workouts import hevy_workout_json, store_hevy_workout
 from trainsync.core.crypto import TokenCipher
 from trainsync.integrations.hevy.client import HevyClient
 from trainsync.integrations.hevy.errors import HevyCircuitOpen, HevyRateLimited, HevyUnavailable
+from trainsync.integrations.hevy.models import Workout
 from trainsync.modules.hevy import routine_push
 from trainsync.modules.hevy.access import HevyAccess
+from trainsync.modules.hevy.apply import AppliedEvent, apply_updated
 from trainsync.modules.hevy.link_repository import HevyExerciseLinkRepository
 from trainsync.modules.hevy.models import HevyConnection, HevyStatus, LinkOrigin
-from trainsync.modules.hevy.routine_repository import HevyRoutineRepository, RoutineRow
-from trainsync.modules.hevy.tasks import hevy_push_routines, schedule_hevy_routines
+from trainsync.modules.hevy.routine_repository import HevyRoutineRepository
+from trainsync.modules.hevy.tasks import (
+    HEVY_CTX_KEY,
+    hevy_backfill,
+    hevy_push_routines,
+    hevy_reproject,
+    hevy_sync,
+    schedule_hevy_routines,
+)
+from trainsync.modules.hevy.webhook import handle_webhook_event
 from trainsync.modules.training.models import Exercise, ProgramDay
-from trainsync.modules.training.repository import ExerciseRepository
 
-PROGRAMS = "/v1/training/programs"
-PROGRAM = "Strength Block"
 BENCH = "79D0BB3A"
 SQUAT = "D04AC939"
 LANDMINE = "Zercher Press"  # a custom exercise of alice's; fake_hevy seeds no such template
+W1 = "0d3c2b1a-0000-4000-8000-0000000000f1"  # a Hevy workout
 
 
 class _Killed(BaseException):
     """The worker stopped between Hevy's answer and the write of its result."""
-
-
-Days = list[tuple[str, list[str]]]
-
-
-async def _exercise_ids(sessionmaker: async_sessionmaker[AsyncSession]) -> dict[str, int]:
-    async with sessionmaker() as session:
-        repo = ExerciseRepository(session, OWNER_ID)  # built-ins: every user sees them
-        found = {slug: await repo.by_slug(slug) for slug in ("bench-press", "back-squat")}
-    return {slug: e.id for slug, e in found.items() if e is not None}
-
-
-async def _program(
-    api: httpx.AsyncClient,
-    sessionmaker: async_sessionmaker[AsyncSession],
-    days: Days,
-    name: str = PROGRAM,
-) -> list[int]:
-    """An active program of these days (exercises by slug, or a custom exercise's name); its day
-    ids by place."""
-    ids = await _exercise_ids(sessionmaker)
-    for _, exercises in days:
-        for slug in exercises:
-            if slug not in ids:
-                body = {"name": slug, "primary_muscle": "shoulders", "equipment": "barbell"}
-                made = await api.post("/v1/training/exercises", json=body)
-                assert made.status_code == 201, made.text
-                ids[slug] = made.json()["id"]
-    body = {
-        "name": name,
-        "goal": "strength",
-        "weeks": 8,
-        "days": [
-            {
-                "name": day,
-                "exercises": [
-                    {
-                        "exercise_id": ids[e],
-                        "sets": 3,
-                        "rep_min": 8,
-                        "rep_max": 12,
-                        "rest_seconds": 90,
-                        "start_weight_kg": 60,
-                    }
-                    for e in exercises
-                ],
-            }
-            for day, exercises in days
-        ],
-    }
-    created = await api.post(PROGRAMS, json=body)
-    assert created.status_code == 201, created.text
-    program_id = created.json()["id"]
-    assert (await api.post(f"{PROGRAMS}/{program_id}/activate")).status_code == 200
-    async with sessionmaker() as session:
-        found = await session.scalars(
-            select(ProgramDay.id)
-            .where(ProgramDay.program_id == program_id)
-            .order_by(ProgramDay.day_index)
-        )
-        return list(found)
-
-
-async def _connect(
-    sessionmaker: async_sessionmaker[AsyncSession],
-    cipher: TokenCipher,
-    user: Account,
-    key: str,
-    *,
-    push: bool = True,
-) -> None:
-    await connect_hevy(sessionmaker, cipher, user.id, hevy_user_id=f"hevy-{user.id}", key=key)
-    await _switch(sessionmaker, user.id, push)
-
-
-async def _switch(sessionmaker: async_sessionmaker[AsyncSession], user_id: int, on: bool) -> None:
-    async with sessionmaker.begin() as session:
-        await session.execute(
-            update(HevyConnection).where(HevyConnection.user_id == user_id).values(push_routines=on)
-        )
-
-
-async def _rows(sessionmaker: async_sessionmaker[AsyncSession], user_id: int) -> list[RoutineRow]:
-    async with sessionmaker() as session:
-        rows = await HevyRoutineRepository(session, user_id).rows()
-    return [rows[k] for k in sorted(rows)]
-
-
-async def _made(sessionmaker: async_sessionmaker[AsyncSession], user_id: int) -> int:
-    async with sessionmaker() as session:
-        found = await session.get(HevyConnection, user_id, populate_existing=True)
-        assert found is not None
-        return found.routines_created
-
-
-async def _requests(fake: httpx.AsyncClient) -> dict[str, dict[str, int]]:
-    """fake_hevy's answers by endpoint and status."""
-    stats: dict[str, dict[str, int]] = (await fake.get("/_control/stats")).json()["requests"]
-    return stats
-
-
-def _diff(
-    before: dict[str, dict[str, int]], after: dict[str, dict[str, int]]
-) -> dict[str, dict[str, int]]:
-    """The answers between two reads of the stats."""
-    found: dict[str, dict[str, int]] = {}
-    for endpoint, statuses in after.items():
-        for status, count in statuses.items():
-            new = count - before.get(endpoint, {}).get(status, 0)
-            if new:
-                found.setdefault(endpoint, {})[status] = new
-    return found
-
-
-def _ours(account: FakeAccount, title: str = PROGRAM) -> tuple[list[int], list[Any]]:
-    """The account's folders with this title, and the routines in them, as the fake keeps them."""
-    folders = [f.id for f in account.folders.values() if f.title == title]
-    routines = [r for r in account.routines.values() if r.folder_id in folders]
-    return folders, routines
 
 
 Run = Callable[[], Awaitable[str]]
@@ -203,16 +109,16 @@ async def test_the_first_push_makes_one_folder_and_one_routine_per_day(
     """Acceptance row 2: one folder titled with the program's name, a routine per day titled by
     the day with the note, each set with its rep range and the suggested weight (the start weight:
     no history yet); the rows hold Hevy's ids. bob's account gets none of it."""
-    await _connect(sessionmaker, cipher, alice, KEY_1)
-    await _connect(sessionmaker, cipher, bob, KEY_2)
+    await connect_pushing(sessionmaker, cipher, alice, KEY_1)
+    await connect_pushing(sessionmaker, cipher, bob, KEY_2)
     days = [("Upper A", ["bench-press"]), ("Lower A", ["back-squat"]), ("Upper B", ["bench-press"])]
     async with signed_in(app, alice) as api:
-        day_ids = await _program(api, sessionmaker, days)
+        day_ids = await active_program(api, sessionmaker, days)
     bob_before = len(fake_hevy.account_number(2).routines), len(fake_hevy.account_number(2).folders)
 
     assert await push(alice.id)() == "pushed"
 
-    folders, routines = _ours(fake_hevy.account_number(1))
+    folders, routines = ours(fake_hevy.account_number(1))
     assert len(folders) == 1
     by_title = {r.title: r for r in routines}
     assert list(by_title) == ["Upper A", "Lower A", "Upper B"]
@@ -225,16 +131,16 @@ async def test_the_first_push_makes_one_folder_and_one_routine_per_day(
         ("normal", 60.0, None, {"start": 8, "end": 12})
     ] * 3
     assert by_title["Lower A"].exercises[0]["exercise_template_id"] == SQUAT
-    rows = await _rows(sessionmaker, alice.id)
+    rows = await routine_rows(sessionmaker, alice.id)
     assert [r.program_day_id for r in rows] == day_ids
     assert [r.hevy_routine_id for r in rows] == [by_title[d].id for d, _ in days]
     assert {r.hevy_folder_id for r in rows} == {folders[0]}
     assert all(r.payload_hash is not None and len(r.payload_hash) == 32 for r in rows)
     assert {(r.program_version, r.create_sent_at, r.last_error) for r in rows} == {(1, None, None)}
-    assert await _made(sessionmaker, alice.id) == 3
+    assert await routines_made(sessionmaker, alice.id) == 3
     after = len(fake_hevy.account_number(2).routines), len(fake_hevy.account_number(2).folders)
     assert after == bob_before
-    assert await _rows(sessionmaker, bob.id) == []
+    assert await routine_rows(sessionmaker, bob.id) == []
 
 
 async def test_a_second_push_with_nothing_changed_makes_no_hevy_call(
@@ -246,16 +152,18 @@ async def test_a_second_push_with_nothing_changed_makes_no_hevy_call(
     alice: Account,
 ) -> None:
     """Acceptance row 2: the second run reads no list and writes nothing at Hevy."""
-    await _connect(sessionmaker, cipher, alice, KEY_1)
+    await connect_pushing(sessionmaker, cipher, alice, KEY_1)
     async with signed_in(app, alice) as api:
-        await _program(api, sessionmaker, [("Upper A", ["bench-press"]), ("Lower A", [LANDMINE])])
+        await active_program(
+            api, sessionmaker, [("Upper A", ["bench-press"]), ("Lower A", [LANDMINE])]
+        )
     assert await push(alice.id)() == "pushed"
-    before = await _requests(fake_hevy_client)
+    before = await fake_requests(fake_hevy_client)
 
     with capture_logs() as logs:
         assert await push(alice.id)() == "unchanged"
 
-    assert await _requests(fake_hevy_client) == before
+    assert await fake_requests(fake_hevy_client) == before
     (line,) = [e for e in logs if e["event"] == "hevy_routines_pushed"]
     assert (line["created"], line["updated"], line["unchanged"]) == (0, 0, 2)
 
@@ -273,45 +181,62 @@ async def test_with_push_off_nothing_is_ever_sent(
     monkeypatch: pytest.MonkeyPatch,
     alice: Account,
 ) -> None:
-    """Acceptance row 4b: with the switch off the job, run after an activation, an edit and the
-    daily cron, makes no request and writes no row; switched on, the next run makes them. The
-    switch is read again before each write: switched off after the folder, no routine is sent."""
-    await _connect(sessionmaker, cipher, alice, KEY_1, push=when == "after the folder")
+    """Acceptance row 4b: with the switch off, alice activates a program, edits it, reverts it,
+    finishes a workout of it and gets a Hevy workout applied, the daily cron runs, and the job
+    runs after each: no request for her key and no row; switched on, the next run makes them.
+    The switch is read again before each write: switched off after the folder, no routine is
+    sent."""
+    await connect_pushing(sessionmaker, cipher, alice, KEY_1, push=when == "after the folder")
+    before = await fake_requests(fake_hevy_client)
     async with signed_in(app, alice) as api:
-        day_ids = await _program(api, sessionmaker, [("Upper A", ["bench-press"])])
-        before = await _requests(fake_hevy_client)
+        day_ids = await active_program(api, sessionmaker, [("Upper A", ["bench-press"])])
         if when == "after the folder":
             store_folder = routine_push._store_folder
 
             async def then_off(*args: Any) -> None:
                 await store_folder(*args)  # committed: the switch goes off after it
-                await _switch(sessionmaker, alice.id, False)
+                await switch_push(sessionmaker, alice.id, False)
 
             monkeypatch.setattr(routine_push, "_store_folder", then_off)
             assert await push(alice.id)() == "off"
-            requests = _diff(before, await _requests(fake_hevy_client))
+            requests = requests_between(before, await fake_requests(fake_hevy_client))
             assert requests == {"POST /v1/routine_folders": {"201": 1}}
-            assert [r.hevy_routine_id for r in await _rows(sessionmaker, alice.id)] == [None]
+            assert [r.hevy_routine_id for r in await routine_rows(sessionmaker, alice.id)] == [None]
             return
         assert await push(alice.id)() == "off"
-    async with sessionmaker.begin() as session:  # an edit of the program
-        await session.execute(
-            text("UPDATE program_exercises SET sets = 4 WHERE program_day_id = :day"),
-            {"day": day_ids[0]},
-        )
+        program_id = await program_of(sessionmaker, day_ids[0])
+        ids = await exercise_ids(sessionmaker)
+        both = program_body(ids, [("Upper A", ["bench-press", "back-squat"])])
+        assert (await api.put(f"{PROGRAMS}/{program_id}", json=both)).status_code == 200
+        assert await push(alice.id)() == "off"
+        reverted = await api.post(f"{PROGRAMS}/{program_id}/revert", json={"version": 1})
+        assert reverted.status_code == 200, reverted.text
+        assert await push(alice.id)() == "off"
+        day = {"program_day_id": day_ids[0]}
+        started = await api.put(f"/v1/training/workouts/{uuid.uuid4()}", json=day)
+        assert started.status_code == 201, started.text
+        finish = f"/v1/training/workouts/{started.json()['id']}/finish"
+        assert (await api.post(finish, json={})).status_code == 200
+        assert await push(alice.id)() == "off"
+    await link_template(
+        sessionmaker, alice.id, BENCH, origin=LinkOrigin.BUILTIN, exercise_id=ids["bench-press"]
+    )
+    workout = Workout.model_validate(hevy_workout_json(W1, sets=3))
+    applied = await apply_updated(sessionmaker, alice.id, workout, NOW)
+    assert applied.event is AppliedEvent.UPDATED
     assert await push(alice.id)() == "off"
     fake_clock.set(fake_clock.now().replace(hour=alice.id % 24))
     queue = _Recording()
     ctx = job_ctx(sessionmaker, cipher, None, "cron", clock=fake_clock.now, queue=queue)  # type: ignore[arg-type]
     assert await schedule_hevy_routines(ctx) == 0
     assert queue.pushes == []
-    assert _diff(before, await _requests(fake_hevy_client)) == {}
-    assert await _rows(sessionmaker, alice.id) == []
+    assert requests_between(before, await fake_requests(fake_hevy_client)) == {}
+    assert await routine_rows(sessionmaker, alice.id) == []
 
-    await _switch(sessionmaker, alice.id, True)
+    await switch_push(sessionmaker, alice.id, True)
     assert await push(alice.id)() == "pushed"
-    assert [r.program_day_id for r in await _rows(sessionmaker, alice.id)] == day_ids
-    assert len(_ours(fake_hevy.account_number(1))[1]) == 1
+    assert [r.program_day_id for r in await routine_rows(sessionmaker, alice.id)] == day_ids
+    assert len(ours(fake_hevy.account_number(1))[1]) == 1
 
 
 class _Recording:
@@ -323,6 +248,183 @@ class _Recording:
         return True
 
 
+async def test_a_new_program_version_is_pushed_once(
+    app: FastAPI,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: TokenCipher,
+    fake_hevy: FakeHevyState,
+    fake_hevy_client: httpx.AsyncClient,
+    push: Callable[[int], Run],
+    alice: Account,
+    bob: Account,
+) -> None:
+    """Acceptance row 4a: alice's `PUT` that changes day 2 queues her push; the run sends one
+    `PUT`, day 2's, and stores the new version on all three rows; the same body again writes no
+    version and the next run sends nothing. bob's routines stay as they were."""
+    await connect_pushing(sessionmaker, cipher, alice, KEY_1)
+    await connect_pushing(sessionmaker, cipher, bob, KEY_2)
+    ids = await exercise_ids(sessionmaker)
+    async with signed_in(app, bob) as api:
+        await active_program(api, sessionmaker, [("Push", ["bench-press"])])
+    assert await push(bob.id)() == "pushed"
+    bobs = {r.id: (r.title, list(r.exercises)) for r in ours(fake_hevy.account_number(2))[1]}
+    days = [("Upper A", ["bench-press"]), ("Lower A", ["back-squat"]), ("Upper B", ["bench-press"])]
+    async with signed_in(app, alice) as api:
+        day_ids = await active_program(api, sessionmaker, days)
+        assert await push(alice.id)() == "pushed"
+        program_id = await program_of(sessionmaker, day_ids[0])
+        await _drop_queued(app)
+        before = await fake_requests(fake_hevy_client)
+        changed = [days[0], ("Lower A", ["back-squat", "bench-press"]), days[2]]
+        for _ in range(2):  # the second writes no version
+            edited = await api.put(f"{PROGRAMS}/{program_id}", json=program_body(ids, changed))
+            assert edited.status_code == 200, edited.text
+        assert edited.json()["version"] == 2
+    assert [job for job in await queued(app) if job[0] == "hevy_push_routines"] == [
+        ("hevy_push_routines", (alice.id,), f"hevy-push:{alice.id}")
+    ]
+
+    assert await push(alice.id)() == "pushed"
+
+    assert requests_between(before, await fake_requests(fake_hevy_client)) == {
+        "PUT /v1/routines/{routine_id}": {"200": 1}
+    }
+    rows = await routine_rows(sessionmaker, alice.id)
+    assert [r.program_version for r in rows] == [2, 2, 2]
+    lower = fake_hevy.account_number(1).routines[rows[1].hevy_routine_id or ""]
+    assert [e["exercise_template_id"] for e in lower.exercises] == [SQUAT, BENCH]
+    assert await push(alice.id)() == "unchanged"
+    assert requests_between(before, await fake_requests(fake_hevy_client)) == {
+        "PUT /v1/routines/{routine_id}": {"200": 1}
+    }
+    after = {r.id: (r.title, list(r.exercises)) for r in ours(fake_hevy.account_number(2))[1]}
+    assert after == bobs
+
+
+async def _drop_queued(app: FastAPI) -> None:
+    """Every queued job dropped: what the steps before the one under test queued."""
+    await app.state.job_queue.pool.flushdb()
+
+
+class _Pushes(NoQueue):
+    """Records the routine pushes and the summaries a Hevy job queues; any other job fails."""
+
+    def __init__(self) -> None:
+        self.pushes: list[int] = []
+        self.summaries: list[int] = []
+
+    async def enqueue_hevy_push_routines(self, user_id: int) -> bool:
+        self.pushes.append(user_id)
+        return True
+
+    async def enqueue_hevy_summary(self, workout_id: int) -> bool:
+        self.summaries.append(workout_id)
+        return True
+
+
+def _bench_workout(fake_clock: FakeClock, workout_id: str) -> FakeWorkout:
+    """3 sets of the bench press, ended an hour ago, saved a minute later."""
+    end = fake_clock.now() - timedelta(hours=1)
+    sets = [FakeSet(i, "normal", 60, 8) for i in range(3)]
+    return FakeWorkout(
+        id=workout_id,
+        title="Push",
+        start_time=end - timedelta(hours=1),
+        end_time=end,
+        created_at=end + timedelta(minutes=1),
+        updated_at=end + timedelta(minutes=1),
+        exercises=[FakeExercise(0, template(BENCH), sets)],
+    )
+
+
+@pytest.mark.parametrize("case", ["sync", "webhook", "backfill", "reproject"])
+async def test_the_hevy_jobs_queue_the_push_only_while_it_is_on(
+    case: str,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: TokenCipher,
+    hevy_client: HevyClient,
+    fake_hevy: FakeHevyState,
+    fake_clock: FakeClock,
+    alice: Account,
+    bob: Account,
+) -> None:
+    """Plan 4.1 (Q9): a Hevy run that wrote a workout queues the push by name, only while the
+    user's push is on: the incremental sync, the webhook, the first import at its end, a
+    re-projection that changed a workout. alice's push is on, bob's off; both runs write."""
+    bench = (await exercise_ids(sessionmaker))["bench-press"]
+    for user, number, on in ((alice, 1, True), (bob, 2, False)):
+        key = KEY_1 if number == 1 else KEY_2
+        await connect_pushing(sessionmaker, cipher, user, key, push=on)
+        await link_template(
+            sessionmaker, user.id, BENCH, origin=LinkOrigin.BUILTIN, exercise_id=bench
+        )
+        account = fake_hevy.account_number(number)
+        account.workouts = {W1: _bench_workout(fake_clock, W1)}
+        account.deleted.clear()
+        queue = _Pushes()
+        ctx = job_ctx(
+            sessionmaker,
+            cipher,
+            hevy_client,
+            f"{case}:{user.id}",
+            queue=queue,
+            clock=fake_clock.now,
+        )
+        with capture_logs() as logs:
+            assert (
+                await _run_writing(case, ctx, sessionmaker, user.id, fake_clock)
+                == {
+                    "sync": "synced",
+                    "webhook": "applied",
+                    "backfill": "finished",
+                    "reproject": "reprojected",
+                }[case]
+            )
+        lines = [e for e in logs if e["event"] == "hevy_push_queued"]
+        if on:
+            assert queue.pushes == [user.id]
+            assert lines == [
+                {
+                    "event": "hevy_push_queued",
+                    "log_level": "info",
+                    "user_id": user.id,
+                    "path": case,
+                    "push_enqueued": True,
+                }
+            ]
+        else:
+            assert (queue.pushes, lines) == ([], [])
+
+
+async def _run_writing(
+    case: str,
+    ctx: dict[str, Any],
+    sessionmaker: async_sessionmaker[AsyncSession],
+    user_id: int,
+    fake_clock: FakeClock,
+) -> str:
+    """The job of `case`, set up so that it writes the fake account's workout W1."""
+    if case == "backfill":
+        return await hevy_backfill(ctx, user_id)
+    if case == "webhook":
+        payload = {"user_id": user_id, "workout_id": W1}
+        outcome, _ = await handle_webhook_event(ctx[HEVY_CTX_KEY], payload, fake_clock.now())
+        return outcome
+    if case == "reproject":
+        # Stored before the bench was linked: its sets were skipped, the link brings them.
+        raw = hevy_workout_json(W1, sets=3)
+        await store_hevy_workout(sessionmaker, user_id, raw, skipped={"no_link": 3})
+        return await hevy_reproject(ctx, user_id, None)
+    async with sessionmaker.begin() as session:
+        started = fake_clock.now() - timedelta(hours=3)
+        await session.execute(
+            update(HevyConnection)
+            .where(HevyConnection.user_id == user_id)
+            .values(backfill_started_at=started, backfill_finished_at=started, events_since=started)
+        )
+    return await hevy_sync(ctx, user_id)
+
+
 async def test_the_cron_queues_the_hour_s_users_with_push_on(
     sessionmaker: async_sessionmaker[AsyncSession],
     cipher: TokenCipher,
@@ -332,8 +434,8 @@ async def test_the_cron_queues_the_hour_s_users_with_push_on(
 ) -> None:
     """The daily run: this hour's bucket (`user_id % 24`), push on and `active` only; nothing
     while Hevy is off; its line."""
-    await _connect(sessionmaker, cipher, alice, KEY_1)
-    await _connect(sessionmaker, cipher, bob, KEY_2, push=False)
+    await connect_pushing(sessionmaker, cipher, alice, KEY_1)
+    await connect_pushing(sessionmaker, cipher, bob, KEY_2, push=False)
     for user in (alice, bob):
         fake_clock.set(fake_clock.now().replace(hour=user.id % 24))
         queue = _Recording()
@@ -363,12 +465,12 @@ async def test_21_updates_in_one_window_send_20_and_the_last_waits(
     """Acceptance row 6, injected clock: a 7-day program, then three edits of every day at one
     clock time: 20 updates reach the fake, the 21st waits 5 minutes and a second (`limited`), and
     the fake answers no 429; once both clocks moved by that much, the 21st goes."""
-    await _connect(sessionmaker, cipher, alice, KEY_1)
+    await connect_pushing(sessionmaker, cipher, alice, KEY_1)
     days = [(f"Day {n}", ["bench-press"]) for n in range(1, 8)]
     async with signed_in(app, alice) as api:
-        day_ids = await _program(api, sessionmaker, days)
+        day_ids = await active_program(api, sessionmaker, days)
     assert await push(alice.id)() == "pushed"
-    before = await _requests(fake_hevy_client)
+    before = await fake_requests(fake_hevy_client)
 
     async def edit() -> None:
         async with sessionmaker.begin() as session:
@@ -389,13 +491,13 @@ async def test_21_updates_in_one_window_send_20_and_the_last_waits(
     assert limited.value.defer_score == 301_000
     (line,) = [e for e in logs if e["event"] == "hevy_routines_limited"]
     assert (line["log_level"], line["write"]) == ("info", "routine_update")
-    assert _diff(before, await _requests(fake_hevy_client)) == {
+    assert requests_between(before, await fake_requests(fake_hevy_client)) == {
         "PUT /v1/routines/{routine_id}": {"200": 20}
     }
 
     fake_clock.advance(301)
     assert await push(alice.id)() == "pushed"
-    assert _diff(before, await _requests(fake_hevy_client)) == {
+    assert requests_between(before, await fake_requests(fake_hevy_client)) == {
         "PUT /v1/routines/{routine_id}": {"200": 21}
     }
 
@@ -426,10 +528,10 @@ async def test_a_create_whose_result_was_not_stored_is_not_sent_again(
     lost after Hevy stored it); the next run settles it from Hevy's list, read once, and then two
     more runs back to back: one folder, one routine per day and one template at the fake, the
     rows hold the fake's ids, and each routine counts once. bob's account is untouched."""
-    await _connect(sessionmaker, cipher, alice, KEY_1)
-    await _connect(sessionmaker, cipher, bob, KEY_2)
+    await connect_pushing(sessionmaker, cipher, alice, KEY_1)
+    await connect_pushing(sessionmaker, cipher, bob, KEY_2)
     async with signed_in(app, alice) as api:
-        await _program(
+        await active_program(
             api, sessionmaker, [("Upper A", ["bench-press", LANDMINE]), ("Lower A", ["back-squat"])]
         )
     if case == "folder-killed":
@@ -450,7 +552,7 @@ async def test_a_create_whose_result_was_not_stored_is_not_sent_again(
     with pytest.raises(stopped):
         await push(alice.id)()
     monkeypatch.undo()
-    before = await _requests(fake_hevy_client)
+    before = await fake_requests(fake_hevy_client)
 
     assert await push(alice.id)() == "pushed"
 
@@ -460,7 +562,7 @@ async def test_a_create_whose_result_was_not_stored_is_not_sent_again(
         "template-killed": "GET /v1/exercise_templates",
         "routine-answer-lost": "GET /v1/routines",
     }[case]
-    requests = _diff(before, await _requests(fake_hevy_client))
+    requests = requests_between(before, await fake_requests(fake_hevy_client))
     assert requests[listed] == {"200": 1}
     # A routine taken from the list has no hash: trainsync's content is written into it at once.
     taken = {"routine-killed", "routine-answer-lost"}
@@ -468,14 +570,14 @@ async def test_a_create_whose_result_was_not_stored_is_not_sent_again(
     for _ in range(2):
         assert await push(alice.id)() == "unchanged"
     account = fake_hevy.account_number(1)
-    folders, routines = _ours(account)
+    folders, routines = ours(account)
     assert len(folders) == 1
     assert sorted(r.title for r in routines) == ["Lower A", "Upper A"]
     assert [t.title for t in account.templates.values()].count(LANDMINE) == 1
-    rows = await _rows(sessionmaker, alice.id)
+    rows = await routine_rows(sessionmaker, alice.id)
     assert {r.hevy_routine_id for r in rows} == {r.id for r in routines}
     assert {r.hevy_folder_id for r in rows} == set(folders)
-    assert await _made(sessionmaker, alice.id) == 2
+    assert await routines_made(sessionmaker, alice.id) == 2
     assert [t.title for t in fake_hevy.account_number(2).templates.values()].count(LANDMINE) == 0
     upper = next(r for r in routines if r.title == "Upper A")
     assert len(upper.exercises) == 2  # trainsync's content, also in a routine taken from the list
@@ -491,11 +593,11 @@ async def test_a_routine_deleted_in_hevy_is_made_again(
 ) -> None:
     """Q18: the update of a routine the user deleted in the app answers 404; the run makes it
     again and the row holds the new one; nothing counts as unmanaged."""
-    await _connect(sessionmaker, cipher, alice, KEY_1)
+    await connect_pushing(sessionmaker, cipher, alice, KEY_1)
     async with signed_in(app, alice) as api:
-        day_ids = await _program(api, sessionmaker, [("Upper A", ["bench-press"])])
+        day_ids = await active_program(api, sessionmaker, [("Upper A", ["bench-press"])])
         assert await push(alice.id)() == "pushed"
-        (row,) = await _rows(sessionmaker, alice.id)
+        (row,) = await routine_rows(sessionmaker, alice.id)
         assert row.hevy_routine_id is not None
         del fake_hevy.account_number(1).routines[row.hevy_routine_id]
         async with sessionmaker.begin() as session:
@@ -506,7 +608,7 @@ async def test_a_routine_deleted_in_hevy_is_made_again(
 
         assert await push(alice.id)() == "pushed"
 
-        (again,) = await _rows(sessionmaker, alice.id)
+        (again,) = await routine_rows(sessionmaker, alice.id)
         assert again.hevy_routine_id not in (None, row.hevy_routine_id)
         assert again.hevy_routine_id in fake_hevy.account_number(1).routines
         answer = (await api.get("/v1/me/hevy")).json()["routines"]
@@ -524,16 +626,16 @@ async def test_a_refused_payload_is_not_sent_again_until_it_changes(
     """Q19: alice linked the bench to a template the fake does not know: Hevy refuses the
     routine; the row keeps `hevy_refused:400` and the payload's hash, a warning names the status
     only; the same payload is not sent again, a changed one is."""
-    await _connect(sessionmaker, cipher, alice, KEY_1)
-    bench = (await _exercise_ids(sessionmaker))["bench-press"]
+    await connect_pushing(sessionmaker, cipher, alice, KEY_1)
+    bench = (await exercise_ids(sessionmaker))["bench-press"]
     await link_template(
         sessionmaker, alice.id, "NOT-AT-HEVY", origin=LinkOrigin.MANUAL, exercise_id=bench
     )
     async with signed_in(app, alice) as api:
-        day_ids = await _program(api, sessionmaker, [("Upper A", ["bench-press"])])
+        day_ids = await active_program(api, sessionmaker, [("Upper A", ["bench-press"])])
     with capture_logs() as logs:
         assert await push(alice.id)() == "pushed"
-    (row,) = await _rows(sessionmaker, alice.id)
+    (row,) = await routine_rows(sessionmaker, alice.id)
     assert (row.hevy_routine_id, row.last_error, row.create_sent_at) == (
         None,
         "hevy_refused:400",
@@ -548,9 +650,9 @@ async def test_a_refused_payload_is_not_sent_again_until_it_changes(
         "write": "routine_create",
         "status": 400,
     }
-    before = await _requests(fake_hevy_client)
+    before = await fake_requests(fake_hevy_client)
     assert await push(alice.id)() == "unchanged"
-    assert await _requests(fake_hevy_client) == before
+    assert await fake_requests(fake_hevy_client) == before
 
     async with sessionmaker.begin() as session:
         await session.execute(
@@ -558,7 +660,9 @@ async def test_a_refused_payload_is_not_sent_again_until_it_changes(
             {"day": day_ids[0]},
         )
     assert await push(alice.id)() == "pushed"
-    assert _diff(before, await _requests(fake_hevy_client)) == {"POST /v1/routines": {"400": 1}}
+    assert requests_between(before, await fake_requests(fake_hevy_client)) == {
+        "POST /v1/routines": {"400": 1}
+    }
 
 
 async def test_an_exercise_without_a_template_gets_one_linked_as_pushed(
@@ -573,10 +677,10 @@ async def test_an_exercise_without_a_template_gets_one_linked_as_pushed(
     """Spec item 4: alice's custom exercise gets one custom template at Hevy, by the reverse
     mapping, linked `pushed`; the routine holds it; a second run makes no template. bob's links
     and account are untouched."""
-    await _connect(sessionmaker, cipher, alice, KEY_1)
-    await _connect(sessionmaker, cipher, bob, KEY_2)
+    await connect_pushing(sessionmaker, cipher, alice, KEY_1)
+    await connect_pushing(sessionmaker, cipher, bob, KEY_2)
     async with signed_in(app, alice) as api:
-        await _program(api, sessionmaker, [("Upper A", [LANDMINE])])
+        await active_program(api, sessionmaker, [("Upper A", [LANDMINE])])
     assert await push(alice.id)() == "pushed"
     assert await push(alice.id)() == "unchanged"
 
@@ -586,7 +690,7 @@ async def test_an_exercise_without_a_template_gets_one_linked_as_pushed(
     ]
     links = await links_of(sessionmaker, alice.id)
     assert (links[made[0].id]["origin"], links[made[0].id]["hevy_title"]) == ("pushed", LANDMINE)
-    (routine,) = _ours(fake_hevy.account_number(1))[1]
+    (routine,) = ours(fake_hevy.account_number(1))[1]
     assert [e["exercise_template_id"] for e in routine.exercises] == [made[0].id]
     assert await links_of(sessionmaker, bob.id) == {}
 
@@ -603,14 +707,14 @@ async def test_a_template_hevy_refuses_leaves_its_exercise_out(
     """Spec item 4: the fake refuses the template; the routine goes out without the exercise,
     `last_error` names it, and a warning holds its id and the status. A day with nothing to send
     makes no routine (Q16)."""
-    await _connect(sessionmaker, cipher, alice, KEY_1)
+    await connect_pushing(sessionmaker, cipher, alice, KEY_1)
 
     def refuse(*_: Any, **__: Any) -> str:
         raise UnknownReferenceError("exercise_type")
 
     monkeypatch.setattr(fake_hevy, "create_template", refuse)
     async with signed_in(app, alice) as api:
-        await _program(
+        await active_program(
             api, sessionmaker, [("Upper A", ["bench-press", LANDMINE]), ("Extra", [LANDMINE])]
         )
     async with sessionmaker() as session:
@@ -620,10 +724,10 @@ async def test_a_template_hevy_refuses_leaves_its_exercise_out(
     with capture_logs() as logs:
         assert await push(alice.id)() == "pushed"
 
-    upper, extra = await _rows(sessionmaker, alice.id)
+    upper, extra = await routine_rows(sessionmaker, alice.id)
     assert upper.last_error == f"template_failed:{custom}"
     assert (extra.hevy_routine_id, extra.last_error) == (None, "no_exercises")
-    (routine,) = _ours(fake_hevy.account_number(1))[1]
+    (routine,) = ours(fake_hevy.account_number(1))[1]
     assert [e["exercise_template_id"] for e in routine.exercises] == [BENCH]
     (warning,) = [e for e in logs if e["event"] == "hevy_template_refused"]
     assert (warning["log_level"], warning["exercise_id"], warning["status"]) == (
@@ -643,19 +747,21 @@ async def test_another_program_activated_leaves_the_routines_unmanaged(
 ) -> None:
     """Spec item 7: the run removes the rows of the old program's days (their routines stay in
     Hevy) and makes a new folder and routines; `GET /v1/me/hevy` counts the old ones unmanaged."""
-    await _connect(sessionmaker, cipher, alice, KEY_1)
+    await connect_pushing(sessionmaker, cipher, alice, KEY_1)
     async with signed_in(app, alice) as api:
-        await _program(
+        await active_program(
             api, sessionmaker, [("Upper A", ["bench-press"]), ("Lower A", ["back-squat"])]
         )
         assert await push(alice.id)() == "pushed"
-        new_days = await _program(api, sessionmaker, [("Full", ["bench-press"])], name="Phase 2")
+        new_days = await active_program(
+            api, sessionmaker, [("Full", ["bench-press"])], name="Phase 2"
+        )
         with capture_logs() as logs:
             assert await push(alice.id)() == "pushed"
         counts = (await api.get("/v1/me/hevy")).json()["routines"]
-    assert [r.program_day_id for r in await _rows(sessionmaker, alice.id)] == new_days
-    assert len(_ours(fake_hevy.account_number(1))[1]) == 2  # the old ones stay
-    assert len(_ours(fake_hevy.account_number(1), "Phase 2")[1]) == 1
+    assert [r.program_day_id for r in await routine_rows(sessionmaker, alice.id)] == new_days
+    assert len(ours(fake_hevy.account_number(1))[1]) == 2  # the old ones stay
+    assert len(ours(fake_hevy.account_number(1), "Phase 2")[1]) == 1
     assert (counts["managed"], counts["unmanaged"]) == (1, 2)
     (line,) = [e for e in logs if e["event"] == "hevy_routines_pushed"]
     assert (line["removed"], line["folder"], line["created"]) == (2, "created", 1)
@@ -673,12 +779,12 @@ async def test_a_day_removed_leaves_its_routine_unmanaged(
 ) -> None:
     """Spec item 7: an edit that removes a day removes its row by cascade; its routine stays in
     Hevy and counts as unmanaged; the run after it writes no other routine. bob's counts stay."""
-    await _connect(sessionmaker, cipher, alice, KEY_1)
-    await _connect(sessionmaker, cipher, bob, KEY_2)
-    ids = await _exercise_ids(sessionmaker)
+    await connect_pushing(sessionmaker, cipher, alice, KEY_1)
+    await connect_pushing(sessionmaker, cipher, bob, KEY_2)
+    ids = await exercise_ids(sessionmaker)
     days = [("Upper A", ["bench-press"]), ("Lower A", ["back-squat"]), ("Upper B", ["bench-press"])]
     async with signed_in(app, alice) as api:
-        day_ids = await _program(api, sessionmaker, days)
+        day_ids = await active_program(api, sessionmaker, days)
         assert await push(alice.id)() == "pushed"
         async with sessionmaker() as session:
             program_id = await session.scalar(
@@ -703,12 +809,12 @@ async def test_a_day_removed_leaves_its_routine_unmanaged(
         edited = await api.put(f"{PROGRAMS}/{program_id}", json=body)
         assert edited.status_code == 200, edited.text
         counts = (await api.get("/v1/me/hevy")).json()["routines"]
-        before = await _requests(fake_hevy_client)
+        before = await fake_requests(fake_hevy_client)
         assert await push(alice.id)() == "unchanged"
     assert (counts["managed"], counts["unmanaged"]) == (2, 1)
-    assert await _requests(fake_hevy_client) == before
-    assert [r.program_day_id for r in await _rows(sessionmaker, alice.id)] == day_ids[:2]
-    assert len(_ours(fake_hevy.account_number(1))[1]) == 3  # the removed day's stays in Hevy
+    assert await fake_requests(fake_hevy_client) == before
+    assert [r.program_day_id for r in await routine_rows(sessionmaker, alice.id)] == day_ids[:2]
+    assert len(ours(fake_hevy.account_number(1))[1]) == 3  # the removed day's stays in Hevy
     async with signed_in(app, bob) as api:
         theirs = (await api.get("/v1/me/hevy")).json()["routines"]
     assert (theirs["managed"], theirs["unmanaged"]) == (0, 0)
@@ -725,9 +831,9 @@ async def test_a_change_during_a_run_runs_it_again(
 ) -> None:
     """A6 (Q11): a program edit committed while the run writes moves alice's data version; the
     job asks for a `Retry` in 5 seconds (`rerun`), and the next run sends the change."""
-    await _connect(sessionmaker, cipher, alice, KEY_1)
+    await connect_pushing(sessionmaker, cipher, alice, KEY_1)
     async with signed_in(app, alice) as api:
-        day_ids = await _program(api, sessionmaker, [("Upper A", ["bench-press"])])
+        day_ids = await active_program(api, sessionmaker, [("Upper A", ["bench-press"])])
     store_created = HevyRoutineRepository.store_created
 
     async def then_edit(self: HevyRoutineRepository, *args: Any) -> None:
@@ -746,7 +852,7 @@ async def test_a_change_during_a_run_runs_it_again(
     monkeypatch.undo()
 
     assert await push(alice.id)() == "pushed"
-    (routine,) = _ours(fake_hevy.account_number(1))[1]
+    (routine,) = ours(fake_hevy.account_number(1))[1]
     assert len(routine.exercises[0]["sets"]) == 5
 
 
@@ -759,9 +865,9 @@ async def test_the_lines_hold_counts_and_no_title(
 ) -> None:
     """The run's line: its level, event and every field by name; no title, name, note or weight
     in any line of the run."""
-    await _connect(sessionmaker, cipher, alice, KEY_1)
+    await connect_pushing(sessionmaker, cipher, alice, KEY_1)
     async with signed_in(app, alice) as api:
-        await _program(api, sessionmaker, [("Upper A", ["bench-press", LANDMINE])])
+        await active_program(api, sessionmaker, [("Upper A", ["bench-press", LANDMINE])])
     with capture_logs() as logs:
         assert await push(alice.id)() == "pushed"
     (line,) = [e for e in logs if e["event"] == "hevy_routines_pushed"]
@@ -783,6 +889,7 @@ async def test_the_lines_hold_counts_and_no_title(
         "templates_taken": 0,
         "left_out": 0,
         "refused": 0,
+        "relinked": 0,
     }
     words = (PROGRAM, "Upper A", LANDMINE, "Managed by trainsync", "60")
     for entry in logs:
@@ -801,9 +908,9 @@ async def test_a_disconnect_between_the_read_and_the_write_writes_nothing(
 ) -> None:
     """A disconnect after the read: the run's first write finds no live connection (`lock_live`),
     ends `skipped`, writes no row and sends nothing."""
-    await _connect(sessionmaker, cipher, alice, KEY_1)
+    await connect_pushing(sessionmaker, cipher, alice, KEY_1)
     async with signed_in(app, alice) as api:
-        await _program(api, sessionmaker, [("Upper A", ["bench-press"])])
+        await active_program(api, sessionmaker, [("Upper A", ["bench-press"])])
 
         async def then_disconnect(*args: Any, **kwargs: Any) -> Any:
             plan = await read_plan(*args, **kwargs)
@@ -813,10 +920,10 @@ async def test_a_disconnect_between_the_read_and_the_write_writes_nothing(
 
         read_plan = routine_push.read_plan
         monkeypatch.setattr(routine_push, "read_plan", then_disconnect)
-        before = await _requests(fake_hevy_client)
+        before = await fake_requests(fake_hevy_client)
         assert await push(alice.id)() == "skipped"
-    assert await _requests(fake_hevy_client) == before
-    assert await _rows(sessionmaker, alice.id) == []
+    assert await fake_requests(fake_hevy_client) == before
+    assert await routine_rows(sessionmaker, alice.id) == []
 
 
 # ---------------------------------------------------------------------------------- outcomes
@@ -862,9 +969,9 @@ async def test_a_rate_limit_or_the_open_breaker_defers_and_an_outage_waits_a_min
     """Plan, "Pacing": the job defers as the other Hevy jobs do (until the window or the breaker
     opens, a second later; a minute after an outage), its line and one count. The rows written
     before the call stay with the folder's marker; the next run settles it and makes one folder."""
-    await _connect(sessionmaker, cipher, alice, KEY_1)
+    await connect_pushing(sessionmaker, cipher, alice, KEY_1)
     async with signed_in(app, alice) as api:
-        day_ids = await _program(api, sessionmaker, [("Upper A", ["bench-press"])])
+        day_ids = await active_program(api, sessionmaker, [("Upper A", ["bench-press"])])
     deferred = _runs("deferred")
     ctx = job_ctx(
         sessionmaker, cipher, hevy_client, f"hevy-push:{alice.id}", access=_Failing(error)
@@ -881,10 +988,10 @@ async def test_a_rate_limit_or_the_open_breaker_defers_and_an_outage_waits_a_min
         "error": type(error).__name__,
         "resume_at": (NOW + defer).isoformat(),
     }
-    (row,) = await _rows(sessionmaker, alice.id)
+    (row,) = await routine_rows(sessionmaker, alice.id)
     assert (row.program_day_id, row.hevy_folder_id, row.create_sent_at) == (day_ids[0], None, NOW)
     assert await push(alice.id)() == "pushed"
-    assert len(_ours(fake_hevy.account_number(1))[0]) == 1
+    assert len(ours(fake_hevy.account_number(1))[0]) == 1
 
 
 @pytest.mark.parametrize(
@@ -919,13 +1026,13 @@ async def test_paused_without_a_working_key_and_skipped_without_a_connection(
             key=KEY_1,
             status=status.get(case, HevyStatus.ACTIVE),
         )
-        await _switch(sessionmaker, alice.id, True)
-    await _connect(sessionmaker, cipher, bob, KEY_2)
+        await switch_push(sessionmaker, alice.id, True)
+    await connect_pushing(sessionmaker, cipher, bob, KEY_2)
     async with signed_in(app, alice) as api:
-        await _program(api, sessionmaker, [("Upper A", ["bench-press"])])
+        await active_program(api, sessionmaker, [("Upper A", ["bench-press"])])
     async with signed_in(app, bob) as api:
-        await _program(api, sessionmaker, [("Lower A", ["back-squat"])])
-    before = await _requests(fake_hevy_client)
+        await active_program(api, sessionmaker, [("Lower A", ["back-squat"])])
+    before = await fake_requests(fake_hevy_client)
     runs = _runs(outcome)
     ctx = job_ctx(
         sessionmaker, cipher, hevy_client, f"hevy-push:{alice.id}", enabled=case != "hevy off"
@@ -933,8 +1040,8 @@ async def test_paused_without_a_working_key_and_skipped_without_a_connection(
     with capture_logs() as logs:
         assert await hevy_push_routines(ctx, alice.id) == outcome
 
-    assert await _requests(fake_hevy_client) == before
-    assert await _rows(sessionmaker, alice.id) == []
+    assert await fake_requests(fake_hevy_client) == before
+    assert await routine_rows(sessionmaker, alice.id) == []
     assert _runs(outcome) - runs == 1
     (line,) = [e for e in logs if e["event"] == "hevy_routines_paused"]
     assert {k: v for k, v in line.items() if k != "event"} == {
@@ -954,9 +1061,9 @@ async def test_an_unexpected_error_fails_the_run_and_is_counted(
     alice: Account,
 ) -> None:
     """Anything else is raised for arq to log, and counted once as `error`."""
-    await _connect(sessionmaker, cipher, alice, KEY_1)
+    await connect_pushing(sessionmaker, cipher, alice, KEY_1)
     async with signed_in(app, alice) as api:
-        await _program(api, sessionmaker, [("Upper A", ["bench-press"])])
+        await active_program(api, sessionmaker, [("Upper A", ["bench-press"])])
     errors = _runs("error")
     ctx = job_ctx(
         sessionmaker,
@@ -1010,12 +1117,14 @@ async def test_every_write_of_the_push_takes_the_user_s_connection_first(
     """R3 and ADR 0040, "One user's Hevy writers take turns": every transaction of the push that
     writes (the rows, the pacing log, a marker, the folder, the template's link, a routine's
     result) holds alice's connection `FOR NO KEY UPDATE` by its first statement."""
-    await _connect(sessionmaker, cipher, alice, KEY_1)
+    await connect_pushing(sessionmaker, cipher, alice, KEY_1)
     async with signed_in(app, alice) as api:
-        old_days = await _program(api, sessionmaker, [("Lower A", ["back-squat"])], name="Old")
+        old_days = await active_program(
+            api, sessionmaker, [("Lower A", ["back-squat"])], name="Old"
+        )
         async with sessionmaker.begin() as session:  # a row the run removes: another program's
             await HevyRoutineRepository(session, alice.id).insert_missing(old_days, 1, None)
-        await _program(api, sessionmaker, [("Upper A", ["bench-press", LANDMINE])])
+        await active_program(api, sessionmaker, [("Upper A", ["bench-press", LANDMINE])])
     with _transactions(engine) as transactions:
         assert await push(alice.id)() == "pushed"
 

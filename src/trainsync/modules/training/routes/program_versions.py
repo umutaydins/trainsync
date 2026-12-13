@@ -5,7 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Query, status
 
-from trainsync.core.deps import SessionmakerDep
+from trainsync.core.deps import JobQueueDep, SessionmakerDep, SettingsDep
 from trainsync.core.errors import UNAUTHORIZED, error
 from trainsync.modules.auth.dependencies import CurrentUser
 from trainsync.modules.training.models import ChangeSource, Program
@@ -29,6 +29,7 @@ from trainsync.modules.training.routes.programs import (
     load_program,
     require_exercises,
 )
+from trainsync.modules.training.routes.workout_common import queue_routine_push
 from trainsync.modules.training.schemas import ExerciseOut
 
 router = APIRouter(prefix="/v1/training", tags=["training"])
@@ -155,6 +156,8 @@ async def diff_program_versions(
 async def revert_program(
     principal: CurrentUser,
     sessionmaker: SessionmakerDep,
+    settings: SettingsDep,
+    queue: JobQueueDep,
     program_id: ProgramId,
     body: RevertIn,
 ) -> ProgramOut:
@@ -175,4 +178,8 @@ async def revert_program(
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "version has no days") from None
         if written is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "program not found")  # deleted since
-        return await load_program(session, principal.user_id, program_id)
+        answer = await load_program(session, principal.user_id, program_id)
+    # After the commit: a new version of the active program changes its routines (P9.17).
+    if written.created and answer.active:
+        await queue_routine_push(queue, settings, principal.user_id)
+    return answer

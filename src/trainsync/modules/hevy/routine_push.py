@@ -19,7 +19,15 @@ One run reads, then writes in short transactions, and never holds a session whil
 6. Each day's routine: made once (a marker as the folder's), or written again only when the hash
    of its payload changed. A routine the user deleted in Hevy is made again; a payload Hevy
    refused is not sent again until it changes.
-7. The user's data version read again: when it moved during the run, the job runs again.
+7. The back-link of earlier workouts: when the run stored a routine id it did not have, the
+   user's Hevy workouts started from it are re-projected (`reproject_these`), so a workout
+   imported before its routine's id was stored gets its day (spec item 8).
+8. The user's data version read again: when it moved during the run, the job runs again; a run
+   whose step 7 changed a workout moved it itself and runs once more, without a Hevy call.
+
+The mapping rows name program days, so the transaction that inserts them holds the user's program
+rows `FOR KEY SHARE` after the connection, as every writer of the user's Hevy workouts does (A7).
+`queue_push` is how a Hevy run that wrote workouts queues the push by name, only while it is on.
 
 Before each folder create, routine create and routine update, one transaction takes the user's
 connection, reads the switch again (off: nothing more is sent) and logs the write in the sliding
@@ -38,6 +46,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from trainsync.core.clock import Clock
+from trainsync.core.jobs import JobQueue
 from trainsync.core.logging import get_logger
 from trainsync.integrations.hevy.client import HevyClient
 from trainsync.integrations.hevy.errors import (
@@ -60,6 +69,7 @@ from trainsync.modules.hevy.link_repository import HevyExerciseLinkRepository
 from trainsync.modules.hevy.models import HevyConnection, HevyStatus
 from trainsync.modules.hevy.pacing import WriteKind
 from trainsync.modules.hevy.repository import HevyConnectionRepository
+from trainsync.modules.hevy.reproject import reproject_these
 from trainsync.modules.hevy.routine_repository import HevyRoutineRepository, RoutineRow, Written
 from trainsync.modules.hevy.routines import (
     RoutineDay,
@@ -69,6 +79,7 @@ from trainsync.modules.hevy.routines import (
     routine_payload,
 )
 from trainsync.modules.hevy.templates import HOURS_PER_DAY, read_templates
+from trainsync.modules.hevy.workout_repository import HevyWorkoutRepository
 from trainsync.modules.stats.models import UserDataVersion
 from trainsync.modules.training.models import Workout
 from trainsync.modules.training.progression import Rules
@@ -125,6 +136,7 @@ class PushCounts:
     templates_taken: int = 0
     left_out: int = 0
     refused: int = 0
+    relinked: int = 0  # Hevy workouts that got their day from a routine id this run stored
 
     @property
     def wrote(self) -> bool:
@@ -183,6 +195,7 @@ class _Run:
     routines: list[Routine] | None = None
     made: dict[int, str] = field(default_factory=dict)  # exercise id -> template id of this run
     failed: set[int] = field(default_factory=set)  # exercises whose template Hevy refused
+    stored: list[str] = field(default_factory=list)  # routine ids this run stored, made or taken
 
     @property
     def folder_id(self) -> int | None:
@@ -227,6 +240,7 @@ async def run_push(deps: PushDeps, user_id: int) -> PushRun:
         folder_id = await _folder(run)
         for planned in plan.days:
             await _day(run, folder_id, planned)
+        await _back_link(run)
     rerun = await _data_version(deps.sessionmaker, user_id) != plan.data_version
     outcome = PUSHED if counts.wrote else UNCHANGED
     return PushRun(outcome, counts, plan.program_id, plan.version, len(plan.days), rerun=rerun)
@@ -317,11 +331,17 @@ async def _write[T](
     sessionmaker: async_sessionmaker[AsyncSession],
     user_id: int,
     action: Callable[[HevyRoutineRepository], Awaitable[T]],
+    *,
+    hold_programs: bool = False,
 ) -> T:
-    """One transaction of the push: the user's connection first (`lock_live`), then `action`."""
+    """One transaction of the push: the user's connection first (`lock_live`), then with
+    `hold_programs` the user's program rows `FOR KEY SHARE` (A7: before a row that names a day),
+    then `action`."""
     async with sessionmaker.begin() as session:
         if not await HevyConnectionRepository(session, user_id).lock_live():
             raise PushStoppedError(SKIPPED)
+        if hold_programs:
+            await ProgramRepository(session, user_id).hold_shared()
         return await action(HevyRoutineRepository(session, user_id))
 
 
@@ -372,7 +392,7 @@ async def _rows(run: _Run) -> None:
         await routines.insert_missing(missing, plan.version, folder_id)
         await routines.set_version(stale, plan.version)
 
-    await _write(run.sessionmaker, run.user_id, action)
+    await _write(run.sessionmaker, run.user_id, action, hold_programs=True)
     for day_id in missing:
         run.rows[day_id] = RoutineRow(day_id, None, None, plan.version, None, None, None)
     for day_id in stale:
@@ -559,6 +579,7 @@ async def _day(run: _Run, folder_id: int, planned: PlannedDay) -> None:
             run.rows[day_id] = replace(
                 row, hevy_routine_id=taken, create_sent_at=None, payload_hash=None
             )
+            run.stored.append(taken)
             run.counts.taken += 1
         else:
             await _write(run.sessionmaker, run.user_id, lambda r: r.clear_marks([day_id]))
@@ -597,6 +618,7 @@ async def _make_routine(run: _Run, day_id: int, folder_id: int, payload: Routine
         create_sent_at=None,
         payload_hash=written.payload_hash,
     )
+    run.stored.append(routine.id)
     run.counts.created += 1
 
 
@@ -703,6 +725,46 @@ def _marker(rows: Iterable[RoutineRow]) -> datetime | None:
 def _made_after(created_at: datetime | None, marker: datetime) -> bool:
     """An answer without `created_at` matches without the bound."""
     return created_at is None or created_at >= marker - SETTLE_SKEW
+
+
+# ------------------------------------------------------------------------------------- step 7
+
+
+async def _back_link(run: _Run) -> None:
+    """The user's Hevy workouts started from a routine whose id this run stored, re-projected in
+    the re-projection's own transactions and locks, so each gets its day (`apply.link_day`). A
+    routine just made names no workout yet; one taken from Hevy's list can."""
+    if not run.stored:
+        return
+    async with run.sessionmaker() as session:
+        targets = await HevyWorkoutRepository(session, run.user_id).for_routines(run.stored)
+    if not targets:
+        return
+    done = await reproject_these(run.sessionmaker, run.user_id, targets, run.clock())
+    if done is None:
+        raise PushStoppedError(SKIPPED)
+    run.counts.relinked = done.changed
+
+
+# ------------------------------------------------------------------------------- the triggers
+
+
+async def queue_push(
+    queue: JobQueue, sessionmaker: async_sessionmaker[AsyncSession], user_id: int, path: str
+) -> bool:
+    """Queue the user's push by name after a Hevy run that wrote workouts (`path`: `sync`,
+    `webhook`, `backfill`, `reproject`; Q9 of docs/log/P9.17-brief.md), only while the user's
+    push is on: off, nothing is queued and nothing logged. `push_enqueued` is false while a push
+    is queued, deferred or running: that one reads the change."""
+    async with sessionmaker() as session:
+        on = await session.scalar(
+            select(HevyConnection.push_routines).where(HevyConnection.user_id == user_id)
+        )
+    if not on:
+        return False
+    enqueued = await queue.enqueue_hevy_push_routines(user_id)
+    log.info("hevy_push_queued", user_id=user_id, path=path, push_enqueued=enqueued)
+    return enqueued
 
 
 # --------------------------------------------------------------------------------- the cron

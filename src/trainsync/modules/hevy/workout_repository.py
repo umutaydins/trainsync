@@ -6,7 +6,7 @@ reason. The rows of `workouts` and `workout_sets` are written through `training`
 `WorkoutRepository`.
 """
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -110,6 +110,19 @@ class HevyWorkoutRepository:
         if template_id is not None:
             uses = {"exercises": [{"exercise_template_id": template_id}]}
             stmt = stmt.where(HevyWorkout.raw.contains(uses))
+        return [(hevy_id, workout_id) for hevy_id, workout_id in await self._session.execute(stmt)]
+
+    async def for_routines(self, routine_ids: Collection[str]) -> list[tuple[str, int]]:
+        """(Hevy id, workout id) of the user's Hevy workouts started from one of these routines
+        (their raw copy's `routine_id`), in workout id order: the workouts a routine id the push
+        has just stored gives a day to (P9.17)."""
+        if not routine_ids:
+            return []
+        stmt = (
+            select(HevyWorkout.hevy_workout_id, HevyWorkout.workout_id)
+            .where(self._mine(), HevyWorkout.raw["routine_id"].astext.in_(sorted(routine_ids)))
+            .order_by(HevyWorkout.workout_id)
+        )
         return [(hevy_id, workout_id) for hevy_id, workout_id in await self._session.execute(stmt)]
 
     async def has_repairable_skips(self) -> bool:

@@ -90,6 +90,8 @@ class WorkoutChange(BaseModel):
     title: str | None = None
     description: str | None = None
     start_time: datetime | None = None
+    # An add: the routine the workout was started from (P9.17); none for a free workout.
+    routine_id: str | None = None
 
 
 class BodyMeasurementChange(BaseModel):

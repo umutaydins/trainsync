@@ -3,7 +3,8 @@ program per user.
 
 Every change of a program's content goes through `change`, one version per change. A writer of
 programs locks the program rows it changes before its first write, in id order, so it holds no
-`user_data_versions` row (ADR 0038) while it waits for another writer of the same user."""
+`user_data_versions` row (ADR 0038) while it waits for another writer of the same user. A writer
+of the user's Hevy workouts holds them `FOR KEY SHARE` first (`hold_shared`, P9.17)."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -279,6 +280,22 @@ class ProgramRepository:
         )
         await self._session.execute(
             update(Program).where(mine, Program.id == program_id).values(active=True)
+        )
+
+    async def hold_shared(self) -> None:
+        """Hold every program row of the user's `FOR KEY SHARE`, in id order, until the
+        transaction ends: what a writer of the user's Hevy workouts does after its connection and
+        before its first workout row (ADR 0040, "Routine push"; Q12 of docs/log/P9.17-brief.md).
+        A program writer locks its rows `FOR UPDATE` before its first write (`change`,
+        `activate`; a delete by its own row lock), so the two take turns: beside an edit that
+        removes a day, a writer of a workout of that day deadlocked on the user's
+        `user_data_versions` row (ADR 0038). Readers, and other Hevy writers, do not wait for
+        it."""
+        await self._session.execute(
+            select(Program.id)
+            .where(Program.user_id == self._user_id)
+            .order_by(Program.id)
+            .with_for_update(read=True, key_share=True)
         )
 
     async def delete(self, program_id: int) -> bool:
