@@ -56,6 +56,9 @@ x-app-env: &app-env
   GYM_BAR_KG: ${GYM_BAR_KG:-20}
   GYM_PLATES: ${GYM_PLATES:-25x2,20x2,15x2,10x2,5x2,2.5x2,1.25x2}
   OPENFOODFACTS_ENABLED: ${OPENFOODFACTS_ENABLED:-true}
+  # Hevy (ADR 0040): off by default; turning it on: docs/hevy-setup.md. The other HEVY_* settings
+  # are not passed and keep the application's defaults.
+  HEVY_ENABLED: ${HEVY_ENABLED:-false}
   ALERT_CIRCUIT_OPEN_MINUTES: ${ALERT_CIRCUIT_OPEN_MINUTES:-30}
   ALERT_BACKUP_MAX_AGE_HOURS: ${ALERT_BACKUP_MAX_AGE_HOURS:-36}
   ALERT_SYNC_STALE_HOURS: ${ALERT_SYNC_STALE_HOURS:-2}
