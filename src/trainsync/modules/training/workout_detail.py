@@ -1,6 +1,7 @@
 """Build a workout's read model: summary fields, the planned exercises with last performance and
 the next-weight suggestion, the sets and the records they beat."""
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
@@ -8,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from trainsync.core.settings import Settings
 from trainsync.modules.training.math import detect_prs, volume
-from trainsync.modules.training.models import LOWER_BODY, Workout, WorkoutSet
+from trainsync.modules.training.models import LOWER_BODY, Workout, WorkoutSet, WorkoutSource
 from trainsync.modules.training.models import Progression as ProgressionKind
 from trainsync.modules.training.progression import Rules, suggest
 from trainsync.modules.training.repository import (
@@ -37,8 +38,13 @@ def progression_rules(settings: Settings) -> Rules:
 
 
 def summary_fields(
-    workout: Workout, program_day_name: str | None, sets: list[WorkoutSet]
+    workout: Workout,
+    program_day_name: str | None,
+    sets: list[WorkoutSet],
+    skipped: dict[str, int],
 ) -> dict[str, Any]:
+    """`skipped`: the workout's Hevy sets that were not imported, by reason (`{}` for an app
+    workout), as `WorkoutRepository.skipped_sets` reads them."""
     return {
         "id": workout.id,
         "client_id": workout.client_id,
@@ -50,7 +56,14 @@ def summary_fields(
         "set_count": len(sets),
         "exercise_count": len({s.exercise_id for s in sets}),
         "volume_kg": volume(entry(s) for s in sets),
+        "source": workout.source,
+        "skipped_sets": skipped,
     }
+
+
+def hevy_ids(workouts: Sequence[Workout]) -> list[int]:
+    """The ids of the workouts that have skip counts to read: the Hevy ones."""
+    return [w.id for w in workouts if w.source == WorkoutSource.HEVY]
 
 
 async def day_name(session: AsyncSession, user_id: int, workout: Workout) -> str | None:
@@ -138,8 +151,11 @@ async def workout_detail(
         i: e.name
         for i, e in (await ExerciseRepository(session, user_id).by_ids(exercise_ids)).items()
     }
+    skipped = await repo.skipped_sets(hevy_ids([workout]))
     return WorkoutDetail(
-        **summary_fields(workout, await day_name(session, user_id, workout), sets),
+        **summary_fields(
+            workout, await day_name(session, user_id, workout), sets, skipped.get(workout.id, {})
+        ),
         planned=await planned_exercises(session, user_id, workout, rules),
         sets=[SetOut.from_row(s) for s in sets],
         records=[RecordOut.from_record(r, names) for r in records],

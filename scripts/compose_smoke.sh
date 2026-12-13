@@ -1,15 +1,25 @@
 #!/usr/bin/env bash
 # Bring the compose stack up, prove it is healthy and that the OAuth flow stores an athlete with
 # encrypted tokens, then tear it down again (always, even on failure).
+#
+# Host ports: API_HOST_PORT (8000), WEB_HOST_PORT (3000), FAKE_STRAVA_HOST_PORT (8001),
+# FAKE_HEVY_HOST_PORT (8002), WORKER_METRICS_HOST_PORT (9100) and BOT_METRICS_HOST_PORT (9101)
+# default to the stack's usual ports; set them to run beside another stack that holds those.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-API=${API:-http://localhost:8000}
-WEB=${WEB:-http://localhost:3000}
 PROJECT=${COMPOSE_PROJECT_NAME:-trainsync-smoke}
 # The smoke test talks to postgres/redis through `docker compose exec`, so their host ports only
 # need to be free, not standard.
 export POSTGRES_HOST_PORT=${POSTGRES_HOST_PORT:-15432} REDIS_HOST_PORT=${REDIS_HOST_PORT:-16379}
+# docker-compose.yml builds the OAuth redirect and the web's public address from these too.
+export API_HOST_PORT=${API_HOST_PORT:-8000} WEB_HOST_PORT=${WEB_HOST_PORT:-3000}
+export FAKE_STRAVA_HOST_PORT=${FAKE_STRAVA_HOST_PORT:-8001}
+export FAKE_HEVY_HOST_PORT=${FAKE_HEVY_HOST_PORT:-8002}
+export WORKER_METRICS_HOST_PORT=${WORKER_METRICS_HOST_PORT:-9100}
+export BOT_METRICS_HOST_PORT=${BOT_METRICS_HOST_PORT:-9101}
+API=${API:-http://localhost:$API_HOST_PORT}
+WEB=${WEB:-http://localhost:$WEB_HOST_PORT}
 # An empty env file: the run uses the compose dev defaults whatever your .env overrides.
 compose() { docker compose --env-file /dev/null -p "$PROJECT" "$@"; }
 
@@ -17,7 +27,7 @@ cleanup() {
   status=$?
   if [ "$status" -ne 0 ]; then
     echo "smoke: FAILED, recent logs:" >&2
-    compose logs --tail=50 api worker migrate fake-strava web >&2 || true
+    compose logs --tail=50 api worker migrate fake-strava fake-hevy web >&2 || true
   fi
   compose down -v --remove-orphans >/dev/null 2>&1 || true
   exit "$status"
@@ -38,6 +48,25 @@ echo "smoke: readiness"
 ready=$(curl -fsS "$API/health/ready") || fail "/health/ready not 200"
 echo "  $ready"
 
+echo "smoke: fake hevy"
+# From the worker, at its HEVY_API_BASE_URL: the address the Hevy client will call (P9.11).
+hevy_status() {
+  compose exec -T worker python -c '
+import os, sys, urllib.error, urllib.request
+url = os.environ["HEVY_API_BASE_URL"] + "/v1/user/info"
+request = urllib.request.Request(url, headers={"api-key": sys.argv[1]})
+try:
+    print(urllib.request.urlopen(request, timeout=5).status)
+except urllib.error.HTTPError as exc:
+    print(exc.code)
+' "$1"
+}
+code=$(hevy_status fake-hevy-key-1) || fail "fake hevy not reachable from the worker"
+[ "$code" = "200" ] || fail "fake hevy with a seeded key: $code"
+code=$(hevy_status not-a-hevy-key) || fail "fake hevy not reachable from the worker"
+[ "$code" = "401" ] || fail "fake hevy with an unknown key: $code"
+echo "  seeded key 200, unknown key 401"
+
 echo "smoke: owner account"
 printf '%s\n' "$OWNER_PASSWORD" \
   | compose exec -T api python -m trainsync.entrypoints.cli owner set-password --stdin >/dev/null \
@@ -45,7 +74,7 @@ printf '%s\n' "$OWNER_PASSWORD" \
 
 echo "smoke: oauth flow"
 authorize=$(curl -sS -o /dev/null -w '%{redirect_url}' -H "X-API-Key: $KEY" "$API/auth/strava/login")
-case "$authorize" in http://localhost:8001/oauth/authorize\?*) ;; *) fail "unexpected login redirect: $authorize";; esac
+case "$authorize" in "http://localhost:$FAKE_STRAVA_HOST_PORT"/oauth/authorize\?*) ;; *) fail "unexpected login redirect: $authorize";; esac
 callback=$(curl -sS -o /dev/null -w '%{redirect_url}' "$authorize")
 case "$callback" in "$API"/auth/strava/callback\?*) ;; *) fail "unexpected authorize redirect: $callback";; esac
 body=$(curl -fsS "$callback") || fail "callback failed"

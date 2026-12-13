@@ -10,11 +10,13 @@ from decimal import Decimal
 from sqlalchemy import (
     Boolean,
     ColumnElement,
+    ScalarSelect,
     Select,
     and_,
     delete,
     func,
     literal_column,
+    or_,
     select,
     tuple_,
     update,
@@ -22,7 +24,15 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from trainsync.modules.training.models import Workout, WorkoutSet
+from trainsync.modules.hevy.models import HevyWorkout
+from trainsync.modules.training.models import (
+    Program,
+    ProgramDay,
+    ProgramVersion,
+    Workout,
+    WorkoutSet,
+    WorkoutSource,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +53,44 @@ class SetValues:
     rpe: Decimal | None = None
     is_warmup: bool = False
     rest_seconds: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ImportedWorkout:
+    """A workout another source owns (`source`), written by its client id (P9.14)."""
+
+    client_id: uuid.UUID
+    started_at: datetime
+    ended_at: datetime
+    notes: str
+    source: WorkoutSource
+
+
+# The columns of a set that a write gives; `user_id`, `client_id` and `workout_id` name the row.
+SET_FIELDS = (
+    "exercise_id",
+    "set_index",
+    "reps",
+    "weight_kg",
+    "rpe",
+    "is_warmup",
+    "completed_at",
+    "rest_seconds",
+)
+
+
+def _set_fields(values: SetValues) -> dict[str, object]:
+    return {name: getattr(values, name) for name in SET_FIELDS}
+
+
+def _imported_fields(workout: ImportedWorkout) -> dict[str, object]:
+    return {
+        "client_id": workout.client_id,
+        "started_at": workout.started_at,
+        "ended_at": workout.ended_at,
+        "notes": workout.notes,
+        "source": workout.source.value,
+    }
 
 
 class WorkoutRepository:
@@ -66,7 +114,7 @@ class WorkoutRepository:
         notes: str = "",
     ) -> tuple[Workout, bool]:
         """Idempotent start by `client_id`: (workout, created). The first start wins; a repeat
-        returns that workout unchanged."""
+        returns that workout unchanged, with the program version it started under (ADR 0043)."""
         stmt = (
             insert(Workout)
             .values(
@@ -74,6 +122,9 @@ class WorkoutRepository:
                 client_id=client_id,
                 started_at=started_at,
                 program_day_id=program_day_id,
+                program_version_id=(
+                    None if program_day_id is None else self._current_version(program_day_id)
+                ),
                 notes=notes,
             )
             .on_conflict_do_nothing(index_elements=[Workout.user_id, Workout.client_id])
@@ -88,6 +139,22 @@ class WorkoutRepository:
         if workout is None:  # pragma: no cover - inserted or already there
             raise LookupError(client_id)
         return workout, created
+
+    def _current_version(self, program_day_id: int) -> ScalarSelect[int]:
+        """The version of the day's program that is current when the statement runs."""
+        return (
+            select(ProgramVersion.id)
+            .join(
+                Program,
+                and_(
+                    Program.id == ProgramVersion.program_id,
+                    Program.current_version == ProgramVersion.version,
+                ),
+            )
+            .join(ProgramDay, ProgramDay.program_id == Program.id)
+            .where(ProgramDay.id == program_day_id, ProgramDay.user_id == self._user_id)
+            .scalar_subquery()
+        )
 
     async def open_workout(self) -> Workout | None:
         """The latest unfinished workout, if any."""
@@ -149,16 +216,7 @@ class WorkoutRepository:
     ) -> tuple[WorkoutSet, bool] | None:
         """Idempotent upsert by `client_id`: (row, created). A retry with the same id updates
         the same row; None if that id already belongs to another workout."""
-        fields = {
-            "exercise_id": values.exercise_id,
-            "set_index": values.set_index,
-            "reps": values.reps,
-            "weight_kg": values.weight_kg,
-            "rpe": values.rpe,
-            "is_warmup": values.is_warmup,
-            "completed_at": values.completed_at,
-            "rest_seconds": values.rest_seconds,
-        }
+        fields = _set_fields(values)
         values_stmt = insert(WorkoutSet).values(
             user_id=self._user_id, client_id=client_id, workout_id=workout_id, **fields
         )
@@ -178,6 +236,160 @@ class WorkoutRepository:
         if stored is None:  # pragma: no cover - just returned by the upsert
             raise LookupError(row.id)
         return stored, bool(row.created)
+
+    # Imported workouts (P9.14). The importer is the only writer of a workout whose `source` is
+    # not `app`; the routes refuse to change one (`409 managed_by_hevy`).
+
+    async def lock_imported(self, workout: ImportedWorkout) -> tuple[Workout, bool]:
+        """The workout by client id, inserted if new (`ON CONFLICT DO NOTHING`), then held
+        `FOR UPDATE` until the transaction ends: writers of one workout take turns.
+        `True` when it was inserted."""
+        inserted = await self._session.scalar(
+            insert(Workout)
+            .values(user_id=self._user_id, **_imported_fields(workout))
+            .on_conflict_do_nothing(index_elements=[Workout.user_id, Workout.client_id])
+            .returning(Workout.id)
+        )
+        held = await self._session.scalar(
+            select(Workout)
+            .where(Workout.client_id == workout.client_id, self._mine())
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if held is None:  # pragma: no cover - inserted or already there
+            raise LookupError(workout.client_id)
+        return held, inserted is not None
+
+    async def update_imported(self, workout_id: int, workout: ImportedWorkout) -> bool:
+        """`started_at`, `ended_at`, `notes`, `source`, only where one differs; never
+        `program_day_id` (`link_program_day` sets it once) or `strava_activity_id` (P9.15).
+        `True` when the row changed."""
+        fields = _imported_fields(workout)
+        del fields["client_id"]
+        current = Workout.__table__.c
+        changed = await self._session.scalar(
+            update(Workout)
+            .where(
+                Workout.id == workout_id,
+                self._mine(),
+                or_(*(current[name].is_distinct_from(value) for name, value in fields.items())),
+            )
+            .values(**fields)
+            .returning(Workout.id)
+            .execution_options(synchronize_session=False)
+        )
+        return changed is not None
+
+    async def link_program_day(self, workout_id: int, program_day_id: int, version_id: int) -> bool:
+        """The program day and version of an imported workout, set once: only while it has no day,
+        as an app workout keeps the day and version it started with (ADR 0043). Only
+        `modules/hevy/apply.py` writes it, for a Hevy workout started from a routine trainsync
+        pushed (P9.17). A removed day clears it by its own `SET NULL`. `True` when the row
+        changed."""
+        changed = await self._session.scalar(
+            update(Workout)
+            .where(Workout.id == workout_id, self._mine(), Workout.program_day_id.is_(None))
+            .values(program_day_id=program_day_id, program_version_id=version_id)
+            .returning(Workout.id)
+            .execution_options(synchronize_session=False)
+        )
+        return changed is not None
+
+    async def link_strava_activity(self, workout_id: int, strava_activity_id: int | None) -> bool:
+        """The workout's link to its Strava twin (`None`: none), only where it differs, so an
+        equal link bumps no statistics version (ADR 0038). Only `modules/hevy/match.py` writes it,
+        for Hevy workouts (P9.15). `True` when the row changed."""
+        changed = await self._session.scalar(
+            update(Workout)
+            .where(
+                Workout.id == workout_id,
+                self._mine(),
+                Workout.strava_activity_id.is_distinct_from(strava_activity_id),
+            )
+            .values(strava_activity_id=strava_activity_id)
+            .returning(Workout.id)
+            .execution_options(synchronize_session=False)
+        )
+        return changed is not None
+
+    async def replace_imported_sets(
+        self, workout_id: int, sets: Sequence[tuple[uuid.UUID, SetValues]]
+    ) -> int:
+        """Make the workout's sets exactly these: insert, or update where a value differs, by
+        client id; delete its other sets. The rows written or deleted."""
+        written = 0
+        if sets:
+            stmt = insert(WorkoutSet).values(
+                [
+                    {
+                        "user_id": self._user_id,
+                        "client_id": client_id,
+                        "workout_id": workout_id,
+                        **_set_fields(values),
+                    }
+                    for client_id, values in sets
+                ]
+            )
+            current = WorkoutSet.__table__.c
+            stmt = stmt.on_conflict_do_update(
+                index_elements=[WorkoutSet.user_id, WorkoutSet.client_id],
+                set_={name: stmt.excluded[name] for name in SET_FIELDS},
+                # A set of another workout keeps its own; an equal set writes nothing, so the
+                # statistics' version is not bumped (ADR 0038).
+                where=(current.workout_id == stmt.excluded.workout_id)
+                & or_(
+                    *(current[name].is_distinct_from(stmt.excluded[name]) for name in SET_FIELDS)
+                ),
+            )
+            written = len((await self._session.execute(stmt.returning(WorkoutSet.id))).all())
+        others = delete(WorkoutSet).where(
+            WorkoutSet.workout_id == workout_id, WorkoutSet.user_id == self._user_id
+        )
+        if sets:
+            others = others.where(WorkoutSet.client_id.not_in([client_id for client_id, _ in sets]))
+        deleted = len((await self._session.execute(others.returning(WorkoutSet.id))).all())
+        return written + deleted
+
+    async def lock(self, workout_id: int) -> Workout | None:
+        """The user's workout `FOR UPDATE` (the re-projection)."""
+        return await self._session.scalar(
+            select(Workout)
+            .where(Workout.id == workout_id, self._mine())
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+
+    async def delete_imported(self, client_id: uuid.UUID, source: WorkoutSource) -> bool:
+        """The user's workout of `source` with this client id, and by cascade its sets and its
+        raw row. `False` when there is none."""
+        deleted = await self._session.scalar(
+            delete(Workout)
+            .where(Workout.client_id == client_id, Workout.source == source.value, self._mine())
+            .returning(Workout.id)
+        )
+        return deleted is not None
+
+    async def delete_from(self, source: WorkoutSource) -> int:
+        """Every workout of the user from `source` (the disconnect), and by cascade their sets.
+        The workouts deleted."""
+        deleted = await self._session.execute(
+            delete(Workout)
+            .where(Workout.source == source.value, self._mine())
+            .returning(Workout.id)
+        )
+        return len(deleted.all())
+
+    async def skipped_sets(self, workout_ids: Sequence[int]) -> dict[int, dict[str, int]]:
+        """`hevy_workouts.skipped` of these workouts of the user's, by workout id; a workout
+        without a raw row is absent."""
+        if not workout_ids:
+            return {}
+        rows = await self._session.execute(
+            select(HevyWorkout.workout_id, HevyWorkout.skipped).where(
+                HevyWorkout.workout_id.in_(workout_ids), HevyWorkout.user_id == self._user_id
+            )
+        )
+        return {workout_id: dict(skipped) for workout_id, skipped in rows}
 
     async def delete_set(self, workout_id: int, client_id: uuid.UUID) -> bool:
         result = await self._session.execute(

@@ -47,3 +47,5 @@ overwrite another user's row.
 - Every repository call site names the user, which reviews can see.
 - Composite unique constraints change the `ON CONFLICT` targets of the idempotent writes.
 - The demo seed creates a demo user and seeds everything under it.
+- Since P9.1 (ADR 0042) `body_metrics` is replaced by `body_measurements`, and `goals` is a
+  user-owned table too; both follow this rule, the dedup key unique per user.

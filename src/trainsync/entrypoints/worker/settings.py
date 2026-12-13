@@ -1,11 +1,15 @@
 """arq worker entry point: `arq trainsync.entrypoints.worker.settings.WorkerSettings`.
 
 Shared resources (DB engine, Redis, the one httpx client, TokenManager, StravaClient) are created
-in `startup` and closed in `shutdown`; jobs reach them through the typed `WorkerContext`.
+in `startup` and closed in `shutdown`; jobs reach them through the typed `WorkerContext`. The Hevy
+jobs reach theirs through `HevyDeps` (ADR 0040), and so does the Hevy webhook handler, which
+`process_webhook_event` finds in `WorkerContext.webhook_handlers` (P9.15).
 """
 
 import os
 from contextlib import AsyncExitStack
+from datetime import timedelta
+from functools import partial
 from typing import Any, ClassVar
 
 from arq.connections import ArqRedis, RedisSettings
@@ -15,13 +19,33 @@ from trainsync.core.clock import Clock, Sleep, real_sleep, utc_now
 from trainsync.core.crypto import TokenCipher
 from trainsync.core.db import create_engine, create_sessionmaker
 from trainsync.core.http import build_http_client
+from trainsync.core.jobs import ArqJobQueue
 from trainsync.core.logging import configure_logging, get_logger, warn_dev_secrets
-from trainsync.core.settings import Settings, get_settings
+from trainsync.core.settings import BotLang, Settings, get_settings
+from trainsync.integrations.hevy.client import build_hevy_client
 from trainsync.integrations.strava.breaker_status import RedisBreakerPublisher, process_name
 from trainsync.integrations.strava.budget import RateBudget
 from trainsync.integrations.strava.client import StravaClient
-from trainsync.modules.coach.packs import messages_for
+from trainsync.modules.coach.packs import NEUTRAL_TEXTS, NeutralKey, messages_for
 from trainsync.modules.coach.voice import build_voice
+from trainsync.modules.hevy.access import HevyAccess
+from trainsync.modules.hevy.tasks import (
+    HEVY_CTX_KEY,
+    HevyDeps,
+    hevy_backfill_job,
+    hevy_body_cron,
+    hevy_disconnect_job,
+    hevy_match_activities_job,
+    hevy_push_routines_job,
+    hevy_reproject_job,
+    hevy_routines_cron,
+    hevy_sync_body_job,
+    hevy_sync_cron,
+    hevy_sync_job,
+    hevy_sync_templates_job,
+    hevy_templates_cron,
+)
+from trainsync.modules.hevy.webhook import handle_webhook_event
 from trainsync.modules.notifications.alerts import ALERTS_CTX_KEY, alerts_cron, build_alert_deps
 from trainsync.modules.notifications.checkin import (
     CHECKIN_CTX_KEY,
@@ -39,6 +63,7 @@ from trainsync.modules.notifications.digest import (
     build_digest_deps,
     digest_cron,
 )
+from trainsync.modules.notifications.hevy_summary import notify_hevy_workout_job
 from trainsync.modules.notifications.tasks import (
     NOTIFY_CTX_KEY,
     NotifyDeps,
@@ -51,8 +76,10 @@ from trainsync.modules.sync.backfill import backfill_job
 from trainsync.modules.sync.context import CTX_KEY, WorkerContext
 from trainsync.modules.sync.disconnect import strava_disconnect_job
 from trainsync.modules.sync.incremental import incremental_cron, incremental_job
+from trainsync.modules.sync.models import WebhookSource
 from trainsync.modules.sync.webhook_retry import retry_webhooks_cron
 from trainsync.modules.sync.webhooks import process_webhook_event_job
+from trainsync.modules.training.workout_detail import progression_rules
 from trainsync.modules.users.lifecycle import purge_user_job
 
 log = get_logger(__name__)
@@ -97,6 +124,29 @@ async def startup(ctx: dict[str, Any]) -> None:
         sleep=sleep,
     )
     strava.with_token_provider(tokens)
+    # Built whether Hevy is on or off; `HevyAccess` refuses every call while it is off.
+    hevy = build_hevy_client(
+        http, settings, redis, process_name("worker"), clock=clock, sleep=sleep
+    )
+    access = HevyAccess(
+        sessionmaker, TokenCipher.from_settings(settings), hevy, enabled=settings.hevy_enabled
+    )
+    hevy_deps = HevyDeps(
+        sessionmaker,
+        access,
+        clock,
+        ArqJobQueue(redis),
+        enabled=settings.hevy_enabled,
+        backfill_pages=settings.hevy_backfill_pages_per_job,
+        sync_interval_minutes=settings.hevy_sync_interval_minutes,
+        events_overlap=timedelta(minutes=settings.hevy_events_overlap_minutes),
+        summary_max_age=timedelta(minutes=settings.hevy_summary_max_age_minutes),
+        strava_match=timedelta(minutes=settings.hevy_strava_match_minutes),
+        body_pages=settings.hevy_body_pages,
+        progression=progression_rules(settings),
+        routine_note=partial(routine_note, settings.bot_lang),
+    )
+    ctx[HEVY_CTX_KEY] = hevy_deps
     ctx[CTX_KEY] = WorkerContext(
         settings=settings,
         engine=engine,
@@ -108,11 +158,14 @@ async def startup(ctx: dict[str, Any]) -> None:
         clock=clock,
         sleep=sleep,
         exit_stack=stack,
+        webhook_handlers={WebhookSource.HEVY: partial(handle_webhook_event, hevy_deps)},
     )
     notifier, chat_ref = build_notifier(settings, http, sleep)
     msg = messages_for(settings)
     voice = build_voice(settings, redis, msg)
-    ctx[NOTIFY_CTX_KEY] = NotifyDeps(sessionmaker, notifier, settings, clock, msg, voice)
+    ctx[NOTIFY_CTX_KEY] = NotifyDeps(
+        sessionmaker, notifier, settings, clock, msg, progression_rules(settings), voice
+    )
     ctx[ALERTS_CTX_KEY] = build_alert_deps(settings, sessionmaker, redis, notifier, chat_ref, clock)
     ctx[CHECKIN_CTX_KEY] = build_checkin_deps(
         settings, sessionmaker, http, clock, sleep, msg, voice
@@ -138,6 +191,13 @@ async def startup(ctx: dict[str, Any]) -> None:
     warn_dev_secrets(settings, log)
 
 
+def routine_note(default: BotLang, lang: str | None) -> str:
+    """The note of a routine the push sends, in the user's language, else `BOT_LANG` (A4 of
+    docs/log/P9.17-brief.md): `hevy` cannot read the message packs."""
+    chosen: BotLang = "tr" if (lang or default) == "tr" else "en"
+    return NEUTRAL_TEXTS[chosen][NeutralKey.HEVY_ROUTINE_NOTE]
+
+
 async def shutdown(ctx: dict[str, Any]) -> None:
     context: WorkerContext | None = ctx.get(CTX_KEY)
     if context is not None:
@@ -156,8 +216,17 @@ class WorkerSettings:
         incremental_job,
         process_webhook_event_job,
         notify_new_activity_job,
+        notify_hevy_workout_job,
         strava_disconnect_job,
         purge_user_job,
+        hevy_disconnect_job,
+        hevy_sync_templates_job,
+        hevy_reproject_job,
+        hevy_backfill_job,
+        hevy_sync_job,
+        hevy_match_activities_job,
+        hevy_sync_body_job,
+        hevy_push_routines_job,
         *COACH_JOBS,
     ]
     cron_jobs: ClassVar[list[Any]] = [
@@ -167,6 +236,10 @@ class WorkerSettings:
         alerts_cron,
         coach_cron,
         digest_cron,
+        hevy_templates_cron,
+        hevy_sync_cron,
+        hevy_body_cron,
+        hevy_routines_cron,
     ]
     on_startup = startup
     on_shutdown = shutdown

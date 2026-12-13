@@ -8,7 +8,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Body, HTTPException, Path, Query, Response, status
 
-from trainsync.core.deps import ClockDep, CoachEventsDep, SessionmakerDep, SettingsDep
+from trainsync.core.deps import ClockDep, CoachEventsDep, JobQueueDep, SessionmakerDep, SettingsDep
 from trainsync.core.errors import UNAUTHORIZED, error
 from trainsync.modules.activities.router import as_utc
 from trainsync.modules.auth.dependencies import CurrentUser
@@ -19,14 +19,18 @@ from trainsync.modules.training.repository import (
     WorkoutRepository,
 )
 from trainsync.modules.training.routes.workout_common import (
+    MANAGED_BY_HEVY,
     NOT_FOUND,
     WORKOUT_ID_EXAMPLE,
     coach_event,
     get_or_404,
+    get_writable_or_404,
+    queue_routine_push,
 )
 from trainsync.modules.training.schemas import decode_cursor, encode_cursor
 from trainsync.modules.training.workout_detail import (
     day_name,
+    hevy_ids,
     progression_rules,
     summary_fields,
     workout_detail,
@@ -122,10 +126,14 @@ async def list_workouts(
         sets_by_workout: dict[int, list[WorkoutSet]] = {w.id: [] for w in page}
         for s in await repo.sets(list(sets_by_workout)):
             sets_by_workout[s.workout_id].append(s)
+        skipped = await repo.skipped_sets(hevy_ids(page))
         items = [
             WorkoutSummary(
                 **summary_fields(
-                    w, await day_name(session, principal.user_id, w), sets_by_workout[w.id]
+                    w,
+                    await day_name(session, principal.user_id, w),
+                    sets_by_workout[w.id],
+                    skipped.get(w.id, {}),
                 )
             )
             for w in page
@@ -161,13 +169,15 @@ async def get_workout(
     summary="Finish a workout",
     description=(
         "Sets `ended_at` (default now); an empty workout can be finished. Finishing again keeps "
-        "the first `ended_at` (idempotent) but updates `notes` when sent."
+        "the first `ended_at` (idempotent) but updates `notes` when sent. A workout imported "
+        "from Hevy is `409`: it is changed at Hevy."
     ),
     response_model=WorkoutDetail,
     responses={
         **UNAUTHORIZED,
         400: error("`ended_at` before the start", "`ended_at` is before `started_at`"),
         404: NOT_FOUND,
+        409: MANAGED_BY_HEVY,
     },
 )
 async def finish_workout(
@@ -176,6 +186,7 @@ async def finish_workout(
     settings: SettingsDep,
     clock: ClockDep,
     events: CoachEventsDep,
+    queue: JobQueueDep,
     workout_id: Annotated[int, Path(examples=[WORKOUT_ID_EXAMPLE])],
     body: Annotated[
         WorkoutFinish | None,
@@ -185,8 +196,9 @@ async def finish_workout(
     body = body or WorkoutFinish()
     ended_at = as_utc(body.ended_at) or clock()
     async with sessionmaker.begin() as session:
-        workout = await get_or_404(session, principal.user_id, workout_id)
-        if workout.ended_at is None:
+        workout = await get_writable_or_404(session, principal.user_id, workout_id)
+        finished = workout.ended_at is None
+        if finished:
             if ended_at < workout.started_at:
                 raise HTTPException(
                     status.HTTP_400_BAD_REQUEST, "`ended_at` is before `started_at`"
@@ -199,16 +211,21 @@ async def finish_workout(
             session, principal.user_id, workout, progression_rules(settings)
         )
     await coach_event(events, "coach_workout_finished", detail.id)
+    if finished:  # its sets now count in the suggestions the routines carry (P9.17)
+        await queue_routine_push(queue, settings, principal.user_id)
     return detail
 
 
 @router.delete(
     "/workouts/{workout_id}",
     summary="Delete a workout",
-    description="Deletes the workout and its sets.",
+    description=(
+        "Deletes the workout and its sets. A workout imported from Hevy is `409`: it is "
+        "deleted at Hevy."
+    ),
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
-    responses={**UNAUTHORIZED, 404: NOT_FOUND},
+    responses={**UNAUTHORIZED, 404: NOT_FOUND, 409: MANAGED_BY_HEVY},
 )
 async def delete_workout(
     principal: CurrentUser,
@@ -216,6 +233,6 @@ async def delete_workout(
     workout_id: Annotated[int, Path(examples=[WORKOUT_ID_EXAMPLE])],
 ) -> Response:
     async with sessionmaker.begin() as session:
-        if not await WorkoutRepository(session, principal.user_id).delete(workout_id):
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "workout not found")
+        await get_writable_or_404(session, principal.user_id, workout_id)
+        await WorkoutRepository(session, principal.user_id).delete(workout_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

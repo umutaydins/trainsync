@@ -6,6 +6,7 @@ from datetime import time
 from decimal import Decimal
 from functools import lru_cache
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
@@ -85,6 +86,44 @@ class Settings(BaseSettings):
     # Circuit breaker (per process): consecutive failed calls to open it, seconds until a probe.
     strava_breaker_failure_threshold: int = Field(default=5, ge=1)
     strava_breaker_cooldown_s: float = Field(default=30.0, gt=0)
+
+    # Hevy (Phase 9, ADR 0040): off by default. Hevy allows 1,000 requests per 5 minutes per IP
+    # address, shared by every user of this deployment; the budget stays well below it.
+    hevy_enabled: bool = False
+    hevy_api_base_url: str = "https://api.hevyapp.com"
+    hevy_requests_per_5min: int = Field(default=600, ge=1, le=1000)
+    hevy_breaker_failure_threshold: int = Field(default=5, ge=1)
+    hevy_breaker_cooldown_s: float = Field(default=30.0, gt=0)
+    # Hevy workout import (P9.14, ADR 0040). The first import reads events pages (10 workouts
+    # each) and yields after this many, so other users' jobs get a turn (ADR 0037).
+    hevy_backfill_pages_per_job: int = Field(default=20, ge=1, le=1000)
+    # Every connected user's incremental sync runs this often, at a minute offset from the user id.
+    hevy_sync_interval_minutes: int = Field(default=15, ge=5, le=1440)
+    # It reads the events since its last start minus this much: whether Hevy's `since` is
+    # inclusive is not known (docs/research/hevy-builtin-template-ids.md, implication 6).
+    hevy_events_overlap_minutes: int = Field(default=60, ge=1, le=1440)
+    # Hevy webhook and summary (P9.15, ADR 0040). A workout the incremental sync imports gets its
+    # summary only if it ended less than this long ago; one the webhook brings always does.
+    hevy_summary_max_age_minutes: int = Field(default=90, ge=1, le=1440)
+    # A Hevy workout and a Strava strength activity that start at most this far apart are one
+    # session.
+    hevy_strava_match_minutes: int = Field(default=20, ge=1, le=180)
+    # Hevy body measurements (P9.16, ADR 0040): once one read of every page has finished, a run
+    # reads this many pages of 10 entries while page 1 comes newest first, else every page; 1000
+    # makes every run read every page.
+    hevy_body_pages: int = Field(default=3, ge=1, le=1000)
+    # The API's public base (ADR 0025), for URLs the API hands out, such as the Hevy webhook's.
+    public_api_base_url: str = "http://localhost:8000"
+
+    @field_validator("public_api_base_url")
+    @classmethod
+    def _public_base_url(cls, value: str) -> str:
+        """An `http` or `https` URL with a host; a trailing `/` is stripped, so a path joins it
+        with one `/`."""
+        parts = urlsplit(value)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ValueError("PUBLIC_API_BASE_URL must be an http or https URL with a host")
+        return value.rstrip("/")
 
     # The worker serves /metrics on this port (0 = off); the API serves it on its own port.
     worker_metrics_port: int = Field(default=9100, ge=0, le=65535)

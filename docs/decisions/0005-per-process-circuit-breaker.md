@@ -62,3 +62,9 @@ and wrapped around every logical API call:
   process plus the worst state. Publishing is best effort and never fails a Strava call.
 - The jitter on deferrals spreads the jobs that were waiting, so they don't all hit Strava in the
   same second when it recovers.
+
+## Update, 2026-12-09 (ADR 0040, P9.11)
+The breaker class and the state it publishes now live in `integrations/resilience/`, shared with
+the Hevy client; `strava/breaker.py` holds the Strava instance's settings and re-exports the
+class. Nothing in the decision above changes: one breaker per process and per provider, the
+same failures, thresholds and Redis keys for Strava.

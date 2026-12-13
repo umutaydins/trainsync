@@ -160,8 +160,8 @@ class FoodLog(Base):
 
 
 class NutritionProfile(Base):
-    """One profile per user. Body weight is not here: it comes from `body_metrics`, the latest
-    entry on or before the day being estimated."""
+    """One profile per user. Body weight is not here: it is the latest daily weight on or before
+    the day being estimated (`modules/body`, ADR 0042)."""
 
     __tablename__ = "nutrition_profile"
     __table_args__ = (

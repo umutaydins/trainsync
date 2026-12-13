@@ -73,6 +73,8 @@ class NeutralKey(StrEnum):
     FOOD_TARGET = "food.target"
     FOOD_NO_TARGET = "food.no_target"
     FOOD_SUGAR_DAY = "food.sugar_day"
+    # The note of a routine trainsync keeps in the user's Hevy account (P9.17): tone-free.
+    HEVY_ROUTINE_NOTE = "hevy.routine_note"
 
 
 def _fields(*names: str) -> frozenset[str]:
@@ -126,6 +128,7 @@ NEUTRAL_FIELDS: Mapping[NeutralKey, frozenset[str]] = {
     NeutralKey.FOOD_TARGET: _fields("target", "remaining"),
     NeutralKey.FOOD_NO_TARGET: _fields(),
     NeutralKey.FOOD_SUGAR_DAY: _fields("sugar", "limit"),
+    NeutralKey.HEVY_ROUTINE_NOTE: _fields(),
 }
 
 _EN: Mapping[NeutralKey, str] = {
@@ -203,6 +206,10 @@ _EN: Mapping[NeutralKey, str] = {
     NeutralKey.FOOD_TARGET: "Today's target stays {target}: {remaining} left.",
     NeutralKey.FOOD_NO_TARGET: "Log it with /eat so the day adds up.",
     NeutralKey.FOOD_SUGAR_DAY: "Sugar today: {sugar}, over the {limit} limit.",
+    NeutralKey.HEVY_ROUTINE_NOTE: (
+        "Managed by trainsync: it sends this routine from your program, with the suggested "
+        "loads. Edits made here are overwritten when the program or a suggestion changes."
+    ),
 }
 
 _TR: Mapping[NeutralKey, str] = {
@@ -286,6 +293,10 @@ _TR: Mapping[NeutralKey, str] = {
     NeutralKey.FOOD_TARGET: "Bugünkü hedef aynı: {target}, {remaining} kaldı.",
     NeutralKey.FOOD_NO_TARGET: "Gün doğru toplansın diye /eat ile kaydet.",
     NeutralKey.FOOD_SUGAR_DAY: "Bugün şeker: {sugar}, {limit} sınırının üstünde.",
+    NeutralKey.HEVY_ROUTINE_NOTE: (
+        "trainsync yönetir: bu rutini programından, önerilen ağırlıklarla gönderir. Burada "
+        "yapılan değişiklikler program ya da bir öneri değişince üzerine yazılır."
+    ),
 }
 
 NEUTRAL_TEXTS: Mapping[BotLang, Mapping[NeutralKey, str]] = {"en": _EN, "tr": _TR}

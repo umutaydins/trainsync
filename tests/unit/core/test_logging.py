@@ -29,6 +29,13 @@ def test_redacts_sensitive_keys_recursively() -> None:
     }
 
 
+def test_redacts_the_hevy_api_key_header_name() -> None:
+    """Hevy's header is `api-key` (ADR 0040): a mapping of request headers stays unreadable."""
+    event = {"event": "x", "headers": {"api-key": "k", "accept": "application/json"}}
+    out = redact_secrets(None, "info", event)
+    assert out == {"event": "x", "headers": {"api-key": REDACTED, "accept": "application/json"}}
+
+
 def test_json_log_output_never_contains_secrets(
     settings: Settings, capsys: pytest.CaptureFixture[str]
 ) -> None:

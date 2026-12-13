@@ -2,6 +2,7 @@
 
 from datetime import date
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,7 +36,8 @@ async def get_profile(
         profile = await NutritionRepository(session, principal.user_id).profile()
         if profile is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "profile not set")
-        return await _profile_out(session, principal.user_id, profile, today(clock))
+        zone = ZoneInfo(principal.timezone)
+        return await _profile_out(session, principal.user_id, zone, profile, today(clock))
 
 
 @router.put(
@@ -61,13 +63,14 @@ async def put_profile(
     )
     async with sessionmaker.begin() as session:
         profile = await NutritionRepository(session, principal.user_id).put_profile(values, clock())
-        return await _profile_out(session, principal.user_id, profile, today(clock))
+        zone = ZoneInfo(principal.timezone)
+        return await _profile_out(session, principal.user_id, zone, profile, today(clock))
 
 
 async def _profile_out(
-    session: AsyncSession, user_id: int, profile: NutritionProfile, day: date
+    session: AsyncSession, user_id: int, zone: ZoneInfo, profile: NutritionProfile, day: date
 ) -> ProfileOut:
-    weight = await latest_body_weight(session, user_id, day)
+    weight = await latest_body_weight(session, user_id, zone, day)
     bmr = estimate_bmr(profile, weight, day)
     return ProfileOut(
         sex=Sex(profile.sex),
@@ -77,8 +80,8 @@ async def _profile_out(
         kcal_target=profile.kcal_target,
         protein_target_g=profile.protein_target_g,
         bmr_kcal=optional_float(bmr.bmr),
-        weight_kg=optional_float(weight.weight_kg) if weight else None,
-        weight_date=weight.date if weight else None,
+        weight_kg=optional_float(weight.value) if weight else None,
+        weight_date=weight.day if weight else None,
         estimate_unavailable_reason=bmr.gap,
         warning=target_warning(profile.kcal_target, bmr.bmr),
         updated_at=profile.updated_at,

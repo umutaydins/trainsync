@@ -2,18 +2,19 @@
 
 The moving average of a day is the mean of the weights logged in the 7 days ending that day
 (fewer when days are missing). The rate is the least-squares slope of the window's weights per
-day, times 7. Body fat arrives in Phase 9 (`body_fat_pct` stays None until then).
+day, times 7. The weights are the daily values of `modules/body` (ADR 0042) in the user's zone.
+`body_fat_pct` stays None; P9.8 decides what it shows.
 """
 
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from trainsync.modules.body.models import MeasurementKind
+from trainsync.modules.body.repository import BodyMeasurementRepository
 from trainsync.modules.stats.periods import Window
 from trainsync.modules.stats.scope import Scope
-from trainsync.modules.training.models import BodyMetric
 
 MOVING_AVERAGE_DAYS = 7
 DAYS_PER_WEEK = 7
@@ -75,14 +76,9 @@ def slope_per_week(points: list[tuple[date, float]]) -> float | None:
 
 
 async def weights(session: AsyncSession, scope: Scope, start: date, end: date) -> dict[date, float]:
-    rows = await session.execute(
-        select(BodyMetric.date, BodyMetric.weight_kg)
-        .where(
-            BodyMetric.user_id == scope.user_id, BodyMetric.date >= start, BodyMetric.date <= end
-        )
-        .order_by(BodyMetric.date)
-    )
-    return {day: float(weight) for day, weight in rows.all()}
+    repository = BodyMeasurementRepository(session, scope.user_id)
+    days = await repository.daily(MeasurementKind.WEIGHT, scope.zone, start, end)
+    return {d.day: float(d.value) for d in days}
 
 
 async def body(session: AsyncSession, scope: Scope, window: Window) -> Body:

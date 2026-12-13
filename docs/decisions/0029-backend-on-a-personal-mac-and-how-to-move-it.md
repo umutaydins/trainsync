@@ -27,7 +27,7 @@ movable to Oracle Cloud Always Free or a small VPS later without code changes.
 | Docker Desktop on Apple silicon (arm64 images) | Oracle Ampere A1 is arm64 too, the same images run; an x86 VPS rebuilds them (`docker compose build`, every base image is multi-arch) | none |
 | LaunchAgent + `mac-prod.sh` | a systemd unit running `docker compose --env-file .env.prod -f compose.prod.yml up -d` after `docker.service`; `restart: unless-stopped` already covers crashes | a unit file; `mac-prod.sh doctor` checks are macOS-specific and stay behind |
 | Backups to iCloud Drive | `BACKUP_HOST_DIR` on a block volume plus an off-site copy (object storage, `rclone`), same `age` encryption and restore check | none (path only) |
-| `PUBLIC_API_BASE_URL=https://<mac>.<tailnet>.ts.net` | the new hostname; update the Strava app's callback domain, re-create the webhook subscription (`scripts/strava-subscription.py delete` / `create`), Vercel `TRAINSYNC_API_URL`, `OAUTH_RETURN_TO_ALLOWLIST` | configuration only |
+| `PUBLIC_API_BASE_URL=https://<mac>.<tailnet>.ts.net` | the new hostname; update the Strava app's callback domain, re-create the webhook subscription (`scripts/strava-subscription.py delete` / `create`), Vercel `TRAINSYNC_API_URL`, `OAUTH_RETURN_TO_ALLOWLIST`; each Hevy user's webhook URL at Hevy (`$PUBLIC_API_BASE_URL/webhooks/hevy`, P9.15; `docs/operations.md`) | configuration only |
 
 Move procedure: deploy the same SHA on the VM, stop the Mac stack, `make backup-now`, restore that
 backup on the VM (the restore check proves the counts), switch the URLs above, run

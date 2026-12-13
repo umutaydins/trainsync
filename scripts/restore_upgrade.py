@@ -38,7 +38,15 @@ SELECT current_date - g, 80 - g * 0.1 FROM generate_series(1, 7) AS g;
 INSERT INTO daily_checkins (date, status)
 SELECT current_date - g, 'done' FROM generate_series(1, 4) AS g;
 """
-OWNED = ("athletes", "activities", "workouts", "workout_sets", "body_metrics", "daily_checkins")
+# At head the weights are in body_measurements (migration 0024 moved them).
+OWNED = (
+    "athletes",
+    "activities",
+    "workouts",
+    "workout_sets",
+    "body_measurements",
+    "daily_checkins",
+)
 
 
 def _psql(database: str, sql: str, *, tuples: bool = False) -> str:

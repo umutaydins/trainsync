@@ -45,6 +45,8 @@ def gateway() -> Iterator[respx.MockRouter]:
     with respx.mock(base_url=BASE, assert_all_called=False) as router:
         router.get("/health/live").respond(200, headers=SECURITY_HEADERS)
         router.get("/webhooks/strava").respond(403)
+        # The API has only POST there (P9.15): a forwarded GET is its 405.
+        router.get("/webhooks/hevy").respond(405)
         router.get("/auth/strava/login").respond(302, headers={"Location": "https://strava"})
         router.get("/v1/sync/status").respond(401)
         router.get("/v1/auth/registration").respond(200, json={"mode": "invite"})
@@ -72,10 +74,34 @@ def test_healthy_gateway_passes(
     assert code == 0, out
     assert "TLS certificate of https://mac.tail1234.ts.net verifies" in out
     assert "auth: /auth/strava/login forwarded (302)" in out
+    assert "webhooks: /webhooks/strava forwarded (403)" in out
+    assert "webhooks: /webhooks/hevy forwarded (405)" in out
     assert "blocked: /metrics is 404 (404)" in out
+    assert "blocked: /webhooks is 404 (404)" in out
     assert "FAIL" not in out
     probed = {call.request.url.path for call in gateway.calls}
-    assert {"/metrics", "/openapi.json", "/v1/sync/status", "/webhooks/strava"} <= probed
+    assert {
+        "/metrics",
+        "/openapi.json",
+        "/v1/sync/status",
+        "/webhooks",
+        "/webhooks/strava",
+        "/webhooks/hevy",
+    } <= probed
+
+
+@pytest.mark.parametrize("probe", ["/webhooks/strava", "/webhooks/hevy"])
+def test_each_probe_of_a_route_is_checked_on_its_own(
+    gateway: respx.MockRouter, capsys: pytest.CaptureFixture[str], probe: str
+) -> None:
+    """The webhooks route has two probes (P9.15): either one not forwarded fails the check,
+    while the other one still passes."""
+    other = {"/webhooks/strava": "/webhooks/hevy", "/webhooks/hevy": "/webhooks/strava"}[probe]
+    gateway.get(probe).respond(404)
+    code, out = _run(capsys, "--url", BASE)
+    assert code == 1
+    assert f"FAIL  webhooks: {probe} forwarded (404)" in out
+    assert f"ok    webhooks: {other} forwarded (" in out
 
 
 def test_redirects_are_not_followed(

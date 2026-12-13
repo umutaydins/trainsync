@@ -8,6 +8,7 @@ import pytest
 
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.api.app import create_app
+from trainsync.modules.hevy.schemas import HevyWebhookIn
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 TAGS = {
@@ -72,6 +73,76 @@ def test_every_operation_has_summary_tag_and_examples(spec: dict[str, Any]) -> N
     assert problems == []
 
 
+# Models whose examples must hold every required field (P9.13 QA finding 1, P9.14). FastAPI
+# leaves the nulls of an example out of the document, so an example with a null in a required
+# field shows a body the route would refuse, or an answer it never gives.
+EXAMPLES_KEEP_REQUIRED = (
+    "HevyConnectionOut",
+    "HevyExerciseLinkIn",
+    "HevyExerciseLinkOut",
+    "HevyExerciseLinkPage",
+    "HevyPushIn",
+    "HevySyncOut",
+    "HevyWebhookAck",
+    "HevyWebhookSecretOut",
+    "ProgramDiffOut",
+    "ProgramOut",
+    "ProgramVersionPage",
+    "RevertIn",
+    "WorkoutSummary",
+)
+
+
+def _ref(schema: dict[str, Any]) -> str | None:
+    """The component a property points at, also through `anyOf` with null."""
+    refs = [s["$ref"] for s in [schema, *schema.get("anyOf", [])] if "$ref" in s]
+    return refs[0].rsplit("/", 1)[-1] if refs else None
+
+
+def _missing(
+    example: object, name: str, schemas: dict[str, Any], path: str, seen: set[str]
+) -> list[str]:
+    """The required fields the example lacks, in it and in the objects it nests."""
+    seen.add(name)
+    schema = schemas[name]
+    if not isinstance(example, dict):
+        return []
+    missing = [f"{path}.{field}" for field in schema.get("required", []) if field not in example]
+    for field, value in example.items():
+        prop = schema.get("properties", {}).get(field, {})
+        if (target := _ref(prop)) is not None:
+            missing += _missing(value, target, schemas, f"{path}.{field}", seen)
+        elif prop.get("type") == "array" and (target := _ref(prop.get("items", {}))):
+            for i, item in enumerate(value):
+                missing += _missing(item, target, schemas, f"{path}.{field}[{i}]", seen)
+    return missing
+
+
+def test_examples_keep_their_required_fields(spec: dict[str, Any]) -> None:
+    schemas = spec["components"]["schemas"]
+    seen: set[str] = set()
+    missing = []
+    for name in EXAMPLES_KEEP_REQUIRED:
+        examples = schemas[name].get("examples", [])
+        assert examples, name
+        for i, example in enumerate(examples):
+            missing += _missing(example, name, schemas, f"{name}[{i}]", seen)
+    assert missing == []
+    # The nested models were checked through the examples that hold them.
+    assert {"HevyImportOut", "HevyBudgetOut", "CircuitOut", "HevyLinkCounts"} <= seen
+    assert {"ProgramDayOut", "PlannedExerciseOut", "ProgramVersionOut", "ExerciseOut"} <= seen
+
+
+def test_the_hevy_webhook_body_examples_are_bodies_the_route_takes(spec: dict[str, Any]) -> None:
+    """P9.15: the request body of `POST /webhooks/hevy` is documented inline (the route reads the
+    body itself), so the walk above does not reach it; the route validates with this model."""
+    body = spec["paths"]["/webhooks/hevy"]["post"]["requestBody"]["content"]["application/json"]
+    examples = [body["example"], *body["schema"]["examples"]]
+    assert len(examples) == 2
+    for example in examples:
+        HevyWebhookIn.model_validate(example)
+
+
 def test_every_endpoint_is_documented(spec: dict[str, Any]) -> None:
     assert {name for name, _ in _operations(spec)} == {
         "GET /health/live",
@@ -80,6 +151,7 @@ def test_every_endpoint_is_documented(spec: dict[str, Any]) -> None:
         "GET /auth/strava/callback",
         "GET /webhooks/strava",
         "POST /webhooks/strava",
+        "POST /webhooks/hevy",
         "GET /v1/auth/registration",
         "POST /v1/auth/register",
         "POST /v1/auth/login",
@@ -111,6 +183,14 @@ def test_every_endpoint_is_documented(spec: dict[str, Any]) -> None:
         "GET /v1/me/strava",
         "POST /v1/me/strava/authorize-url",
         "DELETE /v1/me/strava",
+        "GET /v1/me/hevy",
+        "PUT /v1/me/hevy",
+        "PATCH /v1/me/hevy",  # P9.17: the routine push switch
+        "DELETE /v1/me/hevy",
+        "GET /v1/me/hevy/exercises",
+        "PUT /v1/me/hevy/exercises/{template_id}",
+        "POST /v1/me/hevy/webhook-secret",
+        "DELETE /v1/me/hevy/webhook-secret",
         "GET /v1/me/telegram",
         "POST /v1/me/telegram/code",
         "DELETE /v1/me/telegram",
@@ -123,6 +203,16 @@ def test_every_endpoint_is_documented(spec: dict[str, Any]) -> None:
         "PUT /v1/checkins/{day}",
         "GET /v1/training/body-metrics",
         "PUT /v1/training/body-metrics/{day}",
+        "PUT /v1/body/measurements",
+        "GET /v1/body/measurements",
+        "DELETE /v1/body/measurements/{measurement_id}",
+        "GET /v1/body/trend",
+        "POST /v1/goals",
+        "GET /v1/goals",
+        "GET /v1/goals/{goal_id}",
+        "PATCH /v1/goals/{goal_id}",
+        "DELETE /v1/goals/{goal_id}",
+        "GET /v1/goals/{goal_id}/progress",
         "GET /v1/training/exercises",
         "POST /v1/training/exercises",
         "PATCH /v1/training/exercises/{exercise_id}",
@@ -135,6 +225,9 @@ def test_every_endpoint_is_documented(spec: dict[str, Any]) -> None:
         "GET /v1/training/programs/{program_id}",
         "PUT /v1/training/programs/{program_id}",
         "POST /v1/training/programs/{program_id}/activate",
+        "GET /v1/training/programs/{program_id}/versions",
+        "GET /v1/training/programs/{program_id}/diff",
+        "POST /v1/training/programs/{program_id}/revert",
         "GET /v1/training/plates",
         "POST /v1/training/programs/generate",
         "GET /v1/training/prs",

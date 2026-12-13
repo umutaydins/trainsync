@@ -5,7 +5,7 @@ a workout whose best e1RM for a lift is strictly above every earlier workout's.
 """
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -129,6 +129,21 @@ async def per_exercise(
         ExerciseTotals(r[0], r[1], r[2], r[3], int(r[4]), Decimal(r[5]), r[6])
         for r in (await session.execute(stmt)).all()
     ]
+
+
+async def daily_best_e1rm(
+    session: AsyncSession, scope: Scope, window: Window, exercise_id: int, max_reps: int
+) -> dict[date, Decimal]:
+    """The best e1RM of one exercise per local day of the window that has one (P9.1 goals)."""
+    day = scope.local_date(WorkoutSet.completed_at)
+    best = func.max(e1rm_column(max_reps))
+    stmt = (
+        select(day, best)
+        .where(*_set_conditions(scope, window), WorkoutSet.exercise_id == exercise_id)
+        .group_by(day)
+        .having(best.is_not(None))
+    )
+    return {d: Decimal(value) for d, value in (await session.execute(stmt)).all()}
 
 
 async def pr_events(

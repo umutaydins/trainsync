@@ -284,6 +284,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/body/measurements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List my body measurements
+         * @description Newest first (`measured_at`, then `id`), of one kind or of all; `from` and `to` are local days, both inclusive. Pages are keyset-based: pass `next_cursor` back as `cursor`.
+         */
+        get: operations["list_measurements_v1_body_measurements_get"];
+        /**
+         * Record a body measurement (idempotent)
+         * @description Stores one sample with source `manual`. The server rounds `measured_at` half up to the second and keys the sample by its kind, that second, its value and its source name: the same measurement again is the same row, `201` the first time and `200` with the stored row after that. The unit follows from the kind.
+         */
+        put: operations["put_measurement_v1_body_measurements_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/body/measurements/{measurement_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete one of my body measurements
+         * @description A measurement from Hevy (`source` `hevy`) comes back with the next read of your Hevy body measurements while Hevy still holds it: change or delete it in Hevy.
+         */
+        delete: operations["delete_measurement_v1_body_measurements__measurement_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/body/trend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My trend weight
+         * @description The trend weight is an exponential moving average (alpha 0.1) over each local day's weight, its latest sample: one step per day with a weight, from your first weight on, so a day's trend does not depend on the range asked for; a day without a weight adds no point and keeps the trend. The 7- and 28-day changes are taken at `to`. Lean mass is measured, or derived from a body fat and the nearest weight within 5 minutes. `to` defaults to today, `from` to 89 days before `to`.
+         */
+        get: operations["get_trend_v1_body_trend_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/checkins": {
         parameters: {
             query?: never;
@@ -335,9 +399,75 @@ export interface paths {
         get: operations["get_checkin_v1_checkins__day__get"];
         /**
          * Save a day's check-in (idempotent)
-         * @description Upsert by date: `201` when it created the check-in, `200` when it replaced it. The same request twice stores one row. `body_weight_kg` is also written to body metrics for that date; leaving it out later does not delete that body metric.
+         * @description Upsert by date: `201` when it created the check-in, `200` when it replaced it. The same request twice stores one row. `body_weight_kg` is also written as that date's weight entry, the one `PUT /v1/training/body-metrics/{day}` writes (the last writer wins); leaving it out later does not delete that weight.
          */
         put: operations["put_checkin_v1_checkins__day__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/goals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List my goals
+         * @description By `id`; `active` filters, omitted lists all.
+         */
+        get: operations["list_goals_v1_goals_get"];
+        put?: never;
+        /**
+         * Set a goal
+         * @description A goal of a kind, with a target in the kind's unit and an optional target date. An `e1rm` goal names an exercise: a built-in one or one of yours. At most one active goal per kind, and per exercise for `e1rm`.
+         */
+        post: operations["create_goal_v1_goals_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/goals/{goal_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get one of my goals */
+        get: operations["get_goal_v1_goals__goal_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete one of my goals */
+        delete: operations["delete_goal_v1_goals__goal_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Change one of my goals
+         * @description Changes the target, the target date (null clears it) or whether the goal is active; the kind and the exercise never change. A target is checked against the goal's kind.
+         */
+        patch: operations["update_goal_v1_goals__goal_id__patch"];
+        trace?: never;
+    };
+    "/v1/goals/{goal_id}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Progress of one of my goals
+         * @description The kind's series as of today in your time zone: the trend weight or trend body fat of the last 28 days, the best e1RM per day of the last 28 days, or the weekly total of the 8 complete ISO weeks before this one (tonnage of working sets, running distance). A least-squares line through it gives the rate per week, the value at the target date and the date the target is reached. With too little data `status` is `insufficient_data` and the projected numbers are null.
+         */
+        get: operations["goal_progress_v1_goals__goal_id__progress_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -402,6 +532,102 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/hevy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My Hevy connection
+         * @description The connection's status, the last sync, the import progress, how your Hevy exercise templates are linked, whether a webhook secret is set, and whether your program is sent to Hevy as routines, with their counts; never the key or the secret.
+         */
+        get: operations["connection_v1_me_hevy_get"];
+        /**
+         * Connect Hevy with my API key
+         * @description Checks the key with Hevy (`GET /v1/user/info`), then stores it encrypted, queues the first import of your workouts unless it has finished, queues a sync of your Hevy exercise templates into exercise links, queues a read of your Hevy body measurements, and queues the routine push while it is on (`PATCH /v1/me/hevy`). Saving a new key for the same Hevy account keeps your data, your links and the sync state, and an `invalid` connection is `active` again. `201` for a new connection, `200` for a new key of the existing one.
+         */
+        put: operations["connect_v1_me_hevy_put"];
+        post?: never;
+        /**
+         * Disconnect Hevy
+         * @description Deletes the key at once and marks the connection `disconnecting`; the worker then deletes your Hevy data here and the connection. Nothing is deleted in your Hevy account. Asking again while the connection is `disconnecting` answers the same.
+         */
+        delete: operations["disconnect_v1_me_hevy_delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Switch the routine push to Hevy
+         * @description `true` sends your active program to Hevy as routines, in the background: one folder named after the program and one routine per program day, with its rep ranges and the weights trainsync suggests, written again when the program or a suggestion changes. Edits made to these routines in the Hevy app are overwritten at the next change. Sending `true` again queues the push again; it writes only what changed. `false` stops sending: nothing is deleted in your Hevy account, and a workout logged from a routine sent before still counts as its program day. Allowed while the connection is `invalid`: the push then waits for a new key.
+         */
+        patch: operations["switch_push_v1_me_hevy_patch"];
+        trace?: never;
+    };
+    "/v1/me/hevy/exercises": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My Hevy exercise links
+         * @description Each of your Hevy exercise templates and the trainsync exercise it stands for, ordered by Hevy's template id and keyset-paginated: pass `next_cursor` back as `cursor`. `state`: `all`; `created`, the exercises the sync made for your own templates; `untracked`, no trainsync exercise and none to come; `pending`, made when a workout first uses the template. Answers while the connection is `disconnecting` too, until the worker has removed the links.
+         */
+        get: operations["exercise_links_v1_me_hevy_exercises_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/hevy/exercises/{template_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Link a Hevy exercise to a trainsync exercise
+         * @description Links one of your Hevy exercise templates to a built-in exercise or one of your own, or marks it "not tracked" with `null`. The link's `origin` becomes `manual`, and later syncs keep your choice. Your Hevy workouts with this template are then projected again in the background. Sending the same exercise again answers the same.
+         */
+        put: operations["relink_exercise_v1_me_hevy_exercises__template_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/hevy/webhook-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make a new Hevy webhook secret
+         * @description Makes a new secret for Hevy's webhook (32 random bytes) and answers, once, the URL and the `Authorization` header value to paste into the webhook form on Hevy's site. Only the secret's SHA-256 is stored, so it cannot be shown again: ask for a new one if it is lost. Every call replaces the secret before it, which stops working at once.
+         */
+        post: operations["create_webhook_secret_v1_me_hevy_webhook_secret_post"];
+        /**
+         * Remove my Hevy webhook secret
+         * @description Removes the webhook secret: Hevy's next delivery with it is refused. Answers the same when none is set, and while your connection is being removed (the secret went with the key). Remove the webhook on Hevy's site too.
+         */
+        delete: operations["remove_webhook_secret_v1_me_hevy_webhook_secret_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -763,7 +989,7 @@ export interface paths {
         };
         /**
          * Training calendar
-         * @description One entry per local day: of `year` (1 January to 31 December, cut at today), or without `year` of the last 12 months up to today. Training minutes (activities' moving time plus workout durations), sessions and the check-in status; never a future day.
+         * @description One entry per local day: of `year` (1 January to 31 December, cut at today), or without `year` of the last 12 months up to today. Training minutes (activities' moving time plus workout durations), sessions and the check-in status; never a future day. An activity that a workout links to (such as the Strava twin of a Hevy workout) counts once, as that workout, with the workout's minutes.
          */
         get: operations["heatmap_v1_stats_heatmap_get"];
         put?: never;
@@ -803,7 +1029,7 @@ export interface paths {
         };
         /**
          * One metric over time
-         * @description One point per bucket of the period: the sum of the bucket (zero-filled), or for `weight_kg` the mean (null without a weigh-in; with `bucket=day` also the 7-day moving average). `kcal` comes with the daily target. Default bucket: day up to 31 days, week up to 183 days, month beyond. `sport` limits the endurance metrics to a sport group.
+         * @description One point per bucket of the period: the sum of the bucket (zero-filled), or for `weight_kg` the mean (null without a weigh-in; with `bucket=day` also the 7-day moving average). `kcal` comes with the daily target. Default bucket: day up to 31 days, week up to 183 days, month beyond. `sport` limits the endurance metrics to a sport group. `active_minutes` are the heatmap's training minutes: an activity that a workout links to (such as the Strava twin of a Hevy workout) counts once, as that workout.
          */
         get: operations["series_v1_stats_series_get"];
         put?: never;
@@ -863,7 +1089,7 @@ export interface paths {
         };
         /**
          * Sync status
-         * @description Latest backfill and incremental run per active athlete, webhook intake and retry counts, current Strava rate-limit usage, and the circuit breaker state of every process that talks to Strava.
+         * @description Latest backfill and incremental run per active athlete, webhook intake and retry counts, current Strava rate-limit usage, and the circuit breaker state of every process that talks to Strava. `hevy`: your Hevy connection's first import and incremental sync, the Hevy request budget and the Hevy client's breakers.
          */
         get: operations["sync_status_v1_sync_status_get"];
         put?: never;
@@ -921,7 +1147,7 @@ export interface paths {
         };
         /**
          * List body metrics
-         * @description Oldest first; `from`/`to` inclusive.
+         * @description Each local day's weight in your time zone, oldest first; `from`/`to` inclusive. A day's weight is its latest measurement, so a later one of the same day (`PUT /v1/body/measurements`) is what this lists for it.
          */
         get: operations["list_body_metrics_v1_training_body_metrics_get"];
         put?: never;
@@ -942,7 +1168,7 @@ export interface paths {
         get?: never;
         /**
          * Record body weight for a day
-         * @description Upsert by date (idempotent).
+         * @description Upsert by date (idempotent): the weight entry of that local day in your time zone. The next writer of the date, this route or a check-in's `body_weight_kg`, replaces it.
          */
         put: operations["put_body_metric_v1_training_body_metrics__day__put"];
         post?: never;
@@ -1134,13 +1360,13 @@ export interface paths {
         get: operations["get_program_v1_training_programs__program_id__get"];
         /**
          * Replace a program
-         * @description Replaces name, goal, weeks and all days. Logged workouts stay; their link to a replaced program day becomes null.
+         * @description Replaces name, goal, weeks and the days, day by day in order: a new version of the program when anything differs, none when nothing does. Workouts keep their link to the day at the same place; the link to a removed day becomes null.
          */
         put: operations["replace_program_v1_training_programs__program_id__put"];
         post?: never;
         /**
          * Delete a program
-         * @description Deletes the program and its days; logged workouts stay.
+         * @description Deletes the program, its days and its versions; logged workouts stay.
          */
         delete: operations["delete_program_v1_training_programs__program_id__delete"];
         options?: never;
@@ -1162,6 +1388,66 @@ export interface paths {
          * @description Makes this the only active program (idempotent).
          */
         post: operations["activate_program_v1_training_programs__program_id__activate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/training/programs/{program_id}/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Compare two versions of a program
+         * @description What changed from version `from` to version `to`, as a typed list: the program's name, goal and weeks, then each day by its place, with its exercises (ADR 0043). `from` equal to `to` gives no changes; `from` above `to` reads the change backwards. `exercises` holds every exercise the changes name.
+         */
+        get: operations["diff_program_versions_v1_training_programs__program_id__diff_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/training/programs/{program_id}/revert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revert a program to an earlier version
+         * @description The content of the given version becomes the program's content as a new version, which records the number it restored: the history only grows. Workouts keep their link to the day at the same place; the link to a removed day becomes null. When the content already equals that version's, nothing is written and the answer holds the current version.
+         */
+        post: operations["revert_program_v1_training_programs__program_id__revert_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/training/programs/{program_id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a program's versions
+         * @description Every version of the program, newest first, keyset-paginated by number: pass `next_before` back as `before`. Each change of the program's content is one version: its creation, an edit that changed something, a revert (ADR 0043).
+         */
+        get: operations["list_program_versions_v1_training_programs__program_id__versions_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1264,7 +1550,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a workout
-         * @description Deletes the workout and its sets.
+         * @description Deletes the workout and its sets. A workout imported from Hevy is `409`: it is deleted at Hevy.
          */
         delete: operations["delete_workout_v1_training_workouts__workout_id__delete"];
         options?: never;
@@ -1283,7 +1569,7 @@ export interface paths {
         put?: never;
         /**
          * Finish a workout
-         * @description Sets `ended_at` (default now); an empty workout can be finished. Finishing again keeps the first `ended_at` (idempotent) but updates `notes` when sent.
+         * @description Sets `ended_at` (default now); an empty workout can be finished. Finishing again keeps the first `ended_at` (idempotent) but updates `notes` when sent. A workout imported from Hevy is `409`: it is changed at Hevy.
          */
         post: operations["finish_workout_v1_training_workouts__workout_id__finish_post"];
         delete?: never;
@@ -1302,15 +1588,35 @@ export interface paths {
         get?: never;
         /**
          * Log or correct a set (idempotent)
-         * @description Upsert by the client-generated `client_id` (ADR 0017): the first call creates the set (`201`), a retry or a correction with the same id updates that same set (`200`, same body for the same input). Retries and double taps never create a second set. An id already used in another workout is `409`.
+         * @description Upsert by the client-generated `client_id` (ADR 0017): the first call creates the set (`201`), a retry or a correction with the same id updates that same set (`200`, same body for the same input). Retries and double taps never create a second set. An id already used in another workout is `409`, and so is a workout imported from Hevy (`managed_by_hevy`): it is changed at Hevy.
          */
         put: operations["put_set_v1_training_workouts__workout_id__sets__client_id__put"];
         post?: never;
         /**
          * Delete a set
-         * @description Idempotent: deleting a set that is not there is also `204`.
+         * @description Idempotent: deleting a set that is not there is also `204`. A workout imported from Hevy is `409`: it is changed at Hevy.
          */
         delete: operations["delete_set_v1_training_workouts__workout_id__sets__client_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/webhooks/hevy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive a Hevy webhook delivery
+         * @description Hevy calls this when a workout is saved in the Hevy account the webhook belongs to, with `Authorization` as `POST /v1/me/hevy/webhook-secret` answered it ("Bearer " and the secret; the secret alone is taken too) and the body `{"workoutId": "…"}`. The secret is checked first, then the body (at most 1 KiB, other keys ignored). The delivery is stored once per user and workout and handed to the worker, which fetches the workout from Hevy with the user's key. Answers `200` for a stored delivery and for one stored already, and no other 2xx. No Hevy call happens here.
+         */
+        post: operations["receive_delivery_webhooks_hevy_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1728,6 +2034,12 @@ export interface components {
             value: number | null;
         };
         /**
+         * ChangeSource
+         * @description Who made a program version (P9.4, ADR 0043).
+         * @enum {string}
+         */
+        ChangeSource: "user" | "engine" | "llm";
+        /**
          * ChatOwner
          * @description Who a linked chat belongs to and how the bot should speak to them.
          * @example {
@@ -2006,7 +2318,7 @@ export interface components {
         };
         /** ConsistencyOut */
         ConsistencyOut: {
-            /** @description Local days with an activity or a workout */
+            /** @description Local days with an activity or a workout; an activity that a workout links to counts on the workout's day */
             active_days: components["schemas"]["Change"];
             /** @description Days with a check-in / days of the period */
             checkin_rate: components["schemas"]["Change"];
@@ -2062,6 +2374,43 @@ export interface components {
             workout_id: number;
         };
         /**
+         * DayAdded
+         * @description A place only on the `after` side; its exercises have no entries of their own.
+         * @example {
+         *       "day": {
+         *         "exercises": [
+         *           {
+         *             "exercise_id": 1,
+         *             "progression": "double",
+         *             "rep_max": 12,
+         *             "rep_min": 8,
+         *             "rest_seconds": 90,
+         *             "sets": 3,
+         *             "start_weight_kg": 100
+         *           }
+         *         ],
+         *         "name": "Lower B",
+         *         "start_time": "07:30:00",
+         *         "weekday": 4
+         *       },
+         *       "day_index": 2,
+         *       "type": "day_added"
+         *     }
+         */
+        DayAdded: {
+            day: components["schemas"]["SnapshotDay"];
+            /**
+             * Day Index
+             * @description The day's place in the program, from 0
+             */
+            day_index: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "day_added";
+        };
+        /**
          * DayLog
          * @example {
          *       "date": "2026-10-14",
@@ -2098,6 +2447,117 @@ export interface components {
              * @description In meal order, then as logged
              */
             entries: components["schemas"]["LogOut"][];
+        };
+        /**
+         * DayRemoved
+         * @description A place only on the `before` side; its exercises have no entries of their own.
+         * @example {
+         *       "day": {
+         *         "exercises": [
+         *           {
+         *             "exercise_id": 1,
+         *             "progression": "double",
+         *             "rep_max": 12,
+         *             "rep_min": 8,
+         *             "rest_seconds": 90,
+         *             "sets": 3,
+         *             "start_weight_kg": 100
+         *           }
+         *         ],
+         *         "name": "Lower B",
+         *         "start_time": "07:30:00",
+         *         "weekday": 4
+         *       },
+         *       "day_index": 2,
+         *       "type": "day_removed"
+         *     }
+         */
+        DayRemoved: {
+            day: components["schemas"]["SnapshotDay"];
+            /**
+             * Day Index
+             * @description The day's place in the program, from 0
+             */
+            day_index: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "day_removed";
+        };
+        /**
+         * DayRenamed
+         * @example {
+         *       "after": "Push",
+         *       "before": "Upper A",
+         *       "day_index": 0,
+         *       "type": "day_renamed"
+         *     }
+         */
+        DayRenamed: {
+            /** After */
+            after: string;
+            /** Before */
+            before: string;
+            /**
+             * Day Index
+             * @description The day's place in the program, from 0
+             */
+            day_index: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "day_renamed";
+        };
+        /**
+         * DayRescheduled
+         * @example {
+         *       "after": {
+         *         "start_time": "07:30:00",
+         *         "weekday": 1
+         *       },
+         *       "before": {
+         *         "start_time": "18:00:00",
+         *         "weekday": 0
+         *       },
+         *       "day_index": 0,
+         *       "type": "day_rescheduled"
+         *     }
+         */
+        DayRescheduled: {
+            after: components["schemas"]["DaySchedule"];
+            before: components["schemas"]["DaySchedule"];
+            /**
+             * Day Index
+             * @description The day's place in the program, from 0
+             */
+            day_index: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "day_rescheduled";
+        };
+        /**
+         * DaySchedule
+         * @description When the coach expects a day (ADR 0030).
+         * @example {
+         *       "start_time": "18:00:00",
+         *       "weekday": 0
+         *     }
+         */
+        DaySchedule: {
+            /**
+             * Start Time
+             * @description Local start time; null = the default
+             */
+            start_time: string | null;
+            /**
+             * Weekday
+             * @description 0 = Monday; null = the default spread
+             */
+            weekday: number | null;
         };
         /**
          * DaySummary
@@ -2303,6 +2763,41 @@ export interface components {
          */
         EstimateGap: "no_profile" | "no_body_weight";
         /**
+         * ExerciseAdded
+         * @example {
+         *       "day_index": 0,
+         *       "exercise": {
+         *         "exercise_id": 20,
+         *         "progression": "double",
+         *         "rep_max": 12,
+         *         "rep_min": 8,
+         *         "rest_seconds": 90,
+         *         "sets": 3,
+         *         "start_weight_kg": 60
+         *       },
+         *       "position": 2,
+         *       "type": "exercise_added"
+         *     }
+         */
+        ExerciseAdded: {
+            /**
+             * Day Index
+             * @description The day's place in the program, from 0
+             */
+            day_index: number;
+            exercise: components["schemas"]["SnapshotExercise"];
+            /**
+             * Position
+             * @description The exercise's place in the day on the `after` side, from 0
+             */
+            position: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "exercise_added";
+        };
+        /**
          * ExerciseCreate
          * @example {
          *       "equipment": "barbell",
@@ -2437,6 +2932,87 @@ export interface components {
             tonnage_kg: number;
         };
         /**
+         * ExerciseRemoved
+         * @example {
+         *       "day_index": 0,
+         *       "exercise": {
+         *         "exercise_id": 20,
+         *         "progression": "double",
+         *         "rep_max": 12,
+         *         "rep_min": 8,
+         *         "rest_seconds": 90,
+         *         "sets": 3,
+         *         "start_weight_kg": 60
+         *       },
+         *       "position": 1,
+         *       "type": "exercise_removed"
+         *     }
+         */
+        ExerciseRemoved: {
+            /**
+             * Day Index
+             * @description The day's place in the program, from 0
+             */
+            day_index: number;
+            exercise: components["schemas"]["SnapshotExercise"];
+            /**
+             * Position
+             * @description The exercise's place in the day on the `before` side
+             */
+            position: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "exercise_removed";
+        };
+        /**
+         * ExerciseSwapped
+         * @description One exercise put in for another at a place; `after` carries its whole dose.
+         * @example {
+         *       "after": {
+         *         "exercise_id": 22,
+         *         "progression": "double",
+         *         "rep_max": 8,
+         *         "rep_min": 6,
+         *         "rest_seconds": 120,
+         *         "sets": 4,
+         *         "start_weight_kg": 50
+         *       },
+         *       "before": {
+         *         "exercise_id": 20,
+         *         "progression": "double",
+         *         "rep_max": 12,
+         *         "rep_min": 8,
+         *         "rest_seconds": 90,
+         *         "sets": 3,
+         *         "start_weight_kg": 60
+         *       },
+         *       "day_index": 0,
+         *       "position": 0,
+         *       "type": "exercise_swapped"
+         *     }
+         */
+        ExerciseSwapped: {
+            after: components["schemas"]["SnapshotExercise"];
+            before: components["schemas"]["SnapshotExercise"];
+            /**
+             * Day Index
+             * @description The day's place in the program, from 0
+             */
+            day_index: number;
+            /**
+             * Position
+             * @description The exercise's place in the day on the `after` side, from 0
+             */
+            position: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "exercise_swapped";
+        };
+        /**
          * ExerciseUpdate
          * @description Only the fields that are sent change; the slug stays.
          * @example {
@@ -2451,6 +3027,44 @@ export interface components {
             primary_muscle?: components["schemas"]["Muscle"] | null;
             /** Secondary Muscles */
             secondary_muscles?: components["schemas"]["Muscle"][] | null;
+        };
+        /**
+         * ExercisesReordered
+         * @description The exercises paired across both sides stand in another order.
+         * @example {
+         *       "after": [
+         *         1,
+         *         20
+         *       ],
+         *       "before": [
+         *         20,
+         *         1
+         *       ],
+         *       "day_index": 0,
+         *       "type": "exercises_reordered"
+         *     }
+         */
+        ExercisesReordered: {
+            /**
+             * After
+             * @description The same ids in `after`'s order
+             */
+            after: number[];
+            /**
+             * Before
+             * @description The paired exercise ids in `before`'s order
+             */
+            before: number[];
+            /**
+             * Day Index
+             * @description The day's place in the program, from 0
+             */
+            day_index: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "exercises_reordered";
         };
         /**
          * FoodGroup
@@ -2720,6 +3334,265 @@ export interface components {
             weeks: number;
         };
         /**
+         * GoalChanged
+         * @example {
+         *       "after": "strength",
+         *       "before": "hypertrophy",
+         *       "type": "goal_changed"
+         *     }
+         */
+        GoalChanged: {
+            after: components["schemas"]["ProgramGoal"];
+            before: components["schemas"]["ProgramGoal"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "goal_changed";
+        };
+        /**
+         * GoalIn
+         * @example {
+         *       "exercise_id": 3,
+         *       "kind": "e1rm",
+         *       "target": 120,
+         *       "target_date": "2027-03-31"
+         *     }
+         */
+        GoalIn: {
+            /**
+             * Exercise Id
+             * @description Required for `e1rm`, refused for the other kinds: a built-in exercise or one of yours
+             */
+            exercise_id?: number | null;
+            kind: components["schemas"]["GoalKind"];
+            /**
+             * Target
+             * @description In the kind's unit (weight, e1rm and weekly_volume kg, body_fat_pct %, running_km km), above 0 and below the kind's limit: weight 500, body_fat_pct 100, e1rm 1000, weekly_volume 1000000, running_km 1000
+             */
+            target: number | string;
+            /**
+             * Target Date
+             * @description Optional: the date to reach it
+             */
+            target_date?: string | null;
+        };
+        /**
+         * GoalKind
+         * @enum {string}
+         */
+        GoalKind: "weight" | "body_fat_pct" | "e1rm" | "weekly_volume" | "running_km";
+        /**
+         * GoalList
+         * @example {
+         *       "items": [
+         *         {
+         *           "active": true,
+         *           "created_at": "2026-10-01T08:00:00Z",
+         *           "exercise_id": 3,
+         *           "id": 7,
+         *           "kind": "e1rm",
+         *           "target": 120,
+         *           "target_date": "2027-03-31",
+         *           "unit": "kg",
+         *           "updated_at": "2026-10-01T08:00:00Z"
+         *         }
+         *       ]
+         *     }
+         */
+        GoalList: {
+            /**
+             * Items
+             * @description By `id`
+             */
+            items: components["schemas"]["GoalOut"][];
+        };
+        /**
+         * GoalOut
+         * @example {
+         *       "active": true,
+         *       "created_at": "2026-10-01T08:00:00Z",
+         *       "exercise_id": 3,
+         *       "id": 7,
+         *       "kind": "e1rm",
+         *       "target": 120,
+         *       "target_date": "2027-03-31",
+         *       "unit": "kg",
+         *       "updated_at": "2026-10-01T08:00:00Z"
+         *     }
+         */
+        GoalOut: {
+            /** Active */
+            active: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Exercise Id
+             * @description The exercise of an `e1rm` goal; null otherwise
+             */
+            exercise_id: number | null;
+            /** Id */
+            id: number;
+            kind: components["schemas"]["GoalKind"];
+            /** Target */
+            target: number;
+            /** Target Date */
+            target_date: string | null;
+            /**
+             * Unit
+             * @description Fixed per kind: kg, % or km
+             */
+            unit: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * GoalPatch
+         * @description Only the fields sent change; `kind` and `exercise_id` never do.
+         * @example {
+         *       "active": true,
+         *       "target": 77.5
+         *     }
+         */
+        GoalPatch: {
+            /**
+             * Active
+             * @description At most one active goal per kind, or per exercise for e1rm
+             */
+            active?: boolean | null;
+            /**
+             * Target
+             * @description In the kind's unit (weight, e1rm and weekly_volume kg, body_fat_pct %, running_km km), above 0 and below the kind's limit: weight 500, body_fat_pct 100, e1rm 1000, weekly_volume 1000000, running_km 1000; checked against the goal's kind
+             */
+            target?: number | string | null;
+            /**
+             * Target Date
+             * @description null clears it
+             */
+            target_date?: string | null;
+        };
+        /** GoalPointOut */
+        GoalPointOut: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Value */
+            value: number;
+        };
+        /**
+         * GoalProgressOut
+         * @description The weight fixture of the plan (`docs/log/P9.1-brief.md`, 3.5 a) is the example.
+         * @example {
+         *       "as_of": "2026-10-29",
+         *       "current": 79.83,
+         *       "goal_id": 7,
+         *       "kind": "weight",
+         *       "on_track": false,
+         *       "points": [
+         *         {
+         *           "date": "2026-10-02",
+         *           "value": 80.1
+         *         },
+         *         {
+         *           "date": "2026-10-04",
+         *           "value": 79.99
+         *         },
+         *         {
+         *           "date": "2026-10-08",
+         *           "value": 79.98
+         *         },
+         *         {
+         *           "date": "2026-10-09",
+         *           "value": 80.03
+         *         },
+         *         {
+         *           "date": "2026-10-29",
+         *           "value": 79.83
+         *         }
+         *       ],
+         *       "progress_pct": 8.5,
+         *       "projected_date": "2027-06-02",
+         *       "projected_value": 79.3,
+         *       "rate_per_week": -0.06,
+         *       "start": 80,
+         *       "status": "ok",
+         *       "target": 78,
+         *       "target_date": "2026-12-31",
+         *       "unit": "kg"
+         *     }
+         */
+        GoalProgressOut: {
+            /**
+             * As Of
+             * Format: date
+             * @description Today in your time zone
+             */
+            as_of: string;
+            /**
+             * Current
+             * @description The kind's value as of `as_of`; null if none
+             */
+            current: number | null;
+            /** Goal Id */
+            goal_id: number;
+            kind: components["schemas"]["GoalKind"];
+            /**
+             * On Track
+             * @description Whether `projected_value` reaches the target; true when achieved; null without a target date or with `insufficient_data`
+             */
+            on_track: boolean | null;
+            /**
+             * Points
+             * @description The series the line was fitted to: the last 28 days, or the 8 complete ISO weeks before this one (Mondays) for weekly_volume and running_km
+             */
+            points: components["schemas"]["GoalPointOut"][];
+            /**
+             * Progress Pct
+             * @description (start - current) / (start - target) x 100, not clamped; null without start or current, or when start equals target
+             */
+            progress_pct: number | null;
+            /**
+             * Projected Date
+             * @description When the line reaches the target; null with `insufficient_data` or without a line (fewer than 2 points), when the line is flat or points away from the target, and once achieved
+             */
+            projected_date: string | null;
+            /**
+             * Projected Value
+             * @description `current` plus the line's slope per day times the days from the day of `current` (the last day with a value; for weekly kinds the Monday of the last complete week) to `target_date`; null without a target date or a rate
+             */
+            projected_value: number | null;
+            /**
+             * Rate Per Week
+             * @description The slope of a least-squares line through `points`, per week; null with `insufficient_data` or with fewer than 2 points
+             */
+            rate_per_week: number | null;
+            /**
+             * Start
+             * @description The kind's value as of the day the goal was created; null if none
+             */
+            start: number | null;
+            status: components["schemas"]["GoalStatus"];
+            /** Target */
+            target: number;
+            /** Target Date */
+            target_date: string | null;
+            /** Unit */
+            unit: string;
+        };
+        /**
+         * GoalStatus
+         * @enum {string}
+         */
+        GoalStatus: "ok" | "achieved" | "insufficient_data";
+        /**
          * HTTPValidationError
          * @example {
          *       "detail": [
@@ -2751,7 +3624,7 @@ export interface components {
             sessions: number;
             /**
              * Value
-             * @description Training minutes (activities' moving time + workouts)
+             * @description Training minutes (activities' moving time + workouts; an activity that a workout links to counts as that workout)
              */
             value: number;
         };
@@ -2801,6 +3674,439 @@ export interface components {
              * @description The chosen year; for the last 12 months, the year of today
              */
             year: number;
+        };
+        /**
+         * HevyBudgetOut
+         * @description Hevy's request budget, shared by every user of this server (ADR 0040, "Budget").
+         */
+        HevyBudgetOut: {
+            /**
+             * Blocked Until
+             * @description Set after a 429 from Hevy: no call goes out until then
+             */
+            blocked_until: string | null;
+            /**
+             * Used Ratio
+             * @description Share of this 5-minute window used, by every user
+             */
+            used_ratio: number;
+            /**
+             * Window Start
+             * Format: date-time
+             */
+            window_start: string;
+        };
+        /**
+         * HevyConnectionOut
+         * @description The connection's state. Never the key or a part of it.
+         * @example {
+         *       "backfill_finished_at": "2026-12-09T08:04:30Z",
+         *       "backfill_started_at": "2026-12-09T08:00:02Z",
+         *       "connected_at": "2026-12-09T08:00:00Z",
+         *       "exercise_links": {
+         *         "created": 1,
+         *         "pending": 312,
+         *         "total": 452,
+         *         "untracked": 74
+         *       },
+         *       "last_error": "invalid_key",
+         *       "last_synced_at": "2026-12-09T18:15:00Z",
+         *       "last_webhook_at": "2026-12-09T18:02:41Z",
+         *       "push_routines": true,
+         *       "routines": {
+         *         "errors": 0,
+         *         "managed": 4,
+         *         "pushed_at": "2026-12-09T18:20:00Z",
+         *         "unmanaged": 2
+         *       },
+         *       "status": "invalid",
+         *       "username": "lifter_1",
+         *       "webhook_secret_set": true
+         *     }
+         */
+        HevyConnectionOut: {
+            /**
+             * Backfill Finished At
+             * @description When the first import finished
+             */
+            backfill_finished_at: string | null;
+            /**
+             * Backfill Started At
+             * @description When the first import started
+             */
+            backfill_started_at: string | null;
+            /**
+             * Connected At
+             * Format: date-time
+             */
+            connected_at: string;
+            /** @description Your exercise links; all zero until the first template sync has run */
+            exercise_links: components["schemas"]["HevyLinkCounts"];
+            /**
+             * Last Error
+             * @description A fixed code, such as `invalid_key`
+             */
+            last_error: string | null;
+            /** Last Synced At */
+            last_synced_at: string | null;
+            /** Last Webhook At */
+            last_webhook_at: string | null;
+            /**
+             * Push Routines
+             * @description Your active program is sent to Hevy as routines; `PATCH /v1/me/hevy` switches it
+             */
+            push_routines: boolean;
+            /** @description The routines sent to your Hevy account; all zero until the first push */
+            routines: components["schemas"]["HevyRoutineCounts"];
+            /** @description `active`; `invalid` once Hevy refused the stored key (save a new one); `disconnecting` until the worker has removed your Hevy data */
+            status: components["schemas"]["HevyStatus"];
+            /**
+             * Username
+             * @description The Hevy username, when Hevy sent one
+             */
+            username: string | null;
+            /**
+             * Webhook Secret Set
+             * @description A webhook secret is set (`POST /v1/me/hevy/webhook-secret`); never the secret. `last_webhook_at` says when Hevy last reached trainsync with it
+             */
+            webhook_secret_set: boolean;
+        };
+        /**
+         * HevyDisconnectOut
+         * @description `DELETE` answers at once; the worker removes the rest.
+         * @example {
+         *       "deleted_at_hevy": false,
+         *       "status": "disconnecting"
+         *     }
+         */
+        HevyDisconnectOut: {
+            /**
+             * Deleted At Hevy
+             * @description Nothing is deleted in your Hevy account: routines sent there stay
+             * @constant
+             */
+            deleted_at_hevy: false;
+            /**
+             * Status
+             * @description The key is deleted; your Hevy data here follows shortly
+             * @constant
+             */
+            status: "disconnecting";
+        };
+        /**
+         * HevyExerciseLinkIn
+         * @description The trainsync exercise a Hevy template stands for.
+         * @example {
+         *       "exercise_id": 20
+         *     }
+         */
+        HevyExerciseLinkIn: {
+            /**
+             * Exercise Id
+             * @description A built-in exercise or one of your own; `null` for "not tracked". Required: send `null` explicitly
+             */
+            exercise_id: number | null;
+        };
+        /**
+         * HevyExerciseLinkOut
+         * @description One Hevy exercise template of yours and the trainsync exercise it stands for.
+         * @example {
+         *       "exercise_id": 20,
+         *       "exercise_name": "Bench Press",
+         *       "hevy_template_id": "79D0BB3A",
+         *       "hevy_title": "Bench Press (Barbell)",
+         *       "hevy_type": "weight_reps",
+         *       "origin": "builtin",
+         *       "updated_at": "2026-12-10T08:00:05Z"
+         *     }
+         */
+        HevyExerciseLinkOut: {
+            /**
+             * Exercise Id
+             * @description `null`: no trainsync exercise
+             */
+            exercise_id: number | null;
+            /**
+             * Exercise Name
+             * @description The exercise's name; `null` without one
+             */
+            exercise_name: string | null;
+            /**
+             * Hevy Template Id
+             * @description Hevy's template id: 8 characters for a built-in template, a UUID for yours
+             */
+            hevy_template_id: string;
+            /**
+             * Hevy Title
+             * @description The title as your Hevy template list has it
+             */
+            hevy_title: string;
+            /**
+             * Hevy Type
+             * @description How Hevy counts it, as Hevy sends it, e.g. `weight_reps`
+             */
+            hevy_type: string;
+            /** @description Who decided: `builtin` (trainsync's map of Hevy's library), `created` (the sync made an exercise for your own template), `untracked` (no counterpart here), `pending` (the exercise is made when a workout first uses the template), `manual` (you), `pushed` (trainsync made this template in your Hevy account for one of its exercises, to send a routine) */
+            origin: components["schemas"]["LinkOrigin"];
+            /**
+             * Updated At
+             * Format: date-time
+             * @description When the link or Hevy's values last changed
+             */
+            updated_at: string;
+        };
+        /**
+         * HevyExerciseLinkPage
+         * @description One page of your exercise links, ordered by `hevy_template_id`.
+         * @example {
+         *       "items": [
+         *         {
+         *           "exercise_id": 20,
+         *           "exercise_name": "Bench Press",
+         *           "hevy_template_id": "79D0BB3A",
+         *           "hevy_title": "Bench Press (Barbell)",
+         *           "hevy_type": "weight_reps",
+         *           "origin": "builtin",
+         *           "updated_at": "2026-12-10T08:00:05Z"
+         *         }
+         *       ],
+         *       "next_cursor": "79D0BB3A"
+         *     }
+         */
+        HevyExerciseLinkPage: {
+            /** Items */
+            items: components["schemas"]["HevyExerciseLinkOut"][];
+            /**
+             * Next Cursor
+             * @description Pass as `cursor` for the next page; `null` on the last page
+             */
+            next_cursor: string | null;
+        };
+        /**
+         * HevyImportOut
+         * @description The first import of your Hevy history (P9.14).
+         */
+        HevyImportOut: {
+            /**
+             * Finished At
+             * @description When it finished; null while it runs
+             */
+            finished_at: string | null;
+            /**
+             * Page Count
+             * @description Pages Hevy had at the last page read; null before the first page
+             */
+            page_count: number | null;
+            /**
+             * Pages Read
+             * @description Events pages imported so far (10 workouts each)
+             */
+            pages_read: number;
+            /**
+             * Started At
+             * @description When the first import started
+             */
+            started_at: string | null;
+        };
+        /**
+         * HevyKeyIn
+         * @description Your Hevy API key.
+         * @example {
+         *       "api_key": "your-hevy-api-key"
+         *     }
+         */
+        HevyKeyIn: {
+            /**
+             * Api Key
+             * Format: password
+             * @description Your personal Hevy API key (needs Hevy Pro). Surrounding white space is ignored. Stored encrypted and never shown again.
+             */
+            api_key: string;
+        };
+        /**
+         * HevyLinkCounts
+         * @description How your Hevy exercise templates are linked. `GET /v1/me/hevy/exercises` lists them.
+         * @example {
+         *       "created": 1,
+         *       "pending": 312,
+         *       "total": 452,
+         *       "untracked": 74
+         *     }
+         */
+        HevyLinkCounts: {
+            /**
+             * Created
+             * @description Linked to an exercise the sync made for you (`origin` `created`)
+             */
+            created: number;
+            /**
+             * Pending
+             * @description Built-in templates whose exercise is made when a workout first uses them
+             */
+            pending: number;
+            /**
+             * Total
+             * @description Every Hevy exercise template of yours that has a link
+             */
+            total: number;
+            /**
+             * Untracked
+             * @description Not tracked: no trainsync exercise and none to come, because the muscle group has no counterpart here or you chose "not tracked"
+             */
+            untracked: number;
+        };
+        /**
+         * HevyPushIn
+         * @description Whether your active program is sent to Hevy as routines.
+         * @example {
+         *       "push_routines": true
+         *     }
+         */
+        HevyPushIn: {
+            /**
+             * Push Routines
+             * @description Send your active program to Hevy as routines (`true`), or stop sending (`false`). Routines already sent stay in Hevy
+             */
+            push_routines: boolean;
+        };
+        /**
+         * HevyRoutineCounts
+         * @description The routines trainsync keeps in your Hevy account, one per day of your active program.
+         * @example {
+         *       "errors": 0,
+         *       "managed": 4,
+         *       "pushed_at": "2026-12-09T18:20:00Z",
+         *       "unmanaged": 2
+         *     }
+         */
+        HevyRoutineCounts: {
+            /**
+             * Errors
+             * @description Program days whose last push had a problem: an exercise left out, a routine Hevy refused, or no exercise to send
+             */
+            errors: number;
+            /**
+             * Managed
+             * @description Routines trainsync keeps up to date, one per day of your active program
+             */
+            managed: number;
+            /**
+             * Pushed At
+             * @description The last time a routine was written at Hevy; `null` before the first
+             */
+            pushed_at: string | null;
+            /**
+             * Unmanaged
+             * @description Routines trainsync made in your Hevy account that it no longer updates, after a day was removed or another program became active; delete them in the Hevy app if you like
+             */
+            unmanaged: number;
+        };
+        /**
+         * HevyStatus
+         * @enum {string}
+         */
+        HevyStatus: "active" | "invalid" | "disconnecting";
+        /**
+         * HevySyncOut
+         * @description Your Hevy connection's import and sync (P9.14, ADR 0040).
+         * @example {
+         *       "budget": {
+         *         "blocked_until": "2026-12-10T09:20:00Z",
+         *         "used_ratio": 0.42,
+         *         "window_start": "2026-12-10T09:15:00Z"
+         *       },
+         *       "circuit": {
+         *         "processes": [],
+         *         "state": "closed"
+         *       },
+         *       "events_since": "2026-12-10T09:15:00Z",
+         *       "first_import": {
+         *         "finished_at": "2026-12-09T08:04:30Z",
+         *         "page_count": 45,
+         *         "pages_read": 45,
+         *         "started_at": "2026-12-09T08:00:02Z"
+         *       },
+         *       "last_error": "invalid_key",
+         *       "last_synced_at": "2026-12-10T09:15:04Z",
+         *       "skipped_sets": {
+         *         "no_link": 3,
+         *         "not_projected_type": 212,
+         *         "untracked": 9
+         *       },
+         *       "status": "invalid",
+         *       "workouts": 448
+         *     }
+         */
+        HevySyncOut: {
+            budget: components["schemas"]["HevyBudgetOut"];
+            /** @description The Hevy client's breaker in every process */
+            circuit: components["schemas"]["CircuitOut"];
+            /**
+             * Events Since
+             * @description The next incremental sync reads Hevy's changes from here, less the overlap; null until the first import finished
+             */
+            events_since: string | null;
+            first_import: components["schemas"]["HevyImportOut"];
+            /**
+             * Last Error
+             * @description A fixed code, such as `invalid_key`
+             */
+            last_error: string | null;
+            /**
+             * Last Synced At
+             * @description When the first import or the last incremental sync finished
+             */
+            last_synced_at: string | null;
+            /**
+             * Skipped Sets
+             * @description Hevy sets not imported, summed over your Hevy workouts, by reason
+             */
+            skipped_sets: {
+                [key: string]: number;
+            };
+            /** @description `active`; `invalid` once Hevy refused the stored key (save a new one); `disconnecting` until the worker has removed your Hevy data */
+            status: components["schemas"]["HevyStatus"];
+            /**
+             * Workouts
+             * @description Your Hevy workouts imported
+             */
+            workouts: number;
+        };
+        /**
+         * HevyWebhookAck
+         * @description `POST /webhooks/hevy` answers `200` with this, and with no other 2xx (Hevy's rule).
+         * @example {
+         *       "status": "queued"
+         *     }
+         */
+        HevyWebhookAck: {
+            /**
+             * Status
+             * @description `queued`: stored and handed to the worker; `duplicate`: stored already
+             * @enum {string}
+             */
+            status: "queued" | "duplicate";
+        };
+        /**
+         * HevyWebhookSecretOut
+         * @description What to paste into the webhook form on Hevy's site (P9.15). Shown once: only its SHA-256
+         *     is stored, and a new `POST` replaces it.
+         * @example {
+         *       "authorization": "Bearer EXAMPLE-not-a-real-webhook-value-0000000000",
+         *       "url": "https://trainsync.example.ts.net/webhooks/hevy"
+         *     }
+         */
+        HevyWebhookSecretOut: {
+            /**
+             * Authorization
+             * @description The `Authorization` header value: `Bearer ` and the secret (43 characters). Shown once; ask for a new one if it is lost
+             */
+            authorization: string;
+            /**
+             * Url
+             * @description The webhook URL: `<PUBLIC_API_BASE_URL>/webhooks/hevy`
+             */
+            url: string;
         };
         /**
          * InviteCreated
@@ -2920,6 +4226,21 @@ export interface components {
             /** Workout Id */
             workout_id: number;
         };
+        /** LeanMassOut */
+        LeanMassOut: {
+            /**
+             * Derived
+             * @description true: weight x (1 - body fat / 100), from a body fat and the nearest weight within 5 minutes; false: measured
+             */
+            derived: boolean;
+            /** Lean Mass Kg */
+            lean_mass_kg: number;
+            /**
+             * Measured At
+             * Format: date-time
+             */
+            measured_at: string;
+        };
         /**
          * LinkCode
          * @example {
@@ -2958,6 +4279,12 @@ export interface components {
             /** Code */
             code: string;
         };
+        /**
+         * LinkOrigin
+         * @description Who decided a link (ADR 0040, "Exercise links, in detail").
+         * @enum {string}
+         */
+        LinkOrigin: "builtin" | "created" | "untracked" | "pending" | "manual" | "pushed";
         /**
          * LinkStatus
          * @example {
@@ -3134,6 +4461,110 @@ export interface components {
          * @enum {string}
          */
         Meal: "breakfast" | "lunch" | "dinner" | "snack";
+        /**
+         * MeasurementIn
+         * @example {
+         *       "kind": "weight",
+         *       "measured_at": "2026-10-18T07:42:10+03:00",
+         *       "value": 78.4
+         *     }
+         */
+        MeasurementIn: {
+            kind: components["schemas"]["MeasurementKind"];
+            /**
+             * Measured At
+             * Format: date-time
+             * @description With an offset; stored rounded half up to the second
+             */
+            measured_at: string;
+            /**
+             * Value
+             * @description In the kind's unit, above 0 and below the kind's limit: weight and lean_mass_kg 500 kg, body_fat_pct 100 %, height_cm 300 cm, bmi 200 kg/m2, resting_hr 300 bpm
+             */
+            value: number | string;
+        };
+        /**
+         * MeasurementKind
+         * @enum {string}
+         */
+        MeasurementKind: "weight" | "body_fat_pct" | "lean_mass_kg" | "height_cm" | "bmi" | "resting_hr";
+        /**
+         * MeasurementOut
+         * @example {
+         *       "created_at": "2026-10-18T04:45:00Z",
+         *       "id": 42,
+         *       "kind": "weight",
+         *       "measured_at": "2026-10-18T04:42:10Z",
+         *       "source": "apple_health",
+         *       "source_name": "Xiaomi Home",
+         *       "unit": "kg",
+         *       "value": 78.4
+         *     }
+         */
+        MeasurementOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: number;
+            kind: components["schemas"]["MeasurementKind"];
+            /**
+             * Measured At
+             * Format: date-time
+             */
+            measured_at: string;
+            source: components["schemas"]["MeasurementSource"];
+            /**
+             * Source Name
+             * @description The device or app that measured; null if none
+             */
+            source_name: string | null;
+            /**
+             * Unit
+             * @description Fixed per kind: kg, %, cm, kg/m2 or bpm
+             */
+            unit: string;
+            /** Value */
+            value: number;
+        };
+        /**
+         * MeasurementPage
+         * @example {
+         *       "items": [
+         *         {
+         *           "created_at": "2026-10-18T04:45:00Z",
+         *           "id": 42,
+         *           "kind": "weight",
+         *           "measured_at": "2026-10-18T04:42:10Z",
+         *           "source": "apple_health",
+         *           "source_name": "Xiaomi Home",
+         *           "unit": "kg",
+         *           "value": 78.4
+         *         }
+         *       ],
+         *       "next_cursor": "eyJtZWFzdXJlZF9hdCI6ICIyMDI2LTEwLTE4VDA0OjQyOjEwKzAwOjAwIiwgImlkIjogNDJ9"
+         *     }
+         */
+        MeasurementPage: {
+            /**
+             * Items
+             * @description Newest first: `measured_at`, then `id`
+             */
+            items: components["schemas"]["MeasurementOut"][];
+            /**
+             * Next Cursor
+             * @description Pass as `cursor` for the next page; `null` on the last page
+             */
+            next_cursor: string | null;
+        };
+        /**
+         * MeasurementSource
+         * @description Who wrote a sample (ADR 0042). `hevy` (P9.16) ranks below the others in a day's value.
+         * @enum {string}
+         */
+        MeasurementSource: "manual" | "apple_health" | "apple_health_export" | "checkin" | "hevy";
         /**
          * Metric
          * @enum {string}
@@ -3701,6 +5132,108 @@ export interface components {
             weekday?: number | null;
         };
         /**
+         * ProgramDiffOut
+         * @description `before` in an entry is version `from_version`'s value, `after` version `to_version`'s.
+         * @example {
+         *       "changes": [
+         *         {
+         *           "after": {
+         *             "exercise_id": 22,
+         *             "progression": "double",
+         *             "rep_max": 8,
+         *             "rep_min": 6,
+         *             "rest_seconds": 120,
+         *             "sets": 4,
+         *             "start_weight_kg": 50
+         *           },
+         *           "before": {
+         *             "exercise_id": 20,
+         *             "progression": "double",
+         *             "rep_max": 12,
+         *             "rep_min": 8,
+         *             "rest_seconds": 90,
+         *             "sets": 3,
+         *             "start_weight_kg": 60
+         *           },
+         *           "day_index": 0,
+         *           "position": 0,
+         *           "type": "exercise_swapped"
+         *         },
+         *         {
+         *           "after": 90,
+         *           "before": 100,
+         *           "day_index": 1,
+         *           "exercise_id": 1,
+         *           "position": 0,
+         *           "type": "weight_changed"
+         *         }
+         *       ],
+         *       "exercises": [
+         *         {
+         *           "equipment": "barbell",
+         *           "id": 1,
+         *           "is_custom": false,
+         *           "movement_pattern": "squat",
+         *           "name": "Back Squat",
+         *           "primary_muscle": "quads",
+         *           "secondary_muscles": [
+         *             "glutes",
+         *             "hamstrings",
+         *             "core"
+         *           ],
+         *           "slug": "back-squat"
+         *         },
+         *         {
+         *           "equipment": "barbell",
+         *           "id": 20,
+         *           "is_custom": false,
+         *           "movement_pattern": "horizontal_push",
+         *           "name": "Bench Press",
+         *           "primary_muscle": "chest",
+         *           "secondary_muscles": [
+         *             "triceps",
+         *             "shoulders"
+         *           ],
+         *           "slug": "bench-press"
+         *         },
+         *         {
+         *           "equipment": "dumbbell",
+         *           "id": 22,
+         *           "is_custom": false,
+         *           "movement_pattern": "horizontal_push",
+         *           "name": "Dumbbell Bench Press",
+         *           "primary_muscle": "chest",
+         *           "secondary_muscles": [
+         *             "triceps",
+         *             "shoulders"
+         *           ],
+         *           "slug": "dumbbell-bench-press"
+         *         }
+         *       ],
+         *       "from_version": 2,
+         *       "program_id": 3,
+         *       "to_version": 3
+         *     }
+         */
+        ProgramDiffOut: {
+            /**
+             * Changes
+             * @description What changed, in order: the program, then each day by place (ADR 0043)
+             */
+            changes: (components["schemas"]["ProgramRenamed"] | components["schemas"]["GoalChanged"] | components["schemas"]["WeeksChanged"] | components["schemas"]["DayAdded"] | components["schemas"]["DayRemoved"] | components["schemas"]["DayRenamed"] | components["schemas"]["DayRescheduled"] | components["schemas"]["ExerciseAdded"] | components["schemas"]["ExerciseRemoved"] | components["schemas"]["ExerciseSwapped"] | components["schemas"]["ExercisesReordered"] | components["schemas"]["SetsChanged"] | components["schemas"]["RepsChanged"] | components["schemas"]["RestChanged"] | components["schemas"]["WeightChanged"] | components["schemas"]["ProgressionChanged"])[];
+            /**
+             * Exercises
+             * @description Every exercise the changes name, by id, so they can be shown by name
+             */
+            exercises: components["schemas"]["ExerciseOut"][];
+            /** From Version */
+            from_version: number;
+            /** Program Id */
+            program_id: number;
+            /** To Version */
+            to_version: number;
+        };
+        /**
          * ProgramGoal
          * @enum {string}
          */
@@ -3818,6 +5351,7 @@ export interface components {
          *           "goal": "hypertrophy",
          *           "id": 3,
          *           "name": "Upper/Lower",
+         *           "version": 3,
          *           "weeks": 8
          *         }
          *       ]
@@ -3870,6 +5404,7 @@ export interface components {
          *       "goal": "hypertrophy",
          *       "id": 3,
          *       "name": "Upper/Lower",
+         *       "version": 3,
          *       "weeks": 8
          *     }
          */
@@ -3890,6 +5425,11 @@ export interface components {
             id: number;
             /** Name */
             name: string;
+            /**
+             * Version
+             * @description The program's current version: each change of its content is the next one (`GET /v1/training/programs/{program_id}/versions`)
+             */
+            version?: number;
             /** Weeks */
             weeks: number;
         };
@@ -3956,6 +5496,25 @@ export interface components {
             template: components["schemas"]["Template"];
         };
         /**
+         * ProgramRenamed
+         * @example {
+         *       "after": "Upper/Lower, heavy",
+         *       "before": "Upper/Lower",
+         *       "type": "program_renamed"
+         *     }
+         */
+        ProgramRenamed: {
+            /** After */
+            after: string;
+            /** Before */
+            before: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "program_renamed";
+        };
+        /**
          * ProgramSummary
          * @example {
          *       "active": true,
@@ -3964,6 +5523,7 @@ export interface components {
          *       "goal": "hypertrophy",
          *       "id": 3,
          *       "name": "Upper/Lower",
+         *       "version": 3,
          *       "weeks": 8
          *     }
          */
@@ -3982,14 +5542,128 @@ export interface components {
             id: number;
             /** Name */
             name: string;
+            /**
+             * Version
+             * @description The program's current version: each change of its content is the next one (`GET /v1/training/programs/{program_id}/versions`)
+             */
+            version?: number;
             /** Weeks */
             weeks: number;
+        };
+        /**
+         * ProgramVersionOut
+         * @example {
+         *       "change_source": "user",
+         *       "created_at": "2026-12-12T09:30:00Z",
+         *       "reason": "Back to the heavier start",
+         *       "restored_version": 2,
+         *       "version": 4
+         *     }
+         */
+        ProgramVersionOut: {
+            /** @description Who made it: `user` (created, edited or reverted the program). `engine` and `llm` are kept for approved proposals of the adaptive engine and of the assistant, which nothing makes yet */
+            change_source: components["schemas"]["ChangeSource"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Reason
+             * @description Why, as given with the change
+             */
+            reason?: string | null;
+            /**
+             * Restored Version
+             * @description A revert: the version whose content it restored
+             */
+            restored_version?: number | null;
+            /**
+             * Version
+             * @description Its number: 1 for the program as created, then one up
+             */
+            version: number;
+        };
+        /**
+         * ProgramVersionPage
+         * @description One page of a program's versions, newest first.
+         * @example {
+         *       "current_version": 4,
+         *       "items": [
+         *         {
+         *           "change_source": "user",
+         *           "created_at": "2026-12-12T09:30:00Z",
+         *           "reason": "Back to the heavier start",
+         *           "restored_version": 2,
+         *           "version": 4
+         *         },
+         *         {
+         *           "change_source": "engine",
+         *           "created_at": "2026-12-06T19:00:00Z",
+         *           "reason": "Bench press stalled for three sessions",
+         *           "version": 3
+         *         }
+         *       ],
+         *       "next_before": 3,
+         *       "program_id": 3
+         *     }
+         */
+        ProgramVersionPage: {
+            /**
+             * Current Version
+             * @description The program's version now, the newest
+             */
+            current_version: number;
+            /** Items */
+            items: components["schemas"]["ProgramVersionOut"][];
+            /**
+             * Next Before
+             * @description Pass as `before` for the next page; null on the last page
+             */
+            next_before: number | null;
+            /** Program Id */
+            program_id: number;
         };
         /**
          * Progression
          * @enum {string}
          */
         Progression: "double" | "none";
+        /**
+         * ProgressionChanged
+         * @example {
+         *       "after": "none",
+         *       "before": "double",
+         *       "day_index": 0,
+         *       "exercise_id": 20,
+         *       "position": 0,
+         *       "type": "progression_changed"
+         *     }
+         */
+        ProgressionChanged: {
+            after: components["schemas"]["Progression"];
+            before: components["schemas"]["Progression"];
+            /**
+             * Day Index
+             * @description The day's place in the program, from 0
+             */
+            day_index: number;
+            /**
+             * Exercise Id
+             * @description The exercise of the library on both sides
+             */
+            exercise_id: number;
+            /**
+             * Position
+             * @description The exercise's place in the day on the `after` side, from 0
+             */
+            position: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "progression_changed";
+        };
         /**
          * PrsOut
          * @example {
@@ -4239,6 +5913,60 @@ export interface components {
             mode: "invite" | "open" | "closed";
         };
         /**
+         * RepRange
+         * @example {
+         *       "rep_max": 12,
+         *       "rep_min": 8
+         *     }
+         */
+        RepRange: {
+            /** Rep Max */
+            rep_max: number;
+            /** Rep Min */
+            rep_min: number;
+        };
+        /**
+         * RepsChanged
+         * @example {
+         *       "after": {
+         *         "rep_max": 10,
+         *         "rep_min": 6
+         *       },
+         *       "before": {
+         *         "rep_max": 12,
+         *         "rep_min": 8
+         *       },
+         *       "day_index": 0,
+         *       "exercise_id": 20,
+         *       "position": 0,
+         *       "type": "reps_changed"
+         *     }
+         */
+        RepsChanged: {
+            after: components["schemas"]["RepRange"];
+            before: components["schemas"]["RepRange"];
+            /**
+             * Day Index
+             * @description The day's place in the program, from 0
+             */
+            day_index: number;
+            /**
+             * Exercise Id
+             * @description The exercise of the library on both sides
+             */
+            exercise_id: number;
+            /**
+             * Position
+             * @description The exercise's place in the day on the `after` side, from 0
+             */
+            position: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "reps_changed";
+        };
+        /**
          * ResetIn
          * @example {
          *       "password": "a brand new password",
@@ -4266,6 +5994,68 @@ export interface components {
             expires_at: string;
             /** Url */
             url: string;
+        };
+        /**
+         * RestChanged
+         * @example {
+         *       "after": 120,
+         *       "before": 90,
+         *       "day_index": 0,
+         *       "exercise_id": 20,
+         *       "position": 0,
+         *       "type": "rest_changed"
+         *     }
+         */
+        RestChanged: {
+            /**
+             * After
+             * @description Seconds
+             */
+            after: number;
+            /**
+             * Before
+             * @description Seconds
+             */
+            before: number;
+            /**
+             * Day Index
+             * @description The day's place in the program, from 0
+             */
+            day_index: number;
+            /**
+             * Exercise Id
+             * @description The exercise of the library on both sides
+             */
+            exercise_id: number;
+            /**
+             * Position
+             * @description The exercise's place in the day on the `after` side, from 0
+             */
+            position: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "rest_changed";
+        };
+        /**
+         * RevertIn
+         * @example {
+         *       "reason": "Back to the heavier start",
+         *       "version": 2
+         *     }
+         */
+        RevertIn: {
+            /**
+             * Reason
+             * @description Why; stored with the new version
+             */
+            reason?: string | null;
+            /**
+             * Version
+             * @description The version whose content becomes the program's
+             */
+            version: number;
         };
         /**
          * Role
@@ -4522,6 +6312,43 @@ export interface components {
             workout_id: number;
         };
         /**
+         * SetsChanged
+         * @example {
+         *       "after": 4,
+         *       "before": 3,
+         *       "day_index": 0,
+         *       "exercise_id": 20,
+         *       "position": 0,
+         *       "type": "sets_changed"
+         *     }
+         */
+        SetsChanged: {
+            /** After */
+            after: number;
+            /** Before */
+            before: number;
+            /**
+             * Day Index
+             * @description The day's place in the program, from 0
+             */
+            day_index: number;
+            /**
+             * Exercise Id
+             * @description The exercise of the library on both sides
+             */
+            exercise_id: number;
+            /**
+             * Position
+             * @description The exercise's place in the day on the `after` side, from 0
+             */
+            position: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "sets_changed";
+        };
+        /**
          * SettingsOut
          * @description Effective values; `custom` names the ones the user set (the rest follow the defaults).
          * @example {
@@ -4648,6 +6475,85 @@ export interface components {
          * @enum {string}
          */
         Sex: "male" | "female";
+        /**
+         * SkipReason
+         * @description Why a Hevy set is not stored in `workout_sets`: the keys of `hevy_workouts.skipped`.
+         *
+         *     In the order a set is tested; the first rule it fails names it (ADR 0040, "Workout import,
+         *     in detail"). A table's vocabulary, so `training` and `sync` read it as they read the table.
+         * @enum {string}
+         */
+        SkipReason: "no_link" | "unknown_type" | "not_projected_type" | "no_reps" | "reps_out_of_range" | "weight_out_of_range" | "untracked";
+        /**
+         * SnapshotDay
+         * @description A day of a version; its place is its index in the version's list of days.
+         * @example {
+         *       "exercises": [
+         *         {
+         *           "exercise_id": 20,
+         *           "progression": "double",
+         *           "rep_max": 12,
+         *           "rep_min": 8,
+         *           "rest_seconds": 90,
+         *           "sets": 3,
+         *           "start_weight_kg": 60
+         *         }
+         *       ],
+         *       "name": "Upper A",
+         *       "start_time": "18:00:00",
+         *       "weekday": 0
+         *     }
+         */
+        SnapshotDay: {
+            /**
+             * Exercises
+             * @description In order of position
+             */
+            exercises: components["schemas"]["SnapshotExercise"][];
+            /** Name */
+            name: string;
+            /**
+             * Start Time
+             * @description Local start time; null = the default
+             */
+            start_time: string | null;
+            /**
+             * Weekday
+             * @description 0 = Monday; null = the default spread
+             */
+            weekday: number | null;
+        };
+        /**
+         * SnapshotExercise
+         * @description A planned exercise of a version: the library's exercise and its dose.
+         * @example {
+         *       "exercise_id": 20,
+         *       "progression": "double",
+         *       "rep_max": 12,
+         *       "rep_min": 8,
+         *       "rest_seconds": 90,
+         *       "sets": 3,
+         *       "start_weight_kg": 60
+         *     }
+         */
+        SnapshotExercise: {
+            /** Exercise Id */
+            exercise_id: number;
+            progression: components["schemas"]["Progression"];
+            /** Rep Max */
+            rep_max: number;
+            /** Rep Min */
+            rep_min: number;
+            /** Rest Seconds */
+            rest_seconds: number;
+            /** Sets */
+            sets: number;
+            /**
+             * Start Weight Kg
+             * @description kg; null: no start weight
+             */
+            start_weight_kg: number | null;
+        };
         /**
          * SportGroup
          * @enum {string}
@@ -5110,6 +7016,33 @@ export interface components {
          *         ],
          *         "state": "open"
          *       },
+         *       "hevy": {
+         *         "budget": {
+         *           "blocked_until": "2026-12-10T09:20:00Z",
+         *           "used_ratio": 0.42,
+         *           "window_start": "2026-12-10T09:15:00Z"
+         *         },
+         *         "circuit": {
+         *           "processes": [],
+         *           "state": "closed"
+         *         },
+         *         "events_since": "2026-12-10T09:15:00Z",
+         *         "first_import": {
+         *           "finished_at": "2026-12-09T08:04:30Z",
+         *           "page_count": 45,
+         *           "pages_read": 45,
+         *           "started_at": "2026-12-09T08:00:02Z"
+         *         },
+         *         "last_error": "invalid_key",
+         *         "last_synced_at": "2026-12-10T09:15:04Z",
+         *         "skipped_sets": {
+         *           "no_link": 3,
+         *           "not_projected_type": 212,
+         *           "untracked": 9
+         *         },
+         *         "status": "invalid",
+         *         "workouts": 448
+         *       },
          *       "last_synced_at": "2026-10-18T09:20:01Z",
          *       "rate_limit": {
          *         "daily_ratio": 0.31,
@@ -5130,6 +7063,8 @@ export interface components {
             /** Athletes */
             athletes: components["schemas"]["AthleteSync"][];
             circuit: components["schemas"]["CircuitOut"];
+            /** @description Your Hevy sync; null while Hevy is off on this server or you have no Hevy connection */
+            hevy?: components["schemas"]["HevySyncOut"] | null;
             /** Last Synced At */
             last_synced_at: string | null;
             /** @description Null until Strava has answered once */
@@ -5151,6 +7086,123 @@ export interface components {
             elevation_gain_m: number;
             /** Moving Time S */
             moving_time_s: number;
+        };
+        /**
+         * TrendOut
+         * @example {
+         *       "alpha": 0.1,
+         *       "change_28d_kg": -0.17,
+         *       "change_7d_kg": -0.2,
+         *       "from": "2026-10-01",
+         *       "latest": {
+         *         "date": "2026-10-29",
+         *         "trend_kg": 79.83,
+         *         "weight_kg": 78
+         *       },
+         *       "lean_mass": [
+         *         {
+         *           "derived": true,
+         *           "lean_mass_kg": 64,
+         *           "measured_at": "2026-10-01T04:00:00Z"
+         *         }
+         *       ],
+         *       "points": [
+         *         {
+         *           "date": "2026-10-01",
+         *           "trend_kg": 80,
+         *           "weight_kg": 80
+         *         },
+         *         {
+         *           "date": "2026-10-02",
+         *           "trend_kg": 80.1,
+         *           "weight_kg": 81
+         *         },
+         *         {
+         *           "date": "2026-10-04",
+         *           "trend_kg": 79.99,
+         *           "weight_kg": 79
+         *         },
+         *         {
+         *           "date": "2026-10-08",
+         *           "trend_kg": 79.98,
+         *           "weight_kg": 79.9
+         *         },
+         *         {
+         *           "date": "2026-10-09",
+         *           "trend_kg": 80.03,
+         *           "weight_kg": 80.5
+         *         },
+         *         {
+         *           "date": "2026-10-29",
+         *           "trend_kg": 79.83,
+         *           "weight_kg": 78
+         *         }
+         *       ],
+         *       "timezone": "Europe/Istanbul",
+         *       "to": "2026-10-29"
+         *     }
+         */
+        TrendOut: {
+            /**
+             * Alpha
+             * @description The smoothing factor of the moving average
+             */
+            alpha: number;
+            /**
+             * Change 28D Kg
+             * @description Trend at `to` minus trend 28 days earlier; null without a weight by then
+             */
+            change_28d_kg: number | null;
+            /**
+             * Change 7D Kg
+             * @description Trend at `to` minus trend 7 days earlier; null without a weight by then
+             */
+            change_7d_kg: number | null;
+            /**
+             * From
+             * Format: date
+             */
+            from: string;
+            /** @description The last weigh-in on or before `to`; null if none */
+            latest: components["schemas"]["TrendPointOut"] | null;
+            /**
+             * Lean Mass
+             * @description Measured and derived lean masses in `from`..`to`, by `measured_at`
+             */
+            lean_mass: components["schemas"]["LeanMassOut"][];
+            /**
+             * Points
+             * @description One per local day with a weight in `from`..`to`, oldest first
+             */
+            points: components["schemas"]["TrendPointOut"][];
+            /**
+             * Timezone
+             * @description Your time zone, which decides the local days
+             */
+            timezone: string;
+            /**
+             * To
+             * Format: date
+             */
+            to: string;
+        };
+        /** TrendPointOut */
+        TrendPointOut: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /**
+             * Trend Kg
+             * @description The trend weight at the end of that day
+             */
+            trend_kg: number;
+            /**
+             * Weight Kg
+             * @description The day's weight: its latest sample
+             */
+            weight_kg: number;
         };
         /**
          * UserRole
@@ -5293,6 +7345,68 @@ export interface components {
              */
             items: components["schemas"]["MuscleWeek"][];
         };
+        /**
+         * WeeksChanged
+         * @example {
+         *       "after": 12,
+         *       "before": 8,
+         *       "type": "weeks_changed"
+         *     }
+         */
+        WeeksChanged: {
+            /** After */
+            after: number;
+            /** Before */
+            before: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "weeks_changed";
+        };
+        /**
+         * WeightChanged
+         * @example {
+         *       "after": 90,
+         *       "before": 100,
+         *       "day_index": 1,
+         *       "exercise_id": 1,
+         *       "position": 0,
+         *       "type": "weight_changed"
+         *     }
+         */
+        WeightChanged: {
+            /**
+             * After
+             * @description Start weight in kg; null: none
+             */
+            after: number | null;
+            /**
+             * Before
+             * @description Start weight in kg; null: none
+             */
+            before: number | null;
+            /**
+             * Day Index
+             * @description The day's place in the program, from 0
+             */
+            day_index: number;
+            /**
+             * Exercise Id
+             * @description The exercise of the library on both sides
+             */
+            exercise_id: number;
+            /**
+             * Position
+             * @description The exercise's place in the day on the `after` side, from 0
+             */
+            position: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "weight_changed";
+        };
         /** WindowOut */
         WindowOut: {
             /** Days */
@@ -5386,6 +7500,8 @@ export interface components {
          *           "workout_id": 42
          *         }
          *       ],
+         *       "skipped_sets": {},
+         *       "source": "app",
          *       "started_at": "2026-10-18T17:30:00Z",
          *       "volume_kg": 8240
          *     }
@@ -5433,6 +7549,15 @@ export interface components {
              */
             sets: components["schemas"]["SetOut"][];
             /**
+             * Skipped Sets
+             * @description Hevy sets that were not imported, by reason; reasons that did not occur are absent, and an app workout has none
+             */
+            skipped_sets?: {
+                [key: string]: number;
+            };
+            /** @description `app`: logged here; `hevy`: imported from Hevy, read-only here (its writes answer `409 managed_by_hevy`) */
+            source?: components["schemas"]["WorkoutSource"];
+            /**
              * Started At
              * Format: date-time
              */
@@ -5472,6 +7597,8 @@ export interface components {
          *           "program_day_id": 11,
          *           "program_day_name": "Upper A",
          *           "set_count": 14,
+         *           "skipped_sets": {},
+         *           "source": "app",
          *           "started_at": "2026-10-18T17:30:00Z",
          *           "volume_kg": 8240
          *         }
@@ -5487,6 +7614,12 @@ export interface components {
              */
             next_cursor: string | null;
         };
+        /**
+         * WorkoutSource
+         * @description Who owns a workout (P9.14, ADR 0040).
+         * @enum {string}
+         */
+        WorkoutSource: "app" | "hevy";
         /**
          * WorkoutStart
          * @example {
@@ -5524,8 +7657,27 @@ export interface components {
          *       "program_day_id": 11,
          *       "program_day_name": "Upper A",
          *       "set_count": 14,
+         *       "skipped_sets": {},
+         *       "source": "app",
          *       "started_at": "2026-10-18T17:30:00Z",
          *       "volume_kg": 8240
+         *     }
+         * @example {
+         *       "client_id": "5b0e7c1d-2f3a-5d4e-9b8c-7a6f5e4d3c2b",
+         *       "ended_at": "2026-10-20T18:05:00Z",
+         *       "exercise_count": 4,
+         *       "id": 43,
+         *       "notes": "Push\nfelt strong",
+         *       "program_day_id": 11,
+         *       "program_day_name": "Upper A",
+         *       "set_count": 12,
+         *       "skipped_sets": {
+         *         "not_projected_type": 2,
+         *         "untracked": 1
+         *       },
+         *       "source": "hevy",
+         *       "started_at": "2026-10-20T17:00:00Z",
+         *       "volume_kg": 6120
          *     }
          */
         WorkoutSummary: {
@@ -5555,6 +7707,15 @@ export interface components {
              * @description Logged sets, warm-ups included
              */
             set_count: number;
+            /**
+             * Skipped Sets
+             * @description Hevy sets that were not imported, by reason; reasons that did not occur are absent, and an app workout has none
+             */
+            skipped_sets?: {
+                [key: string]: number;
+            };
+            /** @description `app`: logged here; `hevy`: imported from Hevy, read-only here (its writes answer `409 managed_by_hevy`) */
+            source?: components["schemas"]["WorkoutSource"];
             /**
              * Started At
              * Format: date-time
@@ -6468,6 +8629,248 @@ export interface operations {
             };
         };
     };
+    list_measurements_v1_body_measurements_get: {
+        parameters: {
+            query?: {
+                /** @description Omitted: every kind */
+                kind?: components["schemas"]["MeasurementKind"] | null;
+                /** @description Local day, inclusive */
+                from?: string | null;
+                /** @description Local day, inclusive */
+                to?: string | null;
+                limit?: number;
+                /** @description `next_cursor` of the previous page */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeasurementPage"];
+                };
+            };
+            /** @description `to` before `from`, or an invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "`to` is before `from`"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_measurement_v1_body_measurements_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MeasurementIn"];
+            };
+        };
+        responses: {
+            /** @description The same measurement was stored before: the stored row */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeasurementOut"];
+                };
+            };
+            /** @description Stored: a new measurement */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeasurementOut"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_measurement_v1_body_measurements__measurement_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                measurement_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description No such measurement of yours */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "measurement not found"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_trend_v1_body_trend_get: {
+        parameters: {
+            query?: {
+                /** @description Local day, inclusive */
+                from?: string | null;
+                /** @description Local day, inclusive */
+                to?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrendOut"];
+                };
+            };
+            /** @description `to` before `from` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "`to` is before `from`"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_checkins_v1_checkins_get: {
         parameters: {
             query?: {
@@ -6703,6 +9106,379 @@ export interface operations {
                     /**
                      * @example {
                      *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_goals_v1_goals_get: {
+        parameters: {
+            query?: {
+                /** @description Omitted: active and inactive */
+                active?: boolean | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalList"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_goal_v1_goals_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoalIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalOut"];
+                };
+            };
+            /** @description The exercise is neither built-in nor yours */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "exercise not found"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description You have an active goal of this kind, or of this exercise for `e1rm` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "an active goal of this kind exists"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_goal_v1_goals__goal_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goal_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalOut"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description No such goal of yours */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "goal not found"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_goal_v1_goals__goal_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goal_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description No such goal of yours */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "goal not found"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_goal_v1_goals__goal_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goal_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoalPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalOut"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description No such goal of yours */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "goal not found"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description You have an active goal of this kind, or of this exercise for `e1rm` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "an active goal of this kind exists"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    goal_progress_v1_goals__goal_id__progress_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goal_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalProgressOut"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description No such goal of yours */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "goal not found"
                      *     }
                      */
                     "application/json": unknown;
@@ -6988,6 +9764,618 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    connection_v1_me_hevy_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HevyConnectionOut"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Hevy is off on this server (`Not Found`), or you have no Hevy connection (`hevy_not_connected`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "hevy_not_connected"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description The request could not be read (`invalid_request`); the answer never repeats what was sent */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "invalid_request"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    connect_v1_me_hevy_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HevyKeyIn"];
+            };
+        };
+        responses: {
+            /** @description The existing connection took the new key */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HevyConnectionOut"];
+                };
+            };
+            /** @description Connected: a new connection */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HevyConnectionOut"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Hevy is off on this server */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "Not Found"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description The Hevy account is connected to another user (`hevy_account_taken`), you are connected to another Hevy account (`hevy_account_differs`: disconnect first), or your connection is being removed (`hevy_disconnecting`: try again when it is gone) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "hevy_account_taken"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Hevy refused the key, or it is empty, longer than 256 characters or holds other than visible ASCII characters (`invalid_key`); or the body is not `{"api_key": "…"}` (`invalid_request`). The answer never repeats what was sent */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "invalid_key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Hevy cannot be reached or refuses more requests just now; nothing was stored. Try again later */
+            503: {
+                headers: {
+                    /** @description Seconds to wait, when known */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "hevy_unavailable"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    disconnect_v1_me_hevy_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HevyDisconnectOut"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Hevy is off on this server (`Not Found`), or you have no Hevy connection (`hevy_not_connected`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "hevy_not_connected"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description The request could not be read (`invalid_request`); the answer never repeats what was sent */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "invalid_request"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    switch_push_v1_me_hevy_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HevyPushIn"];
+            };
+        };
+        responses: {
+            /** @description The connection, with the switch as it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HevyConnectionOut"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Hevy is off on this server (`Not Found`), or you have no Hevy connection (`hevy_not_connected`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "hevy_not_connected"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Your connection is being removed (`hevy_disconnecting`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "hevy_disconnecting"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description The body is not `{"push_routines": true}` or `{"push_routines": false}` (`invalid_request`); the answer never repeats what was sent */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "invalid_request"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    exercise_links_v1_me_hevy_exercises_get: {
+        parameters: {
+            query?: {
+                /** @description Which links to list */
+                state?: "all" | "created" | "untracked" | "pending";
+                limit?: number;
+                /** @description `next_cursor` of the previous page */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HevyExerciseLinkPage"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Hevy is off on this server (`Not Found`), or you have no Hevy connection (`hevy_not_connected`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "hevy_not_connected"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description `state` is not one of `all`, `created`, `untracked`, `pending`, `limit` is not 1 to 500, or `cursor` is longer than 64 characters (`invalid_request`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "invalid_request"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    relink_exercise_v1_me_hevy_exercises__template_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Hevy's template id, as the link list has it */
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HevyExerciseLinkIn"];
+            };
+        };
+        responses: {
+            /** @description The link as it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HevyExerciseLinkOut"];
+                };
+            };
+            /** @description The exercise is neither a built-in exercise nor one of yours (`exercise_not_found`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "exercise_not_found"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Hevy is off on this server (`Not Found`), you have no Hevy connection (`hevy_not_connected`), or you have no link for this template id (`hevy_link_not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "hevy_link_not_found"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Your connection is being removed (`hevy_disconnecting`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "hevy_disconnecting"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description The body is not `{"exercise_id": <integer or null>}`, or the template id is longer than 64 characters (`invalid_request`); the answer never repeats what was sent */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "invalid_request"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    create_webhook_secret_v1_me_hevy_webhook_secret_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The new secret, shown once */
+            201: {
+                headers: {
+                    /** @description `no-store`: the answer holds a secret */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HevyWebhookSecretOut"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Hevy is off on this server (`Not Found`), or you have no Hevy connection (`hevy_not_connected`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "hevy_not_connected"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Your connection is being removed (`hevy_disconnecting`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "hevy_disconnecting"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description The request could not be read (`invalid_request`); the answer never repeats what was sent */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "invalid_request"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    remove_webhook_secret_v1_me_hevy_webhook_secret_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No webhook secret is set now */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Hevy is off on this server (`Not Found`), or you have no Hevy connection (`hevy_not_connected`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "hevy_not_connected"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description The request could not be read (`invalid_request`); the answer never repeats what was sent */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "invalid_request"
+                     *     }
+                     */
+                    "application/json": unknown;
                 };
             };
         };
@@ -9808,6 +13196,210 @@ export interface operations {
             };
         };
     };
+    diff_program_versions_v1_training_programs__program_id__diff_get: {
+        parameters: {
+            query: {
+                /** @description The version to start from */
+                from: number;
+                /** @description The version to go to */
+                to: number;
+            };
+            header?: never;
+            path: {
+                program_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramDiffOut"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Unknown program, or no such version of it */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "version not found"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revert_program_v1_training_programs__program_id__revert_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                program_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevertIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramOut"];
+                };
+            };
+            /** @description A planned exercise does not exist, or the version has no days */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "unknown exercise ids: [999]"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Unknown program, or no such version of it */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "version not found"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_program_versions_v1_training_programs__program_id__versions_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description Versions below this number: `next_before` of the page before */
+                before?: number | null;
+            };
+            header?: never;
+            path: {
+                program_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramVersionPage"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Unknown program */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "program not found"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     personal_records_v1_training_prs_get: {
         parameters: {
             query?: {
@@ -10152,6 +13744,20 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
+            /** @description The workout comes from Hevy and is changed there */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "managed_by_hevy"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -10224,6 +13830,20 @@ export interface operations {
                     /**
                      * @example {
                      *       "detail": "workout not found"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description The workout comes from Hevy and is changed there */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "managed_by_hevy"
                      *     }
                      */
                     "application/json": unknown;
@@ -10316,17 +13936,12 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Id used by another workout */
+            /** @description Id used by another workout (`client_id belongs to another workout`), or the workout comes from Hevy and is changed there (`managed_by_hevy`) */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    /**
-                     * @example {
-                     *       "detail": "client_id belongs to another workout"
-                     *     }
-                     */
                     "application/json": unknown;
                 };
             };
@@ -10388,6 +14003,20 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
+            /** @description The workout comes from Hevy and is changed there */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "managed_by_hevy"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -10395,6 +14024,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    receive_delivery_webhooks_hevy_post: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description `Bearer <secret>`, as `POST /v1/me/hevy/webhook-secret` answered it; the secret alone is taken too
+                 * @example Bearer EXAMPLE-not-a-real-webhook-value-0000000000
+                 */
+                Authorization: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "workoutId": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+                 *     }
+                 */
+                "application/json": {
+                    /**
+                     * Workoutid
+                     * @description Hevy's workout id: 1 to 64 visible ASCII characters
+                     */
+                    workoutId: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Stored and queued (`queued`), or stored already (`duplicate`) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HevyWebhookAck"];
+                };
+            };
+            /** @description The body is longer than 1 KiB, not JSON, or has no `workoutId` string of 1 to 64 visible ASCII characters (`invalid_webhook`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "invalid_webhook"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description No `Authorization` header, or not a secret of a connected user: none, unknown, replaced or removed (`unauthorized`, the same answer for each) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "unauthorized"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Hevy is off on this server */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "Not Found"
+                     *     }
+                     */
+                    "application/json": unknown;
                 };
             };
         };

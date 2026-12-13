@@ -156,6 +156,7 @@ PACK = MessagePack(
         Key.PR_WEIGHT_FOR_REPS: NEUTRAL.texts[Key.PR_WEIGHT_FOR_REPS],
         Key.PR_E1RM: NEUTRAL.texts[Key.PR_E1RM],
         Key.PR_VOLUME: NEUTRAL.texts[Key.PR_VOLUME],
+        Key.HEVY_WORKOUT: NEUTRAL.texts[Key.HEVY_WORKOUT],
         Key.CHECKIN_PROMPT: ("Coach here. Did you train today?",),
         Key.CHECKIN_REMINDER: ("Still waiting on today's report. Did you train?",),
         Key.CHECKIN_BTN_DONE: NEUTRAL.texts[Key.CHECKIN_BTN_DONE],

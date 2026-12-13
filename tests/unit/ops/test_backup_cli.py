@@ -125,7 +125,7 @@ def test_compare_counts_command(tmp_path: Path, capsys: pytest.CaptureFixture[st
     expected.write_text(json.dumps(counts))
     actual.write_text(json.dumps(counts))
     assert main(["compare-counts", str(expected), str(actual)]) == 0
-    assert "row counts match for 7 tables (14 rows)" in capsys.readouterr().out
+    assert "row counts match for 6 tables (12 rows)" in capsys.readouterr().out
 
     actual.write_text(json.dumps(counts | {"food_logs": 1}))
     assert main(["compare-counts", str(expected), str(actual)]) == 1

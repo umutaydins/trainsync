@@ -9,15 +9,17 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from trainsync.modules.activities.models import Activity
+from trainsync.modules.body.keys import day_entry_values
+from trainsync.modules.body.models import BodyMeasurement, MeasurementKind, MeasurementSource
 from trainsync.modules.checkin.models import DailyCheckin
 from trainsync.modules.nutrition.models import Food, FoodLog, NutritionProfile
 from trainsync.modules.training.models import (
-    BodyMetric,
     Exercise,
     Program,
     ProgramDay,
@@ -25,6 +27,7 @@ from trainsync.modules.training.models import (
     Workout,
     WorkoutSet,
 )
+from trainsync.modules.training.repository import ProgramRepository
 
 _ids = itertools.count(700_000)
 
@@ -44,6 +47,8 @@ class Seeder:
     session: AsyncSession
     user_id: int
     athlete_id: int | None = None
+    # Day entries sit at 12:00 in this zone; UTC keeps the local date of every zone within 11 h.
+    zone: ZoneInfo = field(default_factory=lambda: ZoneInfo("UTC"))
     _exercises: dict[str, int] = field(default_factory=dict)
     _foods: dict[tuple[str | None, int | None], int] = field(default_factory=dict)
 
@@ -167,9 +172,24 @@ class Seeder:
     async def program(
         self, created: datetime, days: list[tuple[int | None, list[tuple[str, int]]]]
     ) -> list[int]:
-        """An active program: per day its weekday (or None) and (exercise slug, sets)."""
+        """An active program: per day its weekday (or None) and (exercise slug, sets). Through
+        `ProgramRepository.add`, so it has its version 1 (ADR 0043)."""
+        rows: list[tuple[ProgramDay, list[ProgramExercise]]] = []
+        for index, (weekday, exercises) in enumerate(days):
+            planned = [
+                ProgramExercise(
+                    exercise_id=await self.exercise_id(slug),
+                    sets=sets,
+                    rep_min=5,
+                    rep_max=8,
+                    rest_seconds=120,
+                )
+                for slug, sets in exercises
+            ]
+            rows.append(
+                (ProgramDay(day_index=index, name=f"Day {index + 1}", weekday=weekday), planned)
+            )
         program = Program(
-            user_id=self.user_id,
             name="Plan",
             goal="strength",
             days_per_week=len(days),
@@ -177,37 +197,13 @@ class Seeder:
             active=True,
             created_at=created,
         )
-        self.session.add(program)
-        await self.session.flush()
-        day_ids: list[int] = []
-        for index, (weekday, exercises) in enumerate(days):
-            day = ProgramDay(
-                user_id=self.user_id,
-                program_id=program.id,
-                day_index=index,
-                name=f"Day {index + 1}",
-                weekday=weekday,
-            )
-            self.session.add(day)
-            await self.session.flush()
-            day_ids.append(day.id)
-            for position, (slug, sets) in enumerate(exercises):
-                self.session.add(
-                    ProgramExercise(
-                        user_id=self.user_id,
-                        program_day_id=day.id,
-                        exercise_id=await self.exercise_id(slug),
-                        position=position,
-                        sets=sets,
-                        rep_min=5,
-                        rep_max=8,
-                        rest_seconds=120,
-                    )
-                )
-        return day_ids
+        await ProgramRepository(self.session, self.user_id).add(program, rows)
+        return [day.id for day, _ in rows]
 
     def weight(self, day: date, kg: float) -> None:
-        self.session.add(BodyMetric(user_id=self.user_id, date=day, weight_kg=Decimal(str(kg))))
+        kind, source = MeasurementKind.WEIGHT, MeasurementSource.MANUAL
+        values = day_entry_values(self.user_id, kind, day, Decimal(str(kg)), source, self.zone)
+        self.session.add(BodyMeasurement(**values))
 
     def checkin(self, day: date, status: str = "done") -> None:
         self.session.add(DailyCheckin(user_id=self.user_id, date=day, status=status))

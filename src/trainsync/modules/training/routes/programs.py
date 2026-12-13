@@ -5,10 +5,10 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Path, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from trainsync.core.deps import SessionmakerDep
+from trainsync.core.deps import JobQueueDep, SessionmakerDep, SettingsDep
 from trainsync.core.errors import UNAUTHORIZED, error
 from trainsync.modules.auth.dependencies import CurrentUser
-from trainsync.modules.training.models import Program, ProgramDay, ProgramExercise
+from trainsync.modules.training.models import ChangeSource, Program, ProgramDay, ProgramExercise
 from trainsync.modules.training.program_schemas import (
     PlannedExerciseOut,
     ProgramDayOut,
@@ -17,7 +17,13 @@ from trainsync.modules.training.program_schemas import (
     ProgramOut,
     ProgramSummary,
 )
+from trainsync.modules.training.program_snapshot import (
+    ProgramSnapshot,
+    SnapshotDay,
+    SnapshotExercise,
+)
 from trainsync.modules.training.repository import ExerciseRepository, ProgramRepository, ProgramTree
+from trainsync.modules.training.routes.workout_common import queue_routine_push
 
 router = APIRouter(prefix="/v1/training", tags=["training"])
 
@@ -57,14 +63,20 @@ async def program_out(session: AsyncSession, user_id: int, tree: ProgramTree) ->
     )
 
 
-async def _rows(
-    session: AsyncSession, user_id: int, body: ProgramIn
-) -> list[tuple[ProgramDay, list[ProgramExercise]]]:
-    wanted = {e.exercise_id for day in body.days for e in day.exercises}
+async def require_exercises(session: AsyncSession, user_id: int, content: ProgramSnapshot) -> None:
+    """`400` when a planned exercise is not one the user can see: the check of a create, an edit
+    and a revert."""
+    wanted = {e.exercise_id for day in content.days for e in day.exercises}
     known = await ExerciseRepository(session, user_id).by_ids(sorted(wanted))
     missing = sorted(wanted - known.keys())
     if missing:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"unknown exercise ids: {missing}")
+
+
+async def _rows(
+    session: AsyncSession, user_id: int, body: ProgramIn
+) -> list[tuple[ProgramDay, list[ProgramExercise]]]:
+    await require_exercises(session, user_id, _content(body))
     return [
         (
             ProgramDay(
@@ -85,6 +97,36 @@ async def _rows(
         )
         for index, day in enumerate(body.days)
     ]
+
+
+def _content(body: ProgramIn) -> ProgramSnapshot:
+    """The program the body describes, as a version holds it: days in order are places."""
+    return ProgramSnapshot(
+        format=1,
+        name=body.name,
+        goal=body.goal,
+        weeks=body.weeks,
+        days=tuple(
+            SnapshotDay(
+                name=day.name,
+                weekday=day.weekday,
+                start_time=day.start_time,
+                exercises=tuple(
+                    SnapshotExercise(
+                        exercise_id=e.exercise_id,
+                        sets=e.sets,
+                        rep_min=e.rep_min,
+                        rep_max=e.rep_max,
+                        rest_seconds=e.rest_seconds,
+                        start_weight_kg=e.start_weight_kg,
+                        progression=e.progression,
+                    )
+                    for e in day.exercises
+                ),
+            )
+            for day in body.days
+        ),
+    )
 
 
 @router.get(
@@ -159,8 +201,9 @@ async def get_program(
     "/programs/{program_id}",
     summary="Replace a program",
     description=(
-        "Replaces name, goal, weeks and all days. Logged workouts stay; their link to a "
-        "replaced program day becomes null."
+        "Replaces name, goal, weeks and the days, day by day in order: a new version of the "
+        "program when anything differs, none when nothing does. Workouts keep their link to the "
+        "day at the same place; the link to a removed day becomes null."
     ),
     response_model=ProgramOut,
     responses={**UNAUTHORIZED, 400: UNKNOWN_EXERCISE, 404: NOT_FOUND},
@@ -168,6 +211,8 @@ async def get_program(
 async def replace_program(
     principal: CurrentUser,
     sessionmaker: SessionmakerDep,
+    settings: SettingsDep,
+    queue: JobQueueDep,
     program_id: Annotated[int, Path(examples=[PROGRAM_ID_EXAMPLE])],
     body: ProgramIn,
 ) -> ProgramOut:
@@ -176,17 +221,22 @@ async def replace_program(
         program = await repo.get(program_id)
         if program is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "program not found")
-        days = await _rows(session, principal.user_id, body)
-        program.name, program.goal, program.weeks = body.name, body.goal, body.weeks
-        program.days_per_week = len(days)
-        await repo.replace_days(program_id, days)
-        return await load_program(session, principal.user_id, program_id)
+        content = _content(body)
+        await require_exercises(session, principal.user_id, content)
+        written = await repo.change(program_id, content, source=ChangeSource.USER)
+        if written is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "program not found")  # deleted since
+        answer = await load_program(session, principal.user_id, program_id)
+    # After the commit: a new version of the active program changes its routines (P9.17).
+    if written.created and answer.active:
+        await queue_routine_push(queue, settings, principal.user_id)
+    return answer
 
 
 @router.delete(
     "/programs/{program_id}",
     summary="Delete a program",
-    description="Deletes the program and its days; logged workouts stay.",
+    description="Deletes the program, its days and its versions; logged workouts stay.",
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
     responses={**UNAUTHORIZED, 404: NOT_FOUND},
@@ -212,6 +262,8 @@ async def delete_program(
 async def activate_program(
     principal: CurrentUser,
     sessionmaker: SessionmakerDep,
+    settings: SettingsDep,
+    queue: JobQueueDep,
     program_id: Annotated[int, Path(examples=[PROGRAM_ID_EXAMPLE])],
 ) -> ProgramOut:
     async with sessionmaker.begin() as session:
@@ -219,4 +271,7 @@ async def activate_program(
         if await repo.get(program_id) is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "program not found")
         await repo.activate(program_id)
-        return await load_program(session, principal.user_id, program_id)
+        answer = await load_program(session, principal.user_id, program_id)
+    # After the commit: the active program is what the routines carry (P9.17).
+    await queue_routine_push(queue, settings, principal.user_id)
+    return answer

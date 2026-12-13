@@ -2,7 +2,9 @@
 
 Driven by the metadata, so a new user-owned table is exported without touching this file:
 every table with a `user_id` column, minus secrets (token and password hashes, encrypted
-tokens), the tables that only hold them and internal bookkeeping (the statistics cache version).
+tokens), the tables that only hold them and internal bookkeeping (the statistics cache version, the
+routine push's hash of each program day). Every binary column of an exported table is a secret or
+internal (a unit test), since JSON has no bytes.
 """
 
 import uuid
@@ -18,7 +20,10 @@ from trainsync.modules.models import Base
 SECRET_COLUMNS = frozenset(
     {"password_hash", "token_hash", "code_hash", "access_token_enc", "refresh_token_enc"}
 )
-SECRET_TABLES = frozenset({"oauth_tokens", "password_resets"})
+# Internal state, not the user's data: the routine push's SHA-256 of a program day, sent, refused
+# or with nothing to send (`hevy_routines.payload_hash`, its row in docs/architecture.md; P9.17).
+INTERNAL_COLUMNS = frozenset({"payload_hash"})
+SECRET_TABLES = frozenset({"oauth_tokens", "password_resets", "hevy_api_keys"})
 INTERNAL_TABLES = frozenset({"user_data_versions"})
 EXPORT_VERSION = 1
 
@@ -42,7 +47,7 @@ def owned_tables() -> list[Table]:
 
 
 async def _rows(session: AsyncSession, table: Table, where: Any) -> list[dict[str, object]]:
-    columns = [c for c in table.c if c.name not in SECRET_COLUMNS]
+    columns = [c for c in table.c if c.name not in SECRET_COLUMNS | INTERNAL_COLUMNS]
     result = await session.execute(select(*columns).where(where))
     return [{k: _json(v) for k, v in row._mapping.items()} for row in result]
 

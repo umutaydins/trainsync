@@ -2,7 +2,6 @@
 deterministic client ids and number formatting."""
 
 import json
-import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -13,14 +12,11 @@ from redis.asyncio import Redis
 from trainsync.integrations.telegram.client import Keyboard
 from trainsync.modules.chat.parsing import ParsedSet
 
-# uuid5 namespace for every client id the bot derives (ADR 0017): the same Telegram update or
-# check-in step always maps to the same id, so a redelivered update stores nothing twice.
-CLIENT_ID_NAMESPACE = uuid.UUID("6c1d1f0e-3b5a-4f0e-9a51-7b1f2f3c8e10")
-
-
-def client_id(name: str) -> uuid.UUID:
-    """`tg:{chat}:{update}:{n}` (commands) or `checkin:{date}:{exercise}:{set}` (check-in)."""
-    return uuid.uuid5(CLIENT_ID_NAMESPACE, name)
+# Every client id the bot derives (ADR 0017): the same Telegram update or check-in step always
+# maps to the same id, so a redelivered update stores nothing twice. They live in `training`
+# since P9.14, which the Hevy import shares; named here again so the bot's imports stay.
+from trainsync.modules.training.client_ids import CLIENT_ID_NAMESPACE as CLIENT_ID_NAMESPACE
+from trainsync.modules.training.client_ids import client_id as client_id
 
 
 @dataclass(frozen=True, slots=True)

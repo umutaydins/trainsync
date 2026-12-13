@@ -3,9 +3,10 @@
 from collections.abc import Sequence
 
 from sqlalchemy import ColumnElement, or_, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from trainsync.modules.training.models import Exercise
+from trainsync.modules.training.models import Equipment, Exercise, Muscle
 
 DEFAULT_SEARCH_LIMIT = 200
 
@@ -80,3 +81,38 @@ class ExerciseRepository:
         self._session.add(exercise)
         await self._session.flush()
         return exercise
+
+    async def ensure_custom(
+        self,
+        slug: str,
+        *,
+        name: str,
+        primary_muscle: Muscle,
+        secondary_muscles: Sequence[Muscle],
+        equipment: Equipment,
+    ) -> int:
+        """The id of the user's custom exercise with this slug, made once (`movement_pattern`
+        null). An exercise the user already has with the slug is kept as it is. Two callers at
+        once end with one row: `uq_exercises_user_slug` decides, and the second finds the
+        first's row."""
+        made = await self._session.scalar(
+            insert(Exercise)
+            .values(
+                user_id=self._user_id,
+                slug=slug,
+                name=name,
+                primary_muscle=primary_muscle.value,
+                secondary_muscles=[m.value for m in secondary_muscles],
+                equipment=equipment.value,
+                is_custom=True,
+            )
+            .on_conflict_do_nothing(index_elements=[Exercise.user_id, Exercise.slug])
+            .returning(Exercise.id)
+        )
+        if made is None:
+            made = await self._session.scalar(
+                select(Exercise.id).where(Exercise.user_id == self._user_id, Exercise.slug == slug)
+            )
+        if made is None:  # pragma: no cover - the conflict above names this row
+            raise LookupError("exercise")
+        return int(made)

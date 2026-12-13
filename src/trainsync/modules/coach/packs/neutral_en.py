@@ -121,6 +121,7 @@ PACK = MessagePack(
         Key.PR_WEIGHT_FOR_REPS: ("🏆 {exercise}: {load} x {reps}",),
         Key.PR_E1RM: ("🏆 {exercise}: e1RM {value}",),
         Key.PR_VOLUME: ("🏆 {exercise}: session volume {value}",),
+        Key.HEVY_WORKOUT: ("Workout from Hevy",),
         Key.CHECKIN_PROMPT: ("Daily check-in: did you train today?",),
         Key.CHECKIN_REMINDER: ("Reminder: today's check-in is still open. Did you train today?",),
         Key.CHECKIN_BTN_DONE: ("✅ Done",),

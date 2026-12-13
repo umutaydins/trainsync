@@ -38,6 +38,8 @@ from trainsync.core.settings import Settings
 from trainsync.entrypoints.api.app import create_app
 from trainsync.entrypoints.bot.dispatcher import Commands, Dispatcher
 from trainsync.integrations.telegram.client import TelegramApi, Update
+from trainsync.modules.body.models import MeasurementKind
+from trainsync.modules.body.repository import BodyMeasurementRepository
 from trainsync.modules.chat.checkin import CheckinFlow, prompt
 from trainsync.modules.chat.links import ChatLinks
 from trainsync.modules.chat.read_api import ReadApi
@@ -49,7 +51,6 @@ from trainsync.modules.coach.mode import CoachMode, MemorySoftModeStore
 from trainsync.modules.coach.voice import CoachVoice
 from trainsync.modules.notifications.checkin import CheckinDeps, run_checkin
 from trainsync.modules.training.models import WorkoutSet
-from trainsync.modules.training.repository import BodyMetricRepository
 
 pytestmark = pytest.mark.integration
 
@@ -127,9 +128,11 @@ async def test_put_is_idempotent_and_writes_the_body_metric(
     assert first.json()["sleep_hours"] == 7.5
     async with sessionmaker() as session:
         assert await session.scalar(select(func.count()).select_from(DailyCheckin)) == 1
-        metric = await BodyMetricRepository(session, OWNER_ID).latest()
+        metric = await BodyMeasurementRepository(session, OWNER_ID).latest_daily(
+            MeasurementKind.WEIGHT, ZoneInfo("UTC")
+        )
     assert metric is not None
-    assert (metric.date, float(metric.weight_kg)) == (date(2026, 10, 18), 78.4)
+    assert (metric.day, float(metric.value)) == (date(2026, 10, 18), 78.4)
 
     # A correction replaces every field; the body metric stays.
     fixed = await api.put("/v1/checkins/2026-10-18", json={"status": "partial"})
@@ -138,7 +141,8 @@ async def test_put_is_idempotent_and_writes_the_body_metric(
     got = (await api.get("/v1/checkins/2026-10-18")).json()
     assert got["status"] == "partial"
     async with sessionmaker() as session:
-        assert await BodyMetricRepository(session, OWNER_ID).latest() is not None
+        weights = BodyMeasurementRepository(session, OWNER_ID)
+        assert await weights.latest_daily(MeasurementKind.WEIGHT, ZoneInfo("UTC")) is not None
 
 
 async def test_put_validation(api: httpx.AsyncClient) -> None:

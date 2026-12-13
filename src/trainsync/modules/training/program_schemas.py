@@ -101,6 +101,7 @@ PROGRAM_SUMMARY_EXAMPLE: dict[str, Any] = {
     "weeks": 8,
     "active": True,
     "created_at": "2026-10-18T10:00:00Z",
+    "version": 3,
 }
 PROGRAM_EXAMPLE: dict[str, Any] = {
     **PROGRAM_SUMMARY_EXAMPLE,
@@ -164,6 +165,16 @@ class ProgramSummary(BaseModel):
     weeks: int
     active: bool
     created_at: datetime
+    # A factory, not `default=`: openapi-typescript 7 makes a property with a non-null `default`
+    # required in the web's generated types, and web code written before P9.4 lacks it (P9.14,
+    # A23). Every answer sets it.
+    version: int = Field(
+        default_factory=lambda: 1,
+        description=(
+            "The program's current version: each change of its content is the next one "
+            "(`GET /v1/training/programs/{program_id}/versions`)"
+        ),
+    )
 
     @classmethod
     def from_row(cls, row: Program) -> "ProgramSummary":
@@ -175,6 +186,7 @@ class ProgramSummary(BaseModel):
             weeks=row.weeks,
             active=row.active,
             created_at=row.created_at,
+            version=row.current_version,
         )
 
 

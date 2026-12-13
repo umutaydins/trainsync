@@ -1,8 +1,9 @@
 """Leaving trainsync (ADR 0037): deletion answers at once, the purge job does the rest.
 
-`delete_account` marks the account deleted, ends every session, unlinks Telegram and stops
-syncing; `purge_user` (worker) revokes the app at Strava while the tokens still exist, then
-deletes the user row, and with it every row of the user (`ON DELETE CASCADE`).
+`delete_account` marks the account deleted, ends every session, unlinks Telegram, stops syncing
+and ends Hevy access (the key is deleted, ADR 0040); `purge_user` (worker) revokes the app at
+Strava while the tokens still exist, then deletes the user row, and with it every row of the user
+(`ON DELETE CASCADE`).
 """
 
 from datetime import datetime
@@ -16,6 +17,7 @@ from trainsync.core.logging import get_logger
 from trainsync.modules.auth.models import User
 from trainsync.modules.auth.repository import SessionRepository, UserRepository
 from trainsync.modules.chat.models import TelegramChat
+from trainsync.modules.hevy.repository import HevyConnectionRepository
 from trainsync.modules.strava.repository import AthleteRepository
 from trainsync.modules.sync.context import job_log_context, worker_context
 from trainsync.modules.sync.disconnect import Deauthorizer, revoke_at_strava
@@ -31,6 +33,8 @@ async def delete_account(session: AsyncSession, user_id: int, now: datetime) -> 
     athlete = await athletes.for_user(user_id)
     if athlete is not None:
         await athletes.set_active(athlete.id, active=False)
+    # No call to Hevy can be made any more; the purge's cascade removes the rows.
+    await HevyConnectionRepository(session, user_id).start_disconnect()
 
 
 async def purge(

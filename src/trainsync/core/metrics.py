@@ -27,12 +27,52 @@ STRAVA_RATELIMIT_USAGE = Gauge(
     "Share of Strava's rate limit used, from the latest response",
     ["window"],
 )
+HEVY_REQUESTS = Counter(
+    "hevy_requests_total",
+    "HTTP requests sent to Hevy, one per attempt",
+    ["endpoint", "status"],
+)
+HEVY_REQUEST_DURATION = Histogram(
+    "hevy_request_seconds",
+    "Duration of one HTTP attempt to Hevy",
+    ["endpoint"],
+    buckets=(0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0),
+)
+HEVY_RETRIES = Counter("hevy_retries_total", "Retried Hevy attempts (5xx, timeouts)")
+HEVY_BUDGET_USED = Gauge(
+    "hevy_budget_used",
+    "Share of the Hevy 5-minute budget used, as this process last counted it (ADR 0040)",
+)
+# Hevy workout import (P9.14), body read (P9.16) and routine push (P9.17). Label values are fixed
+# lists, never a user or a workout id: kind: backfill, incremental, reproject, body, routines;
+# outcome: finished, yielded, synced, reprojected, deferred, paused, skipped, import_pending,
+# error, and the routine push's pushed, unchanged, off, limited, rerun.
+HEVY_SYNC = Counter(
+    "hevy_sync_total", "Hevy sync job runs by kind and outcome (P9.14)", ["kind", "outcome"]
+)
+# event: updated (rows created or changed), deleted (a workout removed), unchanged (no row
+# changed), stale (older than the stored copy), reprojected (a re-projection changed rows).
+HEVY_WORKOUTS_APPLIED = Counter(
+    "hevy_workouts_applied_total", "Hevy workouts applied, by what the apply did", ["event"]
+)
+# reason: the seven values of `SkipReason` (modules/hevy/models.py), counted for every written
+# projection.
+HEVY_SETS_SKIPPED = Counter(
+    "hevy_sets_skipped_total", "Hevy sets not projected, by reason", ["reason"]
+)
 SYNC_JOBS = Counter("sync_jobs_total", "Finished sync job runs", ["kind", "status"])
+# aspect: `webhook_aspect(...)` of a Strava event, or `HEVY_WEBHOOK_ASPECT` (P9.15).
+# status at the intake: queued, duplicate, ignored (Strava: another subscription); for Hevy also
+# refused (401: no, an unknown, a rotated or a removed secret) and invalid (400: not a workout id).
+# status when processed: the outcome; a Hevy event's are applied, unchanged, not_found, ignored,
+# deferred, failed.
 WEBHOOK_EVENTS = Counter(
     "webhook_events_total",
     "Webhook events received (queued/duplicate/ignored) and processed (outcome)",
     ["aspect", "status"],
 )
+# The one aspect of a Hevy webhook event: Hevy sends a workout id and nothing else (P9.15).
+HEVY_WEBHOOK_ASPECT = "hevy:workout"
 HTTP_REQUEST_DURATION = Histogram(
     "http_request_duration_seconds",
     "API request duration by route template",
@@ -42,7 +82,8 @@ HTTP_REQUEST_DURATION = Histogram(
 
 
 def webhook_aspect(object_type: str, aspect_type: str) -> str:
-    """`activity:create`, `athlete:update`, … (6 values at most)."""
+    """A Strava event's aspect: `activity:create`, `athlete:update`, … (6 values at most). A
+    Hevy event's is `HEVY_WEBHOOK_ASPECT`, so the label has 7 values at most."""
     return f"{object_type}:{aspect_type}"
 
 
@@ -56,6 +97,10 @@ BOT_UPDATES = Counter(
 STATS_CACHE = Counter(
     "stats_cache_total", "Statistics cache lookups (ADR 0038) by outcome", ["outcome"]
 )
+# outcome, besides the senders' own prefixed values (`checkin_*`, `coach_*`, `digest_*`,
+# `alert_*`): the new activity's sent, duplicate, skipped, disabled, unknown, failed and, since
+# P9.15, linked (a Hevy workout stands for the activity, so it is not announced); the Hevy workout
+# summary's hevy_sent, hevy_duplicate, hevy_skipped, hevy_disabled, hevy_unknown, hevy_failed.
 NOTIFICATIONS = Counter(
     "notifications_total",
     "New-activity notification attempts by channel and outcome",

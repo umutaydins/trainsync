@@ -29,9 +29,11 @@ TABLES = {
     "programs",
     "program_days",
     "program_exercises",
+    "program_versions",
     "workouts",
     "workout_sets",
-    "body_metrics",
+    "body_measurements",
+    "goals",
     "telegram_chats",
     "food_favorites",
     "foods",
@@ -44,6 +46,11 @@ TABLES = {
     "invites",
     "password_resets",
     "user_data_versions",
+    "hevy_connections",
+    "hevy_api_keys",
+    "hevy_exercise_links",
+    "hevy_workouts",
+    "hevy_routines",  # P9.17
 }
 
 

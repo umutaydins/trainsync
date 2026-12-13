@@ -1,14 +1,15 @@
-"""Sync health reads: a user's newest runs, and the application-wide webhook queue and
-freshness (one Strava application serves every user, so those are shared facts)."""
+"""Sync health reads: a user's newest runs and Hevy state, and the application-wide webhook queue
+and freshness (one Strava application serves every user, so those are shared facts)."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import Integer, func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from trainsync.modules.activities.models import Activity
+from trainsync.modules.hevy.models import HevyConnection, HevyWorkout
 from trainsync.modules.strava.models import Athlete
 from trainsync.modules.sync.models import SyncRun, SyncStatus, WebhookEvent
 from trainsync.modules.sync.webhook_repository import MAX_ATTEMPTS
@@ -22,6 +23,15 @@ class WebhookSummary:
     processing: int
     failed: int  # will be retried
     dead_letters: int  # attempts exhausted
+
+
+@dataclass(frozen=True, slots=True)
+class HevyState:
+    """The caller's Hevy connection and what its import wrote (P9.14)."""
+
+    connection: HevyConnection
+    workouts: int  # rows of `hevy_workouts`
+    skipped_sets: dict[str, int]  # summed over them, by reason; reasons that never occurred absent
 
 
 class SyncStatusRepository:
@@ -40,6 +50,32 @@ class SyncStatusRepository:
         )
         runs = await self._session.scalars(select(SyncRun).where(SyncRun.id.in_(newest)))
         return {(run.athlete_id, run.kind): run for run in runs}
+
+    async def hevy_state(self) -> HevyState | None:
+        """None without a Hevy connection."""
+        connection = await self._session.scalar(
+            select(HevyConnection).where(HevyConnection.user_id == self._user_id)
+        )
+        if connection is None:
+            return None
+        workouts = await self._session.scalar(
+            select(func.count())
+            .select_from(HevyWorkout)
+            .where(HevyWorkout.user_id == self._user_id)
+        )
+        each = func.jsonb_each_text(HevyWorkout.skipped).table_valued("key", "value").lateral()
+        sums = await self._session.execute(
+            select(each.c.key, func.sum(each.c.value.cast(Integer)))
+            .select_from(HevyWorkout)
+            .join(each, true())
+            .where(HevyWorkout.user_id == self._user_id)
+            .group_by(each.c.key)
+        )
+        return HevyState(
+            connection=connection,
+            workouts=workouts or 0,
+            skipped_sets={reason: int(total) for reason, total in sums},
+        )
 
     async def webhook_summary(self) -> WebhookSummary:
         """Application-wide: webhook events are not tied to a user until processed."""

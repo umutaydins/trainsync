@@ -61,6 +61,7 @@ async def test_same_event_five_times_stores_one_row_and_one_job(
     (event,) = await _events(sessionmaker)
     assert (event.status, event.attempts) == ("pending", 0)
     assert event.payload == EVENT
+    assert event.source == "strava"  # P9.15: the column shared with Hevy's events
     assert await _queued(app) == [webhook_job_id(event.id)]
 
 

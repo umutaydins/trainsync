@@ -1,4 +1,4 @@
-# 0040 — Sync error codes for people, a rolling heatmap
+# 0044 — Sync error codes for people, a rolling heatmap
 
 - Status: accepted
 - Date: 2026-10-19

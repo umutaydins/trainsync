@@ -1,12 +1,43 @@
 # trainsync — Claude Code instructions
 
 Personal backend service that syncs my training data from the Strava API into my own
-database and serves it through a clean HTTP API. Backend only — no frontend.
+database and serves it through a clean HTTP API, with a Next.js web app (`web/`) and a Telegram
+bot on top of that API.
+
+These rules bind every contributor, human or AI. `AGENTS.md` points here.
 
 Read `docs/architecture.md` before any change. Work phase by phase from `docs/phases/`, one task
 at a time from `docs/tasks/` (id order, respect `depends_on`). Do not start a phase until the
 previous phase's acceptance criteria pass. Diagrams live in `docs/diagrams.md`; update them when
 the design changes.
+
+## What to read when
+
+| You are about to | Read |
+| --- | --- |
+| start any task | `docs/conventions/lessons.md`, the task spec in `docs/tasks/`, the task brief, then `docs/log/<task-id>.md` if it exists |
+| write or change code | `docs/architecture.md`, `docs/conventions/design-rules.md` |
+| plan a phase or a task | the current file in `docs/phases/`, `docs/tasks/README.md` |
+| plan work or hand it over | `docs/conventions/agent-workflow.md` |
+| branch, commit or open a pull request | `docs/conventions/git-workflow.md` |
+| review a task | `docs/conventions/agent-workflow.md`, `docs/templates/qa-report.md` |
+| close a phase | "Checkpoints" in `docs/conventions/agent-workflow.md`, `docs/templates/checkpoint-guide.md` |
+| change a table, a migration or the API | "Data model" in `docs/architecture.md` and the "Stop and ask" list below |
+| run or deploy the stack | `docs/operations.md` |
+
+## Task loop
+
+1. The task brief is filled in from `docs/templates/task-brief.md`, with your plan in it. Wait for
+   approval.
+2. Contracts first: migration, API change, setting. These are reviewed before any other code.
+3. Write tests from the acceptance criteria of the task spec.
+4. Write the code.
+5. Run `make verify` and the "Verify" commands of the task spec until they are green.
+6. Add your entry to `docs/log/<task-id>.md`.
+7. Make the task commit, with the entry in it (`docs/conventions/git-workflow.md`). Never push,
+   never merge.
+
+Who does which step, the gates and the QA review: `docs/conventions/agent-workflow.md`.
 
 ## Stack
 
@@ -31,6 +62,8 @@ src/trainsync/
   integrations/    # outbound clients only, never import modules
     notifier.py    #   Notifier interface (Telegram today, another channel later)
     strava/        #   Strava HTTP client, rate limiter, retries, circuit breaker, budget
+    hevy/          #   Hevy HTTP client (key per call), models, 5-minute budget (ADR 0040)
+    resilience/    #   retry policy and circuit breaker shared by strava/ and hevy/
     telegram/      #   Bot API client, Telegram notifier
     anthropic/     #   Claude Messages API call, the assistant's tool definitions
     openfoodfacts/ #   product lookup
@@ -41,7 +74,18 @@ src/trainsync/
     activities/    #   activity upserts and reads (/v1/activities)
     sync/          #   backfill, incremental, webhooks, deauthorize/disconnect (/v1/sync,
                    #   /webhooks/strava)
-    training/      #   exercises, programs, workouts, sets, progression, plates (/v1/training)
+    hevy/          #   Hevy connection per user: encrypted API key, disconnect job, HevyAccess
+                   #   (the one way a job calls Hevy for a user), exercise links, the template
+                   #   sync, the workout import (raw plus projection, first import, incremental
+                   #   sync, re-projection), the webhook and its secret, the Strava match, the
+                   #   body measurement read, the routine push (one folder and a routine per
+                   #   program day, once-only creates, paced under Hevy's limits) and the program
+                   #   day of a workout from a pushed routine (/v1/me/hevy, /webhooks/hevy)
+    training/      #   exercises, programs and their versions (snapshot, diff, revert), workouts,
+                   #   sets, progression, plates (/v1/training)
+    body/          #   body measurements (sample, day and Hevy keys), the value per local day, trend
+                   #   weight, lean mass (/v1/body); own layer between training and activities
+                   #   (ADR 0042)
     checkin/       #   daily check-ins, streaks (/v1/checkins)
     nutrition/     #   foods, favourites, logs, energy balance (/v1/nutrition)
     coach/         #   voice, guardrails, savage lines; packs/ = message packs (tr/en, tones)
@@ -49,10 +93,12 @@ src/trainsync/
     admin/         #   owner-only /v1/admin: invites, accounts, reset links
     stats/         #   weekly totals and progress statistics (/v1/stats), SQL per local day,
                    #   Redis cache keyed by the trigger-bumped user_data_versions (ADR 0038);
-                   #   own layer between chat and admin|users
+                   #   goals and their progress (/v1/goals, ADR 0042); own layer between chat
+                   #   and admin|users
     chat/          #   Telegram conversation over the read API (bot features, read-API client),
                    #   chat links (/v1/me/telegram, /v1/telegram/chats)
-    notifications/ #   worker senders per user: new activity, check-in, coach, stack alerts
+    notifications/ #   worker senders per user: new activity, Hevy workout summary, check-in,
+                   #   coach, stack alerts
     models.py      #   imports every models.py (complete Base.metadata)
   entrypoints/     # thin composition roots
     api/           #   app factory, middleware (incl. demo read-only), health, router registry
@@ -66,6 +112,7 @@ web/src/           # Next.js: app/ (routes only), features/<domain>/, lib/ (BFF,
                    # i18n/ (next-intl; tr/en messages per feature), styles/ (design tokens);
                    # ESLint boundaries
 fake_strava/       # standalone FastAPI app that imitates the Strava API (dev + tests + load tests)
+fake_hevy/         # the same for the Hevy API (port 8002, seeded keys fake-hevy-key-N)
 tests/{unit,integration}/<mirror of src/trainsync>/   tests/fault/ (end-to-end scenarios)
 config/            # messages.local.example.yaml (the real file is git-ignored)
 deploy/            # gateway (Caddy), backup image, launchd, compose overlays
@@ -73,6 +120,10 @@ scripts/           # owner CLIs and checks (deploy, invite, owner, strava-subscr
                    # prod/demo/public checks)
 loadtest/          # locust files
 migrations/        # alembic
+.claude/           # agents/ (lead, backend, frontend, qa, researcher, technical-writer), commands/
+docs/              # architecture, diagrams, decisions/ (ADRs), phases/, tasks/ (specs),
+                   # conventions/ (agent workflow, git workflow, design rules, lessons), templates/,
+                   # log/ (task briefs, task logs, QA reports), research/, guide/, operations
 ```
 
 ## Commands
@@ -84,7 +135,7 @@ uv run alembic upgrade head
 uv run uvicorn trainsync.entrypoints.api.app:create_app --factory --reload
 uv run arq trainsync.entrypoints.worker.settings.WorkerSettings
 uv run pytest
-uv run ruff check . && uv run ruff format --check . && uv run mypy   # src/ + fake_strava/
+uv run ruff check . && uv run ruff format --check . && uv run mypy   # src/ + fake_strava/ + fake_hevy/
 make verify          # lint + mypy + unit + integration — must be green before merge
 make compose-smoke   # build + start the compose stack, OAuth smoke test, tear down
 docker compose up -d --build   # full local stack (migrations run in the one-shot `migrate` service)
@@ -104,3 +155,43 @@ docker compose up -d --build   # full local stack (migrations run in the one-sho
 - Time-dependent code takes an injected clock/sleep; tests never rely on real sleeps.
 - Never make CI green by skipping tests or loosening ruff/mypy config.
 - After each phase, update the "Status" section in `README.md`.
+
+How to apply these when writing code, how modules stay apart and what a log line holds:
+`docs/conventions/design-rules.md`. It binds like the rules above.
+
+## Stop and ask
+
+Stop and ask the owner before you do any of these:
+
+- change a table, a migration or the API in a way the task does not name
+- touch authentication, sessions, token or key encryption, isolation between users, account
+  deletion or export outside the task
+- add or upgrade a dependency
+- need an import that the contracts in `pyproject.toml` do not allow
+- find that a task spec and the architecture or a decision record disagree
+- want to add a module, a service, a queue or a resilience pattern (retry, circuit breaker, budget)
+  that the task does not ask for
+- need the real Strava, Hevy, Telegram or Anthropic account, a real key or secret, or anything that
+  costs money
+- delete or overwrite local data or a git-ignored file (`.env`, volumes, databases, backups)
+  outside a throwaway Compose project
+
+## Never
+
+- push to `main`, or merge into it: the owner merges
+- push a branch or open a pull request unless the owner asked for it
+- edit a database by hand
+- commit a secret, a key or a real person's data
+- mark a task done while `make verify` is red
+- weaken a check to get green: no deleted, skipped or loosened test, lint rule, type check or
+  import contract
+- edit a generated file by hand (`docs/openapi.json`, `web/src/lib/api-types.ts`)
+- add work the task does not ask for, including extra hardening after QA has passed
+- fill in an owner check in `docs/operations.md` with output the command did not produce on the
+  production machine
+- leave a path in a rule file that does not exist
+
+## Language
+
+Code, comments, commit messages and documents are in English. Text a user reads is in the message
+packs and the i18n files, in English and Turkish.

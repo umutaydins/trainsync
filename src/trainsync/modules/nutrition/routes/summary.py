@@ -8,6 +8,7 @@ flagged, never guessed. Days are UTC days, like the rest of the read API.
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Annotated
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, Query, status
 
@@ -51,7 +52,8 @@ async def day_summary(
 ) -> DaySummary:
     day = day or today(clock)
     async with sessionmaker() as session:
-        (energy,) = await energy_days(session, principal.user_id, day, day)
+        zone = ZoneInfo(principal.timezone)
+        (energy,) = await energy_days(session, principal.user_id, zone, day, day)
     return DaySummary.from_energy(energy)
 
 
@@ -79,7 +81,8 @@ async def range_summary(
 ) -> RangeSummary:
     start, end = _resolve_range(start, end, clock)
     async with sessionmaker() as session:
-        energy = await energy_days(session, principal.user_id, start, end)
+        zone = ZoneInfo(principal.timezone)
+        energy = await energy_days(session, principal.user_id, zone, start, end)
     days = [DaySummary.from_energy(d) for d in energy]
     return RangeSummary.model_validate(
         {"from": start, "to": end, "days": days, "totals": _totals(energy)}

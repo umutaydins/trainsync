@@ -6,8 +6,10 @@ Import `Base` from here, not from `trainsync.core.orm`, wherever the whole schem
 from trainsync.core.orm import Base
 from trainsync.modules.activities import models as activities
 from trainsync.modules.auth import models as auth
+from trainsync.modules.body import models as body
 from trainsync.modules.chat import models as chat
 from trainsync.modules.checkin import models as checkin
+from trainsync.modules.hevy import models as hevy
 from trainsync.modules.notifications import models as notifications
 from trainsync.modules.nutrition import models as nutrition
 from trainsync.modules.stats import models as stats
@@ -19,8 +21,10 @@ from trainsync.modules.users import models as users
 MODEL_MODULES = (
     activities,
     auth,
+    body,
     chat,
     checkin,
+    hevy,
     notifications,
     nutrition,
     stats,

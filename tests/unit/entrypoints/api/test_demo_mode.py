@@ -60,6 +60,29 @@ def test_the_spec_has_writes_and_reads() -> None:
         ("POST", "/v1/auth/logout"),
     }
     assert ("GET", "/v1/activities") in READS
+    # The Hevy routes are in the document whether Hevy is on or off (P9.12), so their cases
+    # below cannot vanish without this failing.
+    assert {("PUT", "/v1/me/hevy"), ("DELETE", "/v1/me/hevy")} <= set(WRITES)
+    # P9.17: switching the routine push is a write.
+    assert ("PATCH", "/v1/me/hevy") in WRITES
+    assert ("GET", "/v1/me/hevy") in READS
+    # P9.13: re-linking an exercise is a write, the list of links a read.
+    assert ("PUT", "/v1/me/hevy/exercises/x") in WRITES
+    assert ("GET", "/v1/me/hevy/exercises") in READS
+    # P9.1: setting, changing and deleting a goal are writes; the goals and their progress are
+    # reads.
+    assert {("POST", "/v1/goals"), ("PATCH", "/v1/goals/1"), ("DELETE", "/v1/goals/1")} <= set(
+        WRITES
+    )
+    assert {("GET", "/v1/goals"), ("GET", "/v1/goals/1"), ("GET", "/v1/goals/1/progress")} <= set(
+        READS
+    )
+    # P9.4: a revert is a write; a program's versions and their diff are reads.
+    assert ("POST", "/v1/training/programs/1/revert") in WRITES
+    assert {
+        ("GET", "/v1/training/programs/1/versions"),
+        ("GET", "/v1/training/programs/1/diff"),
+    } <= set(READS)
 
 
 async def _client(demo: bool) -> AsyncIterator[httpx.AsyncClient]:

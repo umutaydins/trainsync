@@ -51,9 +51,12 @@ SELECT :u, gen_random_uuid(), CAST(CAST(:now AS timestamptz) AS date) - g, m,
        (SELECT id FROM foods WHERE user_id = :u), 200, 250, 10, 30, 8, 5 + g % 20, 'sweets'
 FROM generate_series(0, CAST(:days AS int)) AS g
 CROSS JOIN unnest(ARRAY['breakfast', 'lunch', 'dinner', 'snack']) AS m;
-INSERT INTO body_metrics (user_id, date, weight_kg)
-SELECT :u, CAST(CAST(:now AS timestamptz) AS date) - g, 85 - g * 0.004
-FROM generate_series(0, CAST(:days AS int)) AS g;
+INSERT INTO body_measurements (user_id, measured_at, kind, value, unit, source, dedup_key)
+SELECT :u, (d + time '12:00') AT TIME ZONE 'Europe/Berlin', 'weight', 85 - g * 0.004, 'kg',
+       'manual',
+       encode(sha256(convert_to('day|weight|' || to_char(d, 'YYYY-MM-DD'), 'UTF8')), 'hex')
+FROM generate_series(0, CAST(:days AS int)) AS g,
+     LATERAL (SELECT CAST(CAST(:now AS timestamptz) AS date) - g AS d) AS day;
 INSERT INTO daily_checkins (user_id, date, status)
 SELECT :u, CAST(CAST(:now AS timestamptz) AS date) - g,
        CASE WHEN g % 9 = 0 THEN 'rest' ELSE 'done' END

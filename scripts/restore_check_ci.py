@@ -59,8 +59,12 @@ INSERT INTO food_logs (user_id, client_id, date, meal, food_id, grams, kcal_100g
 SELECT (SELECT id FROM owner), gen_random_uuid(), current_date - g, 'breakfast',
        (SELECT id FROM foods), 80, 380
 FROM generate_series(1, 15) AS g;
-INSERT INTO body_metrics (user_id, date, weight_kg)
-SELECT (SELECT id FROM owner), current_date - g, 80 - g * 0.1 FROM generate_series(1, 20) AS g;
+INSERT INTO body_measurements (user_id, measured_at, kind, value, unit, source, dedup_key)
+SELECT (SELECT id FROM owner), (current_date - g + time '12:00') AT TIME ZONE 'UTC', 'weight',
+       80 - g * 0.1, 'kg', 'manual',
+       encode(sha256(convert_to('day|weight|' || to_char(current_date - g, 'YYYY-MM-DD'), 'UTF8')),
+              'hex')
+FROM generate_series(1, 20) AS g;
 INSERT INTO daily_checkins (user_id, date, status)
 SELECT (SELECT id FROM owner), current_date - g, 'done' FROM generate_series(1, 9) AS g;
 """
@@ -71,7 +75,7 @@ EXPECTED = {
     "workouts": 12,
     "workout_sets": 48,
     "food_logs": 15,
-    "body_metrics": 20,
+    "body_measurements": 20,
     "daily_checkins": 9,
 }
 

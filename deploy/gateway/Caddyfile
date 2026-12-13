@@ -37,7 +37,7 @@
 	}
 
 	@webhooks {
-		path /webhooks/strava /webhooks/strava/*
+		path /webhooks/strava /webhooks/strava/* /webhooks/hevy
 	}
 	handle @webhooks {
 		request_body {

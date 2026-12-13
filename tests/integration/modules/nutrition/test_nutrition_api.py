@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -29,8 +30,9 @@ from tests.support.openfoodfacts import (
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.api.app import create_app
 from trainsync.modules.activities.repository import ActivityRepository
+from trainsync.modules.body.models import MeasurementKind, MeasurementSource
+from trainsync.modules.body.repository import BodyMeasurementRepository
 from trainsync.modules.nutrition.models import FoodLog
-from trainsync.modules.training.repository import BodyMetricRepository
 
 FIXTURE = json.loads(
     (Path(__file__).parents[3] / "fixtures" / "nutrition_energy.json").read_text(encoding="utf-8")
@@ -80,14 +82,20 @@ async def _log(
 # ---------------------------------------------------------------- energy balance fixture
 
 
+async def _weigh(session: AsyncSession, day: date, kg: Decimal) -> None:
+    """The owner's weight of a day, as `PUT /v1/training/body-metrics/{day}` writes it."""
+    await BodyMeasurementRepository(session, OWNER_ID).put_day_entry(
+        MeasurementKind.WEIGHT, day, kg, MeasurementSource.MANUAL, ZoneInfo("UTC")
+    )
+
+
 async def _seed_fixture(
     api: httpx.AsyncClient, sessionmaker: async_sessionmaker[AsyncSession]
 ) -> None:
     await _ok(await api.put(f"{BASE}/profile", json=FIXTURE["profile"]))
     async with sessionmaker.begin() as session:
-        metrics = BodyMetricRepository(session, OWNER_ID)
         for m in FIXTURE["body_metrics"]:
-            await metrics.put(date.fromisoformat(m["date"]), Decimal(m["weight_kg"]))
+            await _weigh(session, date.fromisoformat(m["date"]), Decimal(m["weight_kg"]))
     foods = {key: (await _food(api, **food))["id"] for key, food in FIXTURE["foods"].items()}
     for entry in FIXTURE["logs"]:
         await _ok(
@@ -167,7 +175,7 @@ async def test_summary_without_profile_or_weight_says_why(
     assert (day["bmr_kcal"], day["expenditure_kcal"], day["weight_kg"]) == (None, None, None)
 
     async with sessionmaker.begin() as session:  # a weight after the day does not count
-        await BodyMetricRepository(session, OWNER_ID).put(date(2026, 10, 15), Decimal("80"))
+        await _weigh(session, date(2026, 10, 15), Decimal("80"))
     day = await _ok(await api.get(f"{BASE}/summary", params={"date": "2026-10-14"}))
     assert day["estimate_unavailable_reason"] == "no_body_weight"
 
@@ -482,7 +490,7 @@ async def test_profile_round_trip_and_target_below_bmr_warning(
     assert stored["warning"] is None  # no BMR to compare with
 
     async with sessionmaker.begin() as session:
-        await BodyMetricRepository(session, OWNER_ID).put(date(2026, 10, 10), Decimal("80"))
+        await _weigh(session, date(2026, 10, 10), Decimal("80"))
     profile = await _ok(await api.get(f"{BASE}/profile"))
     assert (profile["bmr_kcal"], profile["weight_kg"], profile["weight_date"]) == (
         1755.0,

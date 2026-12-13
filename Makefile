@@ -5,7 +5,7 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 UV ?= uv
 
-.PHONY: help install lint format typecheck test-unit test-integration test-fault coverage audit verify prod-check demo-check \
+.PHONY: help install lint format typecheck test-unit test-integration test-fault coverage audit verify verify-linux prod-check demo-check \
         compose-up compose-down compose-smoke loadtest
 
 help: ## Show targets
@@ -54,6 +54,12 @@ audit: ## Known-vulnerability check of every locked dependency (pip-audit)
 
 verify: lint typecheck test-unit test-integration coverage ## Everything CI checks. Must be green.
 	@echo "verify: OK"
+
+# The targets of `verify` one by one, so coverage runs whatever the tests did; one line per target.
+VERIFY_LINUX_TARGETS ?= lint typecheck test-unit test-integration coverage
+
+verify-linux: ## `make verify` in a local Linux container (Docker), where it cannot run natively (Windows)
+	./scripts/verify_linux.sh $(VERIFY_LINUX_TARGETS)
 
 compose-up: ## Start the local stack
 	docker compose up -d --build

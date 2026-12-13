@@ -4,16 +4,18 @@ fake_strava delivers its webhooks straight into the in-process trainsync app (AS
 `drain` then plays the worker, processing pending events in arrival order.
 """
 
-from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Mapping
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
 import pytest
+import structlog
 from arq import Retry
 from asgi_lifespan import LifespanManager
 from fastapi import FastAPI
+from prometheus_client import REGISTRY
 from redis.asyncio import Redis
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -28,6 +30,7 @@ from tests.support.fake_webhooks import activity_event
 from tests.support.strava import fake_backed_client
 from trainsync.core.clock import utc_now
 from trainsync.core.crypto import TokenCipher
+from trainsync.core.metrics import HEVY_WEBHOOK_ASPECT
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.api.app import create_app
 from trainsync.integrations.strava.budget import RateBudget
@@ -40,7 +43,8 @@ from trainsync.modules.strava.models import Athlete, OAuthToken
 from trainsync.modules.strava.token_repository import SqlTokenStore, Tokens
 from trainsync.modules.sync.backfill import run_backfill
 from trainsync.modules.sync.context import CTX_KEY, SyncDeps
-from trainsync.modules.sync.models import WebhookEvent
+from trainsync.modules.sync.models import WebhookEvent, WebhookSource
+from trainsync.modules.sync.webhook_repository import WebhookEventRepository
 from trainsync.modules.sync.webhooks import WebhookDeps, process_event, process_webhook_event
 
 TARGET = "http://api/webhooks/strava"
@@ -309,6 +313,173 @@ async def test_other_errors_mark_the_event_failed(world: World) -> None:
     assert (await process_event(world.deps, event_id)).status == "skipped"
 
 
+async def test_an_event_of_a_source_without_a_handler_is_processed_as_ignored(
+    world: World,
+) -> None:
+    """P9.15: an event of another source than Strava is not read as a Strava event. Until a
+    handler for its source exists it is processed with the outcome `ignored`, counted under its
+    own aspect, and nothing is fetched."""
+    async with world.sessionmaker.begin() as session:
+        event_id = await WebhookEventRepository(session).insert_new(
+            "hevy-event-1", {"user_id": 1, "workout_id": "workout-1"}, source=WebhookSource.HEVY
+        )
+    assert event_id is not None
+    deps = WebhookDeps(world.sessionmaker, Raising(StravaAuthError("never asked")), utc_now)
+    labels = {"aspect": HEVY_WEBHOOK_ASPECT, "status": "ignored"}
+    before = REGISTRY.get_sample_value("webhook_events_total", labels) or 0.0
+    assert (await process_event(deps, event_id)).status == "ignored"
+    async with world.sessionmaker() as session:
+        event = await session.get(WebhookEvent, event_id)
+        assert event is not None
+        assert (event.source, event.status, event.attempts) == ("hevy", "processed", 1)
+        assert event.processed_at is not None
+    assert (REGISTRY.get_sample_value("webhook_events_total", labels) or 0.0) - before == 1
+    assert (await process_event(deps, event_id)).status == "skipped"
+
+
+@dataclass
+class Handler:
+    """A source's handler (P9.15): records what it is handed and answers `answer`, or raises."""
+
+    answer: tuple[str, datetime | None] = ("applied", None)
+    error: Exception | None = None
+    calls: list[tuple[dict[str, Any], datetime]] = field(default_factory=list)
+
+    async def __call__(
+        self, payload: Mapping[str, object], received_at: datetime
+    ) -> tuple[str, datetime | None]:
+        self.calls.append((dict(payload), received_at))
+        if self.error is not None:
+            raise self.error
+        return self.answer
+
+
+async def _hevy_event(world: World) -> int:
+    async with world.sessionmaker.begin() as session:
+        event_id = await WebhookEventRepository(session).insert_new(
+            "hevy-event-1", {"user_id": 1, "workout_id": "workout-1"}, source=WebhookSource.HEVY
+        )
+    assert event_id is not None
+    return event_id
+
+
+def _hevy_deps(world: World, handler: Handler) -> WebhookDeps:
+    return WebhookDeps(
+        world.sessionmaker,
+        Raising(StravaAuthError("never asked")),
+        utc_now,
+        handlers={WebhookSource.HEVY: handler},
+    )
+
+
+def _hevy_count(status: str) -> float:
+    labels = {"aspect": HEVY_WEBHOOK_ASPECT, "status": status}
+    return REGISTRY.get_sample_value("webhook_events_total", labels) or 0.0
+
+
+async def test_an_event_is_handed_to_the_handler_of_its_source(world: World) -> None:
+    """P9.15, ADR 0040 "Webhook": `sync` keeps the claim, the status and the metric, and hands
+    the event's payload and the time it was received to its source's handler; the handler's
+    outcome is the event's."""
+    event_id = await _hevy_event(world)
+    handler = Handler(("applied", None))
+    before = _hevy_count("applied")
+    with structlog.testing.capture_logs() as entries:
+        assert (await process_event(_hevy_deps(world, handler), event_id)).status == "applied"
+    async with world.sessionmaker() as session:
+        event = await session.get(WebhookEvent, event_id)
+        assert event is not None
+        assert (event.status, event.attempts) == ("processed", 1)
+        assert handler.calls == [({"user_id": 1, "workout_id": "workout-1"}, event.received_at)]
+    assert _hevy_count("applied") - before == 1
+    (line,) = [e for e in entries if e["event"] == "webhook_processed"]
+    assert {k: v for k, v in line.items() if k != "event"} == {
+        "log_level": "info",
+        "event_id": event_id,
+        "outcome": "applied",
+        "source": "hevy",
+    }
+    assert (await process_event(_hevy_deps(world, handler), event_id)).status == "skipped"
+    assert len(handler.calls) == 1
+
+
+async def test_a_handler_s_deferral_puts_the_event_back_to_pending_and_defers_the_job(
+    world: World,
+) -> None:
+    event_id = await _hevy_event(world)
+    retry_at = datetime.now(UTC) + timedelta(seconds=30)
+    context = SimpleContext(_hevy_deps(world, Handler(("deferred", retry_at))))
+    with structlog.testing.capture_logs() as entries, pytest.raises(Retry) as exc_info:
+        await process_webhook_event({CTX_KEY: context}, event_id)
+    assert exc_info.value.defer_score is not None
+    assert 29 <= exc_info.value.defer_score / 1000 <= 33
+    async with world.sessionmaker() as session:
+        event = await session.get(WebhookEvent, event_id)
+        assert event is not None
+        assert (event.status, event.attempts) == ("pending", 1)
+    (line,) = [e for e in entries if e["event"] == "webhook_deferred"]
+    assert (line["source"], line["resume_at"]) == ("hevy", retry_at)
+
+
+async def test_a_handler_s_error_fails_the_event_and_its_line_holds_only_the_type(
+    world: World,
+) -> None:
+    """The retry cron of ADR 0008 tries a failed event again; the job itself raises nothing, so
+    arq does not. The error's text can hold what a provider sent or a statement's parameters
+    (design rules, "Logs"): the line names its type only."""
+    event_id = await _hevy_event(world)
+    handler = Handler(error=RuntimeError("canary text of a workout"))
+    context = SimpleContext(_hevy_deps(world, handler))
+    with structlog.testing.capture_logs() as entries:
+        assert await process_webhook_event({CTX_KEY: context}, event_id) == "failed"
+    async with world.sessionmaker() as session:
+        event = await session.get(WebhookEvent, event_id)
+        assert event is not None
+        assert (event.status, event.attempts) == ("failed", 1)
+    (line,) = [e for e in entries if e["event"] == "webhook_failed"]
+    assert {k: v for k, v in line.items() if k != "event"} == {
+        "log_level": "warning",
+        "event_id": event_id,
+        "source": "hevy",
+        "attempts": 1,
+        "error": "RuntimeError",
+    }
+    assert not [e for e in entries if "canary" in repr(e)]
+
+
+async def test_the_lines_of_a_strava_event_name_their_source(world: World) -> None:
+    event = world.event(1, "create").model_copy(update={"owner_id": 424242})
+    await fake_webhooks.fire(world.fake_client, TARGET, [event])
+    with structlog.testing.capture_logs() as entries:
+        assert await world.drain() == ["ignored"]
+    (line,) = [e for e in entries if e["event"] == "webhook_processed"]
+    assert (line["source"], line["outcome"]) == ("strava", "ignored")
+
+
+async def test_a_strava_event_s_failed_line_holds_the_error_s_type_only(world: World) -> None:
+    """P9.15, A31 (design rules, "Logs"): a database error's text holds the statement's
+    parameters, here the name of an activity that PostgreSQL refuses (a NUL in it). The line
+    that fails the event names the error's type only, for a Strava event as for a handler's."""
+    name = "Canary name of an activity"
+    activity_id = next(iter(world.fake.activities))
+    world.fake.activities[activity_id].name = f"{name}\x00"
+    event_id = await _one_event(world)
+    with structlog.testing.capture_logs() as entries:
+        assert (await process_event(world.deps, event_id)).status == "failed"
+    assert await world.row(activity_id) is None
+    (line,) = [e for e in entries if e["event"] == "webhook_failed"]
+    assert not [e for e in entries if "Canary" in repr(e)]
+    error = line.pop("error")
+    assert str(error).isidentifier(), error
+    assert line == {
+        "event": "webhook_failed",
+        "log_level": "warning",
+        "event_id": event_id,
+        "source": "strava",
+        "attempts": 1,
+    }
+
+
 @dataclass
 class SimpleContext:
     """The parts of WorkerContext the webhook job uses."""
@@ -322,6 +493,10 @@ class SimpleContext:
     @property
     def strava(self) -> Any:
         return self.deps.strava
+
+    @property
+    def webhook_handlers(self) -> Mapping[str, Any]:
+        return self.deps.handlers
 
     def clock(self) -> datetime:
         return self.deps.clock()

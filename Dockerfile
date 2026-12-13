@@ -1,4 +1,4 @@
-# One image for api, worker, migrate and fake-strava; the compose command picks the role.
+# One image for api, worker, migrate, fake-strava and fake-hevy; the compose command picks the role.
 
 FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim AS builder
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
@@ -15,6 +15,7 @@ COPY --from=builder /app/.venv /app/.venv
 COPY alembic.ini ./
 COPY migrations ./migrations
 COPY fake_strava ./fake_strava
+COPY fake_hevy ./fake_hevy
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1

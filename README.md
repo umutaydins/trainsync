@@ -133,9 +133,10 @@ Playwright + axe.
 Bot: Telegram Bot API over plain httpx · Anthropic SDK (optional questions).
 
 ## Run locally
-The compose stack runs postgres, redis, fake_strava (a Strava imitation), a one-shot `migrate`
-service, the API, the worker, the Telegram bot and the web dashboard. It needs no Strava account
-and no Telegram token (without one the bot only serves its metrics on :9101).
+The compose stack runs postgres, redis, fake_strava (a Strava imitation), fake_hevy (a Hevy
+imitation), a one-shot `migrate` service, the API, the worker, the Telegram bot and the web
+dashboard. It needs no Strava account and no Telegram token (without one the bot only serves its
+metrics on :9101).
 ```
 docker compose up -d --build --wait
 docker compose exec api python -m trainsync.entrypoints.cli owner set-password
@@ -145,6 +146,10 @@ curl -si -H 'X-API-Key: dev-key-1' http://localhost:8000/auth/strava/login   # o
 make compose-smoke                             # or: scripted end-to-end check, then tear down
 ```
 If ports 5432/6379 are taken on your machine, set `POSTGRES_HOST_PORT` / `REDIS_HOST_PORT`.
+`make compose-smoke` and the stack also take `API_HOST_PORT`, `WEB_HOST_PORT`,
+`FAKE_STRAVA_HOST_PORT`, `FAKE_HEVY_HOST_PORT`, `WORKER_METRICS_HOST_PORT` and
+`BOT_METRICS_HOST_PORT` (8000, 3000, 8001, 8002, 9100, 9101 by default), to run beside another
+stack that holds those ports.
 
 Every secret in `docker-compose.yml` is `${VAR:-dev-only default}`: `TOKEN_ENCRYPTION_KEY`,
 `STATE_SIGNING_KEY`, `API_KEYS`, `SERVICE_API_KEYS`, `STRAVA_CLIENT_SECRET`,
@@ -262,7 +267,12 @@ Gym training and food logging next to the Strava data (per user since Phase 8), 
 
 - **Programs**: `/training/programs` generates a full-body, upper/lower or push/pull/legs program
   from days per week, goal, equipment and session length, deterministically and without an LLM
-  ([ADR 0018](docs/decisions/0018-rule-based-programs.md)); edit, save, activate.
+  ([ADR 0018](docs/decisions/0018-rule-based-programs.md)); edit, save, activate. Since P9.4
+  every change of a program's content is a numbered version: two versions compare as a typed
+  diff, and a revert brings an earlier one back as a new version. A day is its place in the
+  program, so an edit keeps the workouts of every day it keeps; a removed day's workouts lose the
+  link ([ADR 0043](docs/decisions/0043-program-versions-snapshots-days-by-place-revert.md)). In the API
+  only: the web's program timeline and diff view come with P9.8.
 - **Workout screen** (`/training/workout/<id>`, phone-first): planned sets with last time's
   numbers and the suggested weight (double progression: +2.5 kg, +5 kg for lower body, −10 %
   after two missed sessions), ✓ to log, workout and rest timers that stay right when the screen
@@ -349,8 +359,10 @@ to trade cost against answer quality. Without a key, plain text gets the command
 **New-activity notifications**: when a Strava webhook announces a new activity, the worker sends
 one message to the chat linked to the athlete's account, linking to
 `DASHBOARD_PUBLIC_URL/activities/<id>`. A webhook delivered twice still sends one message; a
-backfill of old history sends none. Delivery goes through a `Notifier` interface, so another
-channel (WhatsApp) can be added without touching the job.
+backfill of old history sends none, and neither does an activity that a Hevy workout already
+stands for (its summary is that session's message, see
+[Configuration added for Hevy](#configuration-added-for-hevy-phase-9)). Delivery goes through a
+`Notifier` interface, so another channel (WhatsApp) can be added without touching the job.
 
 ### Setting up a Telegram bot
 1. In Telegram, open a chat with [@BotFather](https://t.me/BotFather), send `/newbot`, choose a
@@ -453,6 +465,80 @@ P8.10, P8.11 ([ADR 0038](docs/decisions/0038-progress-stats-aggregation.md)). De
 | `STATS_DIGEST_ENABLED` | worker | on with a bot token | Monday and 1st-of-month progress digests; `false` = off for everyone; otherwise each user's `stats_digest_enabled` setting (null = on) decides |
 | `STATS_DIGEST_TIME` | worker | `09:00` | Local time of the digests |
 
+## Configuration added for Hevy (Phase 9)
+P9.11 ([ADR 0040](docs/decisions/0040-hevy-per-user-keys-event-sync-and-routine-push.md)).
+Defaults in [.env.example](.env.example). The client and `fake_hevy` exist; since P9.12 a user
+connects with their own key (`PUT /v1/me/hevy`, which asks Hevy once to check it), and since
+P9.13 the worker reads each connected user's exercise templates (at connect and once a day) to
+link them to trainsync exercises. Since P9.14 the worker imports each connected user's Hevy
+workouts into the training history, the whole history once and then the changes every 15
+minutes (`HEVY_SYNC_INTERVAL_MINUTES`); there they are read-only. The local compose stack points `HEVY_API_BASE_URL` at the `fake-hevy` service on
+port 8002 (seeded keys `fake-hevy-key-1`, `fake-hevy-key-2`); `compose.prod.yml` and
+`compose.demo.yml` leave Hevy off.
+
+Since P9.15 a workout saved in Hevy reaches trainsync through Hevy's webhook without waiting for
+the next sync. Each user sets the webhook up on Hevy's site; trainsync cannot do it for them,
+Hevy's API has no endpoint for it. `POST /v1/me/hevy/webhook-secret` answers, once, the two values to paste into
+Hevy's webhook form: the URL, `PUBLIC_API_BASE_URL` followed by `/webhooks/hevy`, and the
+`Authorization` header value, `Bearer ` followed by a new secret, for example
+`{"url": "https://trainsync.example.ts.net/webhooks/hevy", "authorization": "Bearer EXAMPLE-not-a-real-webhook-value-0000000000"}`.
+Only the secret's SHA-256 is stored, so it cannot be shown again: a new call makes a new one and
+the old one stops at once, `DELETE /v1/me/hevy/webhook-secret` removes it (remove the webhook on
+Hevy's site too), and `GET /v1/me/hevy` says whether one is set (`webhook_secret_set`) and when
+Hevy last delivered (`last_webhook_at`). The web's screen for it is planned (P9.18). Without the
+webhook the incremental sync still brings every workout. A new Hevy workout gets its summary in
+the linked Telegram chat once: the `/done` line (sets, exercises, volume, duration) and its
+records, in your language and tone, when the webhook brings it, or when the incremental sync
+brings it within `HEVY_SUMMARY_MAX_AGE_MINUTES` of its end; the first import and edits send
+none. A gym session that is in Hevy and in Strava, a `WeightTraining`, `Workout` or `Crossfit`
+activity that starts within `HEVY_STRAVA_MATCH_MINUTES` of the Hevy workout, counts once in the
+heatmap, the active minutes and the active days, and the Strava activity is not announced
+when the Hevy workout came first; the endurance figures keep the Strava activity.
+
+Since P9.16 the worker reads each connected user's Hevy body measurements, at connect and once a
+day: weight, body fat and lean mass per date, not the circumferences or the pictures, into the
+body measurements (`source` `hevy`, at noon of each date in the user's time zone). Nothing is
+written to Hevy. They have the lowest precedence: a Hevy value counts only on a day without a
+value of that kind from another source (a weight entered here, a check-in), so it fills the gaps
+in the web's weight chart, the statistics and the trend weight. A value changed, cleared or deleted
+in Hevy is changed or removed here by a later read; disconnecting Hevy deletes them. Until one
+read of every page has finished, a read takes every page; after that each read takes the newest
+`HEVY_BODY_PAGES` pages while Hevy lists them newest first, else every page (that order is not
+yet checked against the real API). The web's screen for the state of this read is planned
+(P9.18).
+
+Since P9.17 the worker sends a user's active program to Hevy as routines once they switch it on
+(`PATCH /v1/me/hevy` with `{"push_routines": true}`; off by default): one folder named after the
+program and one routine per program day, at most seven, each with the day's exercises in order,
+their rest, every set's rep range and the weight trainsync suggests for the next session (left out
+when there is none), and a note that trainsync manages the routine. It runs after a new version of
+the active program, a finished workout or an imported Hevy workout, and once a day, and writes a
+routine only when its content changed; an edit made to such a routine in the Hevy app lasts until
+then and is overwritten. An exercise that has no Hevy template gets a custom one, made once in the
+user's account. Hevy allows each account 40 routine creates, 20 routine updates and 20 folder
+creates per 5 minutes; the push waits rather than go over. Nothing is ever deleted in the Hevy
+account: after another program is activated or a day is removed, its routine stays there and
+`GET /v1/me/hevy` counts it as unmanaged (`routines.unmanaged`), and switching off or
+disconnecting stops the writes and leaves the routines. A workout logged in Hevy from such a
+routine counts as that program day, so the next day moves on. The switch and
+the counts are in the API only; the web's screen for them is planned (P9.18). That the routines
+appear in the Hevy app with the suggested weights is an owner check at P9.19.
+
+| Variable | Used by | Default | Purpose |
+|---|---|---|---|
+| `HEVY_ENABLED` | API, worker | `false` | The whole Hevy integration on or off |
+| `HEVY_API_BASE_URL` | API, worker | `https://api.hevyapp.com` | Where the Hevy client sends its requests |
+| `HEVY_REQUESTS_PER_5MIN` | API, worker | `600` | Requests per 5-minute window for every user together (1–1000; Hevy allows 1,000 per IP address); above 80 % only webhook fetches and incremental syncs go on |
+| `HEVY_BREAKER_FAILURE_THRESHOLD` | API, worker | `5` | Consecutive failed Hevy calls before the circuit opens |
+| `HEVY_BREAKER_COOLDOWN_S` | API, worker | `30` | Seconds the circuit stays open before one probe |
+| `HEVY_BACKFILL_PAGES_PER_JOB` | worker | `20` | Events pages (10 workouts each) the first import reads before it yields to other users' jobs (1–1000) |
+| `HEVY_SYNC_INTERVAL_MINUTES` | worker | `15` | Minutes between two incremental syncs of a connected user (5–1440) |
+| `HEVY_EVENTS_OVERLAP_MINUTES` | worker | `60` | Each incremental sync reads the events since its last start minus this many minutes (1–1440) |
+| `HEVY_SUMMARY_MAX_AGE_MINUTES` | worker | `90` | A workout the incremental sync imports gets its Telegram summary only if it ended less than this many minutes ago (1–1440); one the webhook brings always does |
+| `HEVY_STRAVA_MATCH_MINUTES` | worker | `20` | A Hevy workout and a Strava strength activity (`WeightTraining`, `Workout`, `Crossfit`) that start at most this many minutes apart count as one session (1–180) |
+| `HEVY_BODY_PAGES` | worker | `3` | Pages of 10 body measurements a daily read takes once one read of every page has finished, while Hevy lists them newest first; otherwise, and at 1000, every page (1–1000) |
+| `PUBLIC_API_BASE_URL` | API | `http://localhost:8000` | The API's public base, an `http` or `https` URL (a trailing `/` is dropped); the Hevy webhook URL the API hands out is `<base>/webhooks/hevy`. `compose.prod.yml` passes the value of `.env.prod` |
+
 ## API
 Interactive docs at http://localhost:8000/docs; the OpenAPI document is committed as
 [docs/openapi.json](docs/openapi.json). `/v1` needs one of:
@@ -463,7 +549,8 @@ Interactive docs at http://localhost:8000/docs; the OpenAPI document is committe
 - a `SERVICE_API_KEYS` key plus `X-Acting-User: <user id>` (only the Telegram bot).
 
 Accounts: `/v1/auth/{registration,register,login,logout,reset}`, `/v1/me` (profile, password,
-sessions, settings, export, delete, `strava`, `telegram`), owner-only `/v1/admin/{invites,users}`.
+sessions, settings, export, delete, `strava`, `telegram`, `hevy`), owner-only
+`/v1/admin/{invites,users}`.
 ```
 # Sign in (any account): {"token": …, "expires_at": …, "user": …}
 curl -s -H 'Content-Type: application/json' -d '{"email":"owner@example.com","password":"…"}' \
@@ -489,6 +576,34 @@ curl -s -H 'X-API-Key: dev-key-1' 'http://localhost:8000/v1/stats/heatmap?year=2
 # e1RM records with the value they beat, newest first (default period all)
 curl -s -H 'X-API-Key: dev-key-1' 'http://localhost:8000/v1/stats/prs?period=year&exercise_id=1'
 
+# Body measurements and goals (P9.1, ADR 0042; in the API only, the web shows them from P9.8).
+# One sample, idempotent: 201 the first time, 200 with the same row again
+curl -s -X PUT -H 'X-API-Key: dev-key-1' -H 'Content-Type: application/json' \
+  -d '{"kind":"weight","value":78.4,"measured_at":"2026-10-18T07:42:10+03:00"}' \
+  http://localhost:8000/v1/body/measurements
+# Trend weight (EMA, alpha 0.1, over each local day's weight), its 7- and 28-day change, lean mass
+curl -s -H 'X-API-Key: dev-key-1' 'http://localhost:8000/v1/body/trend?from=2026-10-01&to=2026-10-31'
+# A goal (one active per kind, per exercise for e1rm), then its projected progress
+curl -s -H 'X-API-Key: dev-key-1' -H 'Content-Type: application/json' \
+  -d '{"kind":"weight","target":78,"target_date":"2026-12-31"}' http://localhost:8000/v1/goals
+curl -s -H 'X-API-Key: dev-key-1' http://localhost:8000/v1/goals/<id>/progress
+
+# Program versions (P9.4, ADR 0043; in the API only, the web shows them from P9.8).
+# Newest first, 20 per page; pass next_before back as before for the next page
+curl -s -H 'X-API-Key: dev-key-1' 'http://localhost:8000/v1/training/programs/<id>/versions?limit=20'
+# What changed from version 2 to version 3, as a typed list (exercise swapped, sets changed, …)
+curl -s -H 'X-API-Key: dev-key-1' 'http://localhost:8000/v1/training/programs/<id>/diff?from=2&to=3'
+# Version 2's content again, as the next version (the history only grows)
+curl -s -H 'X-API-Key: dev-key-1' -H 'Content-Type: application/json' \
+  -d '{"version":2,"reason":"Back to the heavier start"}' \
+  http://localhost:8000/v1/training/programs/<id>/revert
+
+# Hevy (P9.17, with HEVY_ENABLED and a connection): send the active program to Hevy as routines,
+# then read the switch and the routine counts (managed, unmanaged, errors, pushed_at)
+curl -s -X PATCH -H 'X-API-Key: dev-key-1' -H 'Content-Type: application/json' \
+  -d '{"push_routines":true}' http://localhost:8000/v1/me/hevy
+curl -s -H 'X-API-Key: dev-key-1' http://localhost:8000/v1/me/hevy
+
 # Sync health: runs per athlete, webhook backlog and dead letters, rate-limit usage, circuit state
 curl -s -H 'X-API-Key: dev-key-1' http://localhost:8000/v1/sync/status
 
@@ -499,7 +614,7 @@ curl -s http://localhost:8000/metrics | grep strava_
 ## Quality gates
 | Command | What it checks |
 |---|---|
-| `make verify` | ruff (lint + format), mypy `--strict` on `src/` and `fake_strava/`, unit and integration tests (testcontainers Postgres + Redis + fake_strava), branch coverage ≥ 85% (currently 97%) |
+| `make verify` | ruff (lint + format), mypy `--strict` on `src/`, `fake_strava/` and `fake_hevy/`, unit and integration tests (testcontainers Postgres + Redis + fake_strava), branch coverage ≥ 85% (currently 97%) |
 | `make test-fault` | one fault-injection test per row of the [failure-modes table](docs/architecture.md#failure-modes-this-design-handles) |
 | `make audit` | `pip-audit` over every locked dependency (hash-pinned) |
 | `make compose-smoke` | builds the images, starts the whole stack (including `web` and `bot`) with healthchecks, runs the OAuth flow, checks the web login gate, the BFF and that no response carries the API key, tears down |
@@ -598,6 +713,7 @@ workflow (manual dispatch) runs the same on a GitHub-hosted runner and uploads t
 | [0037](docs/decisions/0037-strava-per-user-fair-sync-deletion-export.md) | Strava per user, fair sync, account deletion and data export |
 | [0038](docs/decisions/0038-progress-stats-aggregation.md) | Progress statistics: local-day SQL aggregation, period rules, trigger-versioned cache |
 | [0039](docs/decisions/0039-web-ui-stack.md) | Web UI stack: Tailwind v4 tokens, shadcn-style primitives, next-intl from the user's settings, mobile-first shell, shell-only service worker |
+| [0040](docs/decisions/0040-hevy-per-user-keys-event-sync-and-routine-push.md) | Hevy per user: personal API keys, sync from the events feed, raw plus projection, routines pushed from the active program (planned, Phase 9) |
 
 ## Status
 - [x] Phase 1 — Foundation, OAuth, Strava client
@@ -608,4 +724,4 @@ workflow (manual dispatch) runs the same on a GitHub-hosted runner and uploads t
 - [x] Phase 6 — Strength training, programs and nutrition
 - [ ] Phase 7 — Deploy (Mac backend + Vercel web) — built and tested; waiting for the owner checks in [docs/operations.md](docs/operations.md#owner-checks) ([evidence](docs/phases/phase-7-deploy.md#evidence))
 - [x] Phase 8 — Multi-user (invite-only accounts, per-user data, Strava and Telegram) and progress statistics (P8.10 API, P8.11 bot `/stats` and weekly / monthly digests), and the new web UI (P8.12–P8.17: design tokens and primitives, tr/en, sign-up, onboarding, settings, admin, Today, Progress, Workout, Food, e2e + axe + Lighthouse gate, [ADR 0039](docs/decisions/0039-web-ui-stack.md)) — deployed together with Phase 7 once its owner checks pass
-- [ ] Phase 9 — Body composition, Apple Health and adaptive programs
+- [ ] Phase 9 — Body composition, Apple Health and adaptive programs, and Hevy sync (workouts in, routines out; P9.11–P9.19, [ADR 0040](docs/decisions/0040-hevy-per-user-keys-event-sync-and-routine-push.md)) — not started

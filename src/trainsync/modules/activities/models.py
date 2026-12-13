@@ -8,6 +8,10 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from trainsync.core.orm import Base, owner_id, utc_timestamp
 
+# The Strava sport types of a gym session (P9.15 spec item 7; ADR 0040, "One session once"): a
+# Hevy workout links one of these, and `sync` queues the match after it upserts one.
+STRENGTH_SPORT_TYPES = frozenset({"WeightTraining", "Workout", "Crossfit"})
+
 
 class Activity(Base):
     __tablename__ = "activities"

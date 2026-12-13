@@ -10,12 +10,16 @@ x-trainsync-env: &trainsync-env
   REDIS_URL: redis://redis:6379/0
   STRAVA_API_BASE_URL: http://fake-strava:8001/api/v3
   STRAVA_OAUTH_BASE_URL: http://fake-strava:8001/oauth
-  STRAVA_OAUTH_PUBLIC_BASE_URL: http://localhost:8001/oauth
+  STRAVA_OAUTH_PUBLIC_BASE_URL: http://localhost:${FAKE_STRAVA_HOST_PORT:-8001}/oauth
   STRAVA_CLIENT_ID: "12345"
   STRAVA_CLIENT_SECRET: ${STRAVA_CLIENT_SECRET:-dev-only-client-secret}
-  STRAVA_REDIRECT_URI: http://localhost:8000/auth/strava/callback
+  STRAVA_REDIRECT_URI: http://localhost:${API_HOST_PORT:-8000}/auth/strava/callback
   STRAVA_WEBHOOK_VERIFY_TOKEN: ${STRAVA_WEBHOOK_VERIFY_TOKEN:-dev-only-verify-token}
   STRAVA_WEBHOOK_SUBSCRIPTION_ID: "1"
+  # Hevy (ADR 0040): off unless HEVY_ENABLED; the local stack points at fake-hevy.
+  HEVY_API_BASE_URL: http://fake-hevy:8002
+  # The API's public base (P9.15): the Hevy webhook URL the API hands out is <base>/webhooks/hevy.
+  PUBLIC_API_BASE_URL: http://localhost:${API_HOST_PORT:-8000}
   # DEV-ONLY Fernet key: base64 of "dev-only-fernet-key-not-for-use!". Generate your own for real use.
   TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:-ZGV2LW9ubHktZmVybmV0LWtleS1ub3QtZm9yLXVzZSE=}
   STATE_SIGNING_KEY: ${STATE_SIGNING_KEY:-dev-only-state-signing-key}
@@ -61,9 +65,20 @@ services:
     command: ["uvicorn", "fake_strava.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8001", "--no-access-log"]
     environment:
       FAKE_STRAVA_SEED_ACTIVITIES: ${FAKE_STRAVA_SEED_ACTIVITIES:-300}
-    ports: ["8001:8001"]
+    ports: ["${FAKE_STRAVA_HOST_PORT:-8001}:8001"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/_control/stats', timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # The Hevy API's stand-in (P9.11); seeded keys fake-hevy-key-1, fake-hevy-key-2.
+  fake-hevy:
+    <<: *trainsync-image
+    command: ["uvicorn", "fake_hevy.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8002", "--no-access-log"]
+    ports: ["${FAKE_HEVY_HOST_PORT:-8002}:8002"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/_control/stats', timeout=2)"]
       interval: 2s
       timeout: 3s
       retries: 30
@@ -90,7 +105,7 @@ services:
       PROGRESSION_LOWER_BODY_INCREMENT_KG: ${PROGRESSION_LOWER_BODY_INCREMENT_KG:-5}
       # Food lookups (P6.4, ADR 0019); `make web-e2e` sets false so the stack never reaches the internet.
       OPENFOODFACTS_ENABLED: ${OPENFOODFACTS_ENABLED:-true}
-    ports: ["8000:8000"]
+    ports: ["${API_HOST_PORT:-8000}:8000"]
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
@@ -129,7 +144,7 @@ services:
       # Weekly / monthly progress digests (P8.11); empty = on with a bot token.
       STATS_DIGEST_ENABLED: ${STATS_DIGEST_ENABLED:-}
       STATS_DIGEST_TIME: ${STATS_DIGEST_TIME:-09:00}
-    ports: ["9100:9100"]  # worker /metrics (WORKER_METRICS_PORT)
+    ports: ["${WORKER_METRICS_HOST_PORT:-9100}:9100"]  # worker /metrics (WORKER_METRICS_PORT)
     volumes: ["./config:/app/config:ro"]  # own coach lines (optional, P6.11)
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -163,7 +178,7 @@ services:
       CHECKIN_TIME: ${CHECKIN_TIME:-21:00}
       CHECKIN_TZ: ${CHECKIN_TZ:-UTC}
       CHECKIN_REMINDER_MINUTES: ${CHECKIN_REMINDER_MINUTES:-90}
-    ports: ["9101:9101"]  # bot /metrics (BOT_METRICS_PORT)
+    ports: ["${BOT_METRICS_HOST_PORT:-9101}:9101"]  # bot /metrics (BOT_METRICS_PORT)
     volumes: ["./config:/app/config:ro"]  # own coach lines (optional, P6.11)
     depends_on:
       api: { condition: service_healthy }
@@ -174,9 +189,9 @@ services:
     image: trainsync-web:dev
     environment:
       TRAINSYNC_API_URL: http://api:8000
-      WEB_PUBLIC_URL: http://localhost:3000
+      WEB_PUBLIC_URL: http://localhost:${WEB_HOST_PORT:-3000}
       DASHBOARD_SESSION_SECRET: ${DASHBOARD_SESSION_SECRET:-dev-only-dashboard-session-secret-not-for-real-use}
-    ports: ["3000:3000"]
+    ports: ["${WEB_HOST_PORT:-3000}:3000"]
     depends_on:
       api: { condition: service_healthy }
 

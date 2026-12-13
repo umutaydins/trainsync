@@ -4,8 +4,8 @@ Runs from anywhere with internet (a laptop on another network, or the scheduled 
 workflow `.github/workflows/public-check.yml`) against the Funnel URL:
 
 1. TLS: the URL must be https and the certificate must verify (a normal HTTPS request).
-2. Every allowlisted route in deploy/gateway/routes.toml is forwarded (its probe is neither 404
-   nor a 5xx); routes behind `when_env` are expected off, like in `make prod-check`.
+2. Every allowlisted route in deploy/gateway/routes.toml is forwarded (each of its probes is
+   neither 404 nor a 5xx); routes behind `when_env` are expected off, like in `make prod-check`.
 3. Every blocked probe (`/metrics`, `/docs`, `/`, ...) is 404.
 4. `/health/live` is 200 and carries the gateway's security headers.
 
@@ -118,11 +118,12 @@ def run(
 
     for route in gateway.routes:
         if route.when_env:
-            continue  # off unless enabled; its probe is in the blocked list
-        response = _get(client, route.probe)
-        status = response if isinstance(response, str) else response.status_code
-        forwarded = isinstance(status, int) and status != 404 and status < 500
-        report.check(forwarded, f"{route.name}: {route.probe} forwarded ({status})")
+            continue  # off unless enabled; its probes are in the blocked list
+        for probe in route.probes:
+            response = _get(client, probe)
+            status = response if isinstance(response, str) else response.status_code
+            forwarded = isinstance(status, int) and status != 404 and status < 500
+            report.check(forwarded, f"{route.name}: {probe} forwarded ({status})")
 
     for path in gateway.blocked_probes:
         response = _get(client, path)
