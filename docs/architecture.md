@@ -152,10 +152,10 @@ user's session token (ADR 0011, ADR 0034).
 
 | Folder | Holds |
 |---|---|
-| `app/` | routes only, each page a thin composition of a feature. Signed-in group `(app)/` (shell layout with sidebar and tab bar, `error.tsx`, `not-found.tsx`, a `template.tsx` for the CSS page entrance): `(today)/` → `/`, `training/` (start, `programs`, `workout/[id]`, `history`, `history/[id]`, `progress` (lifts), `checkins`), `nutrition`, `progress`, `me/` (hub, `profile`, `security`, `coach`, `connections`, `data`), `activities`, `activities/[id]`, `sync`, `onboarding`, `admin`. Public: `login`, `register`, `invite/[code]`, `forgot-password`, `reset-password` (`?token=` and `[token]`), `privacy`, `terms`, `offline`. Route handlers: `api/auth/{login,logout,register,registration,reset}`, `api/account` (+ `export`), `api/strava/connect`, `api/ts/[...path]` (the BFF), `api/health`, `api/backend-status`, `sw.js` (the service worker), `manifest.ts` |
-| `features/<domain>/` | components, loaders, API calls, hooks and types per domain: `activities`, `admin`, `auth`, `checkins`, `legal`, `nutrition`, `onboarding`, `progress`, `settings`, `shell` (sidebar, tab bar, nav, theme switch, link pending bar, service-worker registration, load-failed and last-synced states), `sync`, `today`, `training` |
+| `app/` | routes only, each page a thin composition of a feature. Signed-in group `(app)/` (shell layout with sidebar and tab bar, `error.tsx`, `not-found.tsx`, a `template.tsx` for the CSS page entrance): `(today)/` → `/`, `training/` (start, `programs`, `workout/[id]`, `history`, `history/[id]`, `progress` (lifts), `checkins`), `nutrition`, `progress`, `me/` (hub, `profile`, `security`, `coach`, `connections` with `connections/hevy/exercises`, `data`), `activities`, `activities/[id]`, `sync`, `onboarding`, `admin`. Public: `login`, `register`, `invite/[code]`, `forgot-password`, `reset-password` (`?token=` and `[token]`), `privacy`, `terms`, `offline`. Route handlers: `api/auth/{login,logout,register,registration,reset}`, `api/account` (+ `export`), `api/strava/connect`, `api/ts/[...path]` (the BFF), `api/health`, `api/backend-status`, `sw.js` (the service worker), `manifest.ts` |
+| `features/<domain>/` | components, loaders, API calls, hooks and types per domain: `activities`, `admin`, `auth`, `checkins`, `legal`, `nutrition`, `onboarding`, `progress`, `settings`, `shell` (sidebar, tab bar, nav, theme switch, link pending bar, service-worker registration, load-failed and last-synced states), `sync`, `today`, `training`, `hevy` (the connection card with the routine push and the webhook block, the exercise links list, the "Hevy" badge and the skipped sets, the error codes' messages; P9.18) |
 | `components/ui/` | shadcn-style primitives on Radix and vaul, copied into the repo, variants with `class-variance-authority`: `button`, `card`, `input`, `field`, `switch`, `segmented`, `tabs`, `dialog`, `sheet` (vaul drawer on phones, dialog on desktop), `confirm-sheet`, `dropdown-menu`, `badge`, `skeleton`, `stat`, `count-up`, `change` (▲▼), `progress-ring`, `toast`, `page-header`, `states` (empty / error) |
-| `i18n/` | `config.ts` (locales `en` / `tr`, the `lang` / `tz` cookie names, `Accept-Language` negotiation), `request.ts` (next-intl request config), `messages/{en,tr}/<namespace>.json` with the namespaces `common`, `nav`, `auth`, `onboarding`, `legal`, `settings`, `admin`, `progress`, `today`, `training`, `workout`, `checkins`, `nutrition`, `activities`, `sync` |
+| `i18n/` | `config.ts` (locales `en` / `tr`, the `lang` / `tz` cookie names, `Accept-Language` negotiation), `request.ts` (next-intl request config), `messages/{en,tr}/<namespace>.json` with the namespaces `common`, `nav`, `auth`, `onboarding`, `legal`, `settings`, `admin`, `progress`, `today`, `training`, `workout`, `checkins`, `nutrition`, `activities`, `sync`, `hevy` |
 | `styles/` | `tokens.css` (colour for dark and light, radius, spacing, type scale, shadows, motion durations as CSS variables, mapped into Tailwind v4 with `@theme inline`), `globals.css` |
 | `lib/` | BFF and server plumbing: `upstream.ts` (the one place that adds the Bearer token), `api.ts` (typed reads for server components), `bff-get.ts` / `mutate.ts` (client calls through the BFF), `session.ts` (sealed cookie), `csrf.ts`, `origins.ts`, `auth.ts`, `login-limit.ts`, `env.ts`, `preferences.ts` (the `lang` / `tz` cookies), `theme.ts`, `motion.ts`, `format.ts`, `time-zones.ts`, `sports.ts`, generated `api-types.ts` |
 | `proxy.ts` | the access gate: every non-public path needs a session cookie that opens; issues the CSRF cookie |
@@ -172,7 +172,7 @@ A design change is a token change: a test fails on any raw colour value outside 
 
 - next-intl runs without locale routes. `i18n/request.ts` takes the locale from the `lang`
   cookie, else the first supported language of `Accept-Language`, else `en`; the time zone from
-  the `tz` cookie, else `UTC`; and loads the 15 namespace files of that locale.
+  the `tz` cookie, else `UTC`; and loads the 16 namespace files of that locale.
 - The BFF writes both cookies (path `/`, `SameSite=Lax`, one year, readable by the page):
   right after sign-in and registration it reads `GET /v1/me/settings` (`lang`) and `GET /v1/me`
   (`timezone`) with the new token, and every BFF answer of those two paths (also the `PATCH`
@@ -198,13 +198,15 @@ A design change is a token change: a test fails on any raw colour value outside 
 
 ### Gate
 
-`make web-verify` (eslint with the boundaries, `tsc`, Vitest: BFF, gate, every primitive with
-role, keyboard and an axe render, pages, key parity, tokens; `next build` with canary secrets and
-the bundle secret scan) and `make web-e2e` (Playwright against the compose stack: accounts and
+`make web-verify` (eslint with the boundaries, `tsc`, Vitest: BFF, gate, every primitive with role,
+keyboard and an axe render, pages, key parity, tokens; `next build` with canary secrets and the
+bundle secret scan) and `make web-e2e` (Playwright against the compose stack: accounts and
 onboarding, Strava and Today/Progress against the API, training and food, progress periods,
-settings, tenant isolation and Admin visibility, axe and no sideways scroll on every page in
-both themes). Lighthouse (mobile) on Today, Workout, Food and Progress: 91–98 performance, 100
-accessibility (P8.17, a manual run recorded in ADR 0039).
+settings, tenant isolation and Admin visibility, Hevy against `fake-hevy` (connect, the first
+import, read-only Hevy workouts, a re-link that changes the statistics, disconnect; `make web-e2e`
+turns Hevy on for its stack), axe and no sideways scroll on every page in both themes). Lighthouse
+(mobile) on Today, Workout, Food and Progress: 91–98 performance, 100 accessibility (P8.17, a manual
+run recorded in ADR 0039).
 
 ## Data model
 
@@ -580,8 +582,10 @@ the webhook missed. No real delivery has been seen by a test (an owner check at 
    `last_webhook_at`, never the value. A new key (`PUT /v1/me/hevy`) keeps the secret; a
    disconnect deletes the key row and the secret with it, so Hevy's next delivery gets `401` and a
    reconnect needs a new secret. Lines `hevy_webhook_secret_created` (`rotated`),
-   `hevy_webhook_secret_removed`, `hevy_webhook_secret_refused`; the web's screen for it is
-   planned in P9.18.
+   `hevy_webhook_secret_removed`, `hevy_webhook_secret_refused`. The web's Hevy card (Me →
+   Connections, P9.18) shows the two values once after Create or Rotate, each with a copy button
+   and the steps to paste them at Hevy, keeps them only until "Done", a reload or leaving the page,
+   and then shows the last delivery with Rotate and Remove.
 2. Intake: `POST /webhooks/hevy` (`modules/hevy/webhook_router.py`; `404` while Hevy is off)
    validates, persists and enqueues, and calls nothing at Hevy. The secret first: the
    `Authorization` value without one leading `Bearer ` (any case), 1 to 256 visible ASCII
@@ -737,8 +741,10 @@ until a read of every page (a reconnect, a page 1 that is not newest first, or `
 1000). Hevy pages by position, so an entry deleted
 at Hevy while a run pages through the list moves the rest one place forward, and the entry at that
 page boundary is not seen: its rows are deleted and come back with the next read that holds it.
-No answer shows the read's state yet: `body_synced_at` and the privacy text (what is read, what a
-disconnect removes) are for the web's Hevy pages (P9.18).
+No answer shows the read's state (`body_synced_at`), and no screen needs it: the web's Hevy card
+shows the import's pages, the last sync and the counts (A3 of `docs/log/P9.18-brief.md`). The
+privacy page says what the read takes, that a disconnect removes the Hevy values, and that a Hevy
+value deleted here comes back with the next read while Hevy holds it (P9.18).
 
 ### 1g. Hevy routine push (P9.17, ADR 0040, "Routine push")
 For a user who switches it on, the active program is one Hevy folder with one routine per program
@@ -1076,12 +1082,12 @@ RPE 1–10 in 0.5 steps) and JSON numbers in responses.
     0026 is reversible: its downgrade drops the versions and the workouts' links to them, and
     every other row stays.
   - **Not built yet.** No screen shows the versions, a diff or a revert: the web's program
-    timeline and diff view come with P9.8, the bot's approvals with P9.9. The web's program editor
-    drops each day's weekday and start time when it saves (ADR 0043, "Consequences"), so a save of
-    a program whose days have a schedule writes a version with `day_rescheduled` entries until
-    P9.18 fixes the editor (A11 of `docs/log/P9.4-brief.md`). Every version is the user's today;
-    the engine's (`engine`, P9.5) and the LLM layer's (`llm`, P9.7) come with those tasks, through
-    `change`.
+    timeline and diff view come with P9.8, the bot's approvals with P9.9. Since P9.18 the web's
+    program editor keeps each day's weekday and start time when it saves (A11 of
+    `docs/log/P9.4-brief.md`; ADR 0043, "Consequences", names the fault), so a save no longer
+    writes `day_rescheduled` entries for days whose schedule the user left alone. Every version is
+    the user's today; the engine's (`engine`, P9.5) and the LLM layer's (`llm`, P9.7) come with
+    those tasks, through `change`.
   - **To Hevy (P9.17).** After the commit, an activation, and a `PUT` or a revert whose `change`
     wrote a version of the active program, queue the routine push by job name, and so does a
     finish that finished a workout, whose sets change the suggestions (`queue_routine_push`,

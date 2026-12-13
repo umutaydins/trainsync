@@ -36,16 +36,6 @@ const ORIGIN_TONES: Record<LinkOrigin, Tone> = {
   pushed: "accent",
 };
 
-/** The first filter with links in it, in the order of the filter: the links to review first. */
-export function defaultLinkState(counts: HevyLinkCounts): LinkState {
-  const count: Record<Exclude<LinkState, "all">, number> = {
-    untracked: counts.untracked,
-    created: counts.created,
-    pending: counts.pending,
-  };
-  return LINK_STATES.find((state) => state !== "all" && count[state] > 0) ?? "all";
-}
-
 /**
  * `/me/connections/hevy/exercises` (scope items 2 and 8): each Hevy exercise template with Hevy's own
  * title, who decided its link (`origin`), and the trainsync exercise it stands for; "Change" opens the

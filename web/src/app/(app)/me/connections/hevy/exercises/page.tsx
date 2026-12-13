@@ -7,9 +7,9 @@ import { getTranslations } from "next-intl/server";
 import { PageTitle } from "@/components/ui/page-header";
 import { Empty, Failure } from "@/components/ui/states";
 import { hevyApi } from "@/features/hevy/api";
-import { LinksList, defaultLinkState } from "@/features/hevy/components/links-list";
+import { LinksList } from "@/features/hevy/components/links-list";
 import { connectionState } from "@/features/hevy/state";
-import { isLinkState } from "@/features/hevy/types";
+import { defaultLinkState, isLinkState } from "@/features/hevy/types";
 import { trainingApi } from "@/features/training/api";
 import { load } from "@/lib/api";
 

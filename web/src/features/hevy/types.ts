@@ -30,6 +30,19 @@ export function isLinkState(value: unknown): value is LinkState {
 }
 
 /**
+ * The first filter with links in it, in the order of the filter: the links to review first. Here and
+ * not in the links list, a client module: the page calls it on the server.
+ */
+export function defaultLinkState(counts: HevyLinkCounts): LinkState {
+  const count: Record<Exclude<LinkState, "all">, number> = {
+    untracked: counts.untracked,
+    created: counts.created,
+    pending: counts.pending,
+  };
+  return LINK_STATES.find((state) => state !== "all" && count[state] > 0) ?? "all";
+}
+
+/**
  * Why a Hevy set was not imported: the keys of `skipped_sets`, in the order the import tests a set
  * (ADR 0040, "Workout import, in detail"). A reason the API adds later is shown by its code.
  */

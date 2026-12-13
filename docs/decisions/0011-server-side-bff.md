@@ -1,6 +1,6 @@
 # 0011 — Server-side BFF instead of calling the API from the browser
 
-- Status: accepted (writes added in phase 6, P6.5)
+- Status: accepted (writes added in phase 6, P6.5; the write table brought up to date in P9.18)
 - Date: 2026-10-18
 
 ## Context
@@ -40,11 +40,30 @@ dashboard is single-user and private, so it also needs its own access gate.
 The training, nutrition and check-in pages write through the same route. The rules live in one
 table, `RULES` in `lib/upstream.ts`, and are tested table-driven (`tests/bff-write.test.ts`):
 
-| Path (under `/api/ts`)                                   | Methods                 |
-|----------------------------------------------------------|-------------------------|
-| `/v1/activities`, `/v1/activities/{id}`                  | GET                     |
-| `/v1/stats/weekly`, `/v1/stats/summary`, `/v1/sync/status` | GET                   |
-| `/v1/training/**`, `/v1/nutrition/**`, `/v1/checkins/**` | GET, POST, PUT, DELETE  |
+| Path (under `/api/ts`)                                              | Methods                       |
+|---------------------------------------------------------------------|-------------------------------|
+| `/v1/activities`, `/v1/activities/{id}`                             | GET                           |
+| `/v1/stats/weekly`, `/v1/stats/{summary,series,heatmap,prs}`, `/v1/sync/status` | GET               |
+| `/v1/me`                                                            | GET, PATCH, DELETE            |
+| `/v1/me/settings`                                                   | GET, PATCH                    |
+| `/v1/me/strava/authorize-url`, `/v1/me/password`, `/v1/me/telegram/code` | POST                     |
+| `/v1/me/sessions`, `/v1/me/export`, `/v1/me/coach-preview`          | GET                           |
+| `/v1/me/sessions/{id}`                                              | DELETE                        |
+| `/v1/me/strava`, `/v1/me/telegram`                                  | GET, DELETE                   |
+| `/v1/me/hevy`                                                       | GET, PUT, PATCH, DELETE       |
+| `/v1/me/hevy/webhook-secret`                                        | POST, DELETE                  |
+| `/v1/me/hevy/exercises`                                             | GET                           |
+| `/v1/me/hevy/exercises/{template_id}`                               | PUT                           |
+| `/v1/admin/invites`, `/v1/admin/users`                              | GET, POST                     |
+| `/v1/admin/invites/{id}`                                            | DELETE                        |
+| `/v1/admin/users/{id}/reset-link`                                   | POST                          |
+| `/v1/nutrition/foods/{id}`, `/v1/training/exercises/{id}`           | GET, POST, PUT, DELETE, PATCH |
+| `/v1/training/**`, `/v1/nutrition/**`, `/v1/checkins/**`            | GET, POST, PUT, DELETE        |
+
+The table is `RULES` as it stands after P9.18: the account (`/v1/me`), Admin and further
+statistics rows came with Phase 8, the `/v1/me/hevy` rows with P9.18. `{id}` is 1 to 20 digits;
+`{template_id}` is Hevy's template id, 1 to 64 letters, digits and hyphens (8 characters for a
+built-in template, a UUID for the user's own). The first rule that matches a path decides.
 
 `**` includes the root (`/v1/training`). Check-ins (P6.9) are in the table already so their web
 part needs no BFF change.
@@ -52,7 +71,8 @@ part needs no BFF change.
 - **Rejections, in this order** (all `{error}` JSON, `Cache-Control: no-store`, nothing forwarded):
   1. no valid session → `401` (proxy.ts, unchanged);
   2. path matches no rule → `404` (unchanged for reads); path matches with another method
-     (e.g. `PATCH` outside `/v1/nutrition/foods/{id}` and `/v1/training/exercises/{id}`, `POST /v1/sync/status`) → `405` with `Allow`;
+     (e.g. `PATCH` on a path whose row does not list it, `POST /v1/sync/status`) → `405` with
+     `Allow`;
   3. mutation whose `Origin` (or, without one, `Referer`) is not the dashboard's origin → `403`;
   4. mutation without a valid `X-CSRF-Token` equal to the `ts_csrf` cookie → `403`;
   5. `POST`/`PUT` without `Content-Type: application/json` (a `DELETE` may have no body; if it has
@@ -109,7 +129,9 @@ part needs no BFF change.
 - Every browser read costs one extra hop (web → API) inside the same network; negligible here.
 - New read endpoints must be added to the allowlist in `lib/upstream.ts` deliberately. Anything
   new under `/v1/training`, `/v1/nutrition` or `/v1/checkins` is reachable (GET/POST/PUT/DELETE)
-  without a BFF change; other prefixes need a new row in `RULES`. `PATCH` is allowed only on `/v1/nutrition/foods/{id}` and `/v1/training/exercises/{id}` (partial updates).
+  without a BFF change; other prefixes need a new row in `RULES`. `PATCH` is allowed only on
+  `/v1/me`, `/v1/me/settings`, `/v1/me/hevy` (the routine push switch, P9.18),
+  `/v1/nutrition/foods/{id}` and `/v1/training/exercises/{id}` (partial updates).
 - Writes only work when the dashboard is opened at exactly `WEB_PUBLIC_URL` (scheme, host and
   port): `http://127.0.0.1:3000` against `http://localhost:3000` gets 403 on every write.
 - The dashboard password is the only secret between the internet and the data if `web` is exposed:

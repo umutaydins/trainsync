@@ -194,9 +194,18 @@ sidebar layout on the desktop.
   timer with a ring and a plate sheet, history, lifts, check-ins), Food (local day, kcal ring and
   macros, add-food sheet), Progress (period switcher in the URL, stat cards with ▲▼ changes,
   volume / weight / kcal / sport / muscle / e1RM charts with accessible data tables, a keyboard
-  year heatmap, PRs), Me (profile, security and sessions, coach and reminders, Strava and Telegram
-  connections, export and account deletion), Activities and Sync, plus the owner-only Admin
-  (invites, accounts, reset links), which is not-found for everyone else.
+  year heatmap, PRs), Me (profile, security and sessions, coach and reminders, Strava, Hevy and
+  Telegram connections, export and account deletion), Activities and Sync, plus the owner-only
+  Admin (invites, accounts, reset links), which is not-found for everyone else.
+- **Hevy** (P9.18; the card, the links page and the Sync block only while the API has
+  `HEVY_ENABLED`): a card on Me → Connections to connect with your Hevy API key (the field is
+  emptied as soon as you press Connect), the first import's pages, the workouts and the sets that
+  were not imported by reason, the exercise links' counts, the "Send my program to Hevy" switch with
+  its routine counts, the webhook block (the URL and the header value shown once, each with a copy
+  button; Rotate, Remove) and Disconnect behind a sheet that says what is deleted here and what
+  stays at Hevy; `/me/connections/hevy/exercises` to change which trainsync exercise a Hevy exercise
+  stands for, or set it to not tracked; a "Hevy" badge on imported workouts in the history, which
+  open read-only; the `hevy` block on the Sync page; and the Hevy section of `/privacy`.
 - **Getting in**: sign-in, registration for the API's mode (invite / open / closed; `/invite/<code>`
   and `/register?invite=` prefill the code), owner reset links, a "forgot password" page that
   explains them, and a skippable onboarding (time zone, language, coach voice with a live
@@ -255,8 +264,9 @@ The Playwright specs in `web/e2e/`: `accounts` (invite → register → onboardi
 workout → sign out → sign in), `dashboard` (Connect Strava, backfill, Today and Progress equal the
 API, activities, sync), `training` (program → workout with the rest timer → history; foods →
 today's kcal), `progress` (W → M → Y → All moves every block and the URL), `settings` (language,
-theme, coach voice, signing out another device), `isolation` (another user's ids give the
-not-found page; Admin only for the owner), `a11y` (axe and no sideways scroll on every page,
+theme, coach voice, signing out another device), `hevy` (connect with a `fake-hevy` key → the
+import finishes → read-only Hevy workouts → a re-link lowers the tonnage → disconnect removes
+them), `isolation` (another user's ids give the not-found page; Admin only for the owner), `a11y` (axe and no sideways scroll on every page,
 dark and light) and `screenshots` (only with `SCREENSHOTS_DIR`). `dashboard` and `training` also
 write the README images in `docs/img/`. Lighthouse (mobile) on Today, Workout, Food and Progress
 measured 91–98 performance and 100 accessibility (ADR 0039).
@@ -474,7 +484,10 @@ link them to trainsync exercises. Since P9.14 the worker imports each connected 
 workouts into the training history, the whole history once and then the changes every 15
 minutes (`HEVY_SYNC_INTERVAL_MINUTES`); there they are read-only. The local compose stack points `HEVY_API_BASE_URL` at the `fake-hevy` service on
 port 8002 (seeded keys `fake-hevy-key-1`, `fake-hevy-key-2`); `compose.prod.yml` and
-`compose.demo.yml` leave Hevy off.
+`compose.demo.yml` leave Hevy off. The local stack leaves it off too unless you set
+`HEVY_ENABLED=true` in `.env` or the shell (`HEVY_ENABLED=true docker compose up -d --build`);
+then connect on Me → Connections with `fake-hevy-key-1`. `make web-e2e` turns it on for its own
+stack.
 
 Since P9.15 a workout saved in Hevy reaches trainsync through Hevy's webhook without waiting for
 the next sync. Each user sets the webhook up on Hevy's site; trainsync cannot do it for them,
@@ -485,7 +498,8 @@ Hevy's webhook form: the URL, `PUBLIC_API_BASE_URL` followed by `/webhooks/hevy`
 Only the secret's SHA-256 is stored, so it cannot be shown again: a new call makes a new one and
 the old one stops at once, `DELETE /v1/me/hevy/webhook-secret` removes it (remove the webhook on
 Hevy's site too), and `GET /v1/me/hevy` says whether one is set (`webhook_secret_set`) and when
-Hevy last delivered (`last_webhook_at`). The web's screen for it is planned (P9.18). Without the
+Hevy last delivered (`last_webhook_at`). In the web app the Hevy card makes, rotates and removes
+it, and shows the two values once, each with a copy button (P9.18). Without the
 webhook the incremental sync still brings every workout. A new Hevy workout gets its summary in
 the linked Telegram chat once: the `/done` line (sets, exercises, volume, duration) and its
 records, in your language and tone, when the webhook brings it, or when the incremental sync
@@ -504,8 +518,8 @@ in the web's weight chart, the statistics and the trend weight. A value changed,
 in Hevy is changed or removed here by a later read; disconnecting Hevy deletes them. Until one
 read of every page has finished, a read takes every page; after that each read takes the newest
 `HEVY_BODY_PAGES` pages while Hevy lists them newest first, else every page (that order is not
-yet checked against the real API). The web's screen for the state of this read is planned
-(P9.18).
+yet checked against the real API). No screen shows the state of this read: the web's Hevy card
+shows the import and the last sync, and `/privacy` says what the read takes (P9.18).
 
 Since P9.17 the worker sends a user's active program to Hevy as routines once they switch it on
 (`PATCH /v1/me/hevy` with `{"push_routines": true}`; off by default): one folder named after the
@@ -520,8 +534,9 @@ creates per 5 minutes; the push waits rather than go over. Nothing is ever delet
 account: after another program is activated or a day is removed, its routine stays there and
 `GET /v1/me/hevy` counts it as unmanaged (`routines.unmanaged`), and switching off or
 disconnecting stops the writes and leaves the routines. A workout logged in Hevy from such a
-routine counts as that program day, so the next day moves on. The switch and
-the counts are in the API only; the web's screen for them is planned (P9.18). That the routines
+routine counts as that program day, so the next day moves on. The web's Hevy card has the
+switch and shows the counts, with a text for routines left unmanaged and for days not sent
+completely (P9.18). That the routines
 appear in the Hevy app with the suggested weights is an owner check at P9.19.
 
 | Variable | Used by | Default | Purpose |

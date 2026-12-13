@@ -16,7 +16,8 @@ x-trainsync-env: &trainsync-env
   STRAVA_REDIRECT_URI: http://localhost:${API_HOST_PORT:-8000}/auth/strava/callback
   STRAVA_WEBHOOK_VERIFY_TOKEN: ${STRAVA_WEBHOOK_VERIFY_TOKEN:-dev-only-verify-token}
   STRAVA_WEBHOOK_SUBSCRIPTION_ID: "1"
-  # Hevy (ADR 0040): off unless HEVY_ENABLED; the local stack points at fake-hevy.
+  # Hevy (ADR 0040): off unless HEVY_ENABLED (in .env or the shell); the local stack points at fake-hevy.
+  HEVY_ENABLED: ${HEVY_ENABLED:-false}
   HEVY_API_BASE_URL: http://fake-hevy:8002
   # The API's public base (P9.15): the Hevy webhook URL the API hands out is <base>/webhooks/hevy.
   PUBLIC_API_BASE_URL: http://localhost:${API_HOST_PORT:-8000}
