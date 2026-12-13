@@ -1,6 +1,6 @@
 # Task M2: hevy brought up to main
 
-Status: approved (Gate 1, 2026-12-12 22:55 UTC; the contract check is held with it, see "Contracts")
+Status: done (Gate 2, 2026-12-13; closing entry in `docs/log/M2.md`)
 
 ## Goal
 
