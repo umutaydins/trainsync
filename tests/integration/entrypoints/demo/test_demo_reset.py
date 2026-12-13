@@ -1,5 +1,7 @@
-"""The demo reset (P7.9) against real Postgres: wipe + seed, idempotent, served read-only."""
+"""The demo reset (P7.9) against real Postgres: wipe + seed, idempotent, served read-only; its
+Hevy workouts without any Hevy connection (P9.19)."""
 
+import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 
@@ -15,12 +17,27 @@ from tests.conftest import TEST_ENV
 from trainsync.core.jobs import redis_settings
 from trainsync.core.settings import Settings, get_settings
 from trainsync.entrypoints.api.app import create_app
+from trainsync.entrypoints.demo import seed
 from trainsync.entrypoints.demo.__main__ import main as demo_cli
 from trainsync.entrypoints.demo.store import DemoModeRequiredError, reset
 from trainsync.entrypoints.demo.worker import DemoWorkerSettings
 from trainsync.modules.activities.models import Activity
+from trainsync.modules.hevy.models import (
+    HevyApiKey,
+    HevyConnection,
+    HevyExerciseLink,
+    HevyRoutine,
+    HevyWorkout,
+)
 from trainsync.modules.nutrition.models import FoodLog
-from trainsync.modules.training.models import Exercise, Program, ProgramVersion, Workout
+from trainsync.modules.sync.models import WebhookEvent
+from trainsync.modules.training.models import (
+    Exercise,
+    Program,
+    ProgramVersion,
+    Workout,
+    WorkoutSource,
+)
 from trainsync.modules.training.program_snapshot import ProgramSnapshot, snapshot_of
 from trainsync.modules.training.repository import ProgramRepository
 
@@ -129,6 +146,45 @@ async def test_the_demo_api_serves_the_seed_and_refuses_writes(
     refused = await demo_api.put("/v1/nutrition/profile", headers=KEY, json={})
     assert refused.status_code == 403
     assert refused.json() == {"detail": "This is a read-only demo."}
+
+
+async def test_the_demo_shows_hevy_workouts_without_any_hevy_connection(
+    demo_settings: Settings,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    demo_api: httpx.AsyncClient,
+) -> None:
+    """P9.19 scope item 6 (ADR 0028, 0040): the seed's Hevy workouts are stored as `hevy`, and
+    the demo serves them with the badge's `source` and no skipped sets, while Hevy is off and no
+    Hevy connection, key, raw copy, link, routine or webhook event exists."""
+    assert demo_settings.hevy_enabled is False
+    dataset = seed.build_dataset(NOW, demo_settings.checkin_zone)
+    expected = sum(w.source == seed.HEVY_SOURCE for w in dataset.workouts)
+    async with sessionmaker() as session:
+        hevy = list(
+            await session.scalars(
+                select(Workout).where(Workout.source == WorkoutSource.HEVY).order_by(Workout.id)
+            )
+        )
+    assert len(hevy) == expected > 0
+    for model in (HevyConnection, HevyApiKey, HevyExerciseLink, HevyWorkout, HevyRoutine):
+        assert await _count(sessionmaker, model) == 0, model.__tablename__
+    assert await _count(sessionmaker, WebhookEvent) == 0
+
+    page = await demo_api.get("/v1/training/workouts", params={"limit": 10}, headers=KEY)
+    assert page.status_code == 200
+    assert {w["source"] for w in page.json()["items"]} == {"app", "hevy"}
+    detail = await demo_api.get(f"/v1/training/workouts/{hevy[0].id}", headers=KEY)
+    assert detail.status_code == 200
+    assert detail.json()["source"] == "hevy"
+    assert detail.json()["skipped_sets"] == {}
+    off = await demo_api.get("/v1/me/hevy", headers=KEY)
+    assert off.status_code == 404
+    assert off.json() == {"detail": "Not Found"}
+    set_path = f"/v1/training/workouts/{hevy[0].id}/sets/{uuid.uuid4()}"
+    for method, path in (("PUT", set_path), ("PUT", "/v1/me/hevy"), ("POST", "/webhooks/hevy")):
+        refused = await demo_api.request(method, path, headers=KEY, json={})
+        assert refused.status_code == 403, path
+        assert refused.json() == {"detail": "This is a read-only demo."}
 
 
 async def test_the_demo_worker_runs_the_reset(

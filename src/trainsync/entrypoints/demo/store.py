@@ -36,6 +36,7 @@ from trainsync.modules.training.models import (
     ProgramExercise,
     Workout,
     WorkoutSet,
+    WorkoutSource,
 )
 from trainsync.modules.training.repository import ProgramRepository
 
@@ -222,6 +223,7 @@ async def _write_training(
             ended_at=w.ended_at,
             notes=w.notes,
             strava_activity_id=w.strava_activity_id,
+            source=WorkoutSource(w.source),
         )
         session.add(workout)
         await session.flush()

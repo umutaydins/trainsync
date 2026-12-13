@@ -7,6 +7,11 @@ depends only on the local date of `now`, so the nightly reset slides the same tw
 and the dashboard's default ranges always show data.
 
 The athlete has no name: the data model stores none, and the demo invents none.
+
+The workouts of the program's two "B" days stand for sessions logged in Hevy (`source` `hevy`,
+P9.19, ADR 0040), so the demo shows the "Hevy" badge and the read-only state. No draw of the
+generator decides it, so every other value stays as it was, and the demo seeds no Hevy connection,
+key, raw copy or webhook: Hevy stays off in the demo.
 """
 
 import random
@@ -92,6 +97,10 @@ PROGRAM_DAYS: tuple[tuple[str, int, tuple[PlannedExercise, ...]], ...] = (
         ),
     ),
 )
+# Who logged a workout (`WorkoutSource`): the "B" days' workouts are Hevy's, the others the app's.
+APP_SOURCE = "app"
+HEVY_SOURCE = "hevy"
+HEVY_DAYS = frozenset({"Upper B", "Lower B"})
 WORKOUT_LOCAL_START = time(18, 30)
 WORKOUT_NOTES = ("", "", "", "Felt strong today.", "Short on time, kept rests tight.")
 PARTIAL_NOTE = "Ran out of time."
@@ -180,6 +189,7 @@ class DemoSet:
 class DemoWorkout:
     client_id: uuid.UUID
     day_index: int
+    source: str  # APP_SOURCE or HEVY_SOURCE
     started_at: datetime
     ended_at: datetime
     notes: str
@@ -330,6 +340,7 @@ def _workout(
     return DemoWorkout(
         client_id=_uuid(rng),
         day_index=day_index,
+        source=HEVY_SOURCE if PROGRAM_DAYS[day_index][0] in HEVY_DAYS else APP_SOURCE,
         started_at=started,
         ended_at=ended,
         notes=PARTIAL_NOTE if partial else rng.choice(WORKOUT_NOTES),

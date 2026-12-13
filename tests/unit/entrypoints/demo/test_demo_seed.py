@@ -4,6 +4,7 @@
    calls no such builtin; its text holds no e-mail address, URL or phone-number-like string.
 2. Values: every text in the built dataset comes from the module's own constants (or the
    "<time of day> <sport>" activity names), and every date lies in the twelve weeks before today.
+3. Sources: the "B" days' workouts are Hevy's, the others the app's (P9.19).
 """
 
 import ast
@@ -87,6 +88,7 @@ def test_every_text_value_comes_from_the_module_constants() -> None:
 
     texts = {a.sport_type for a in data.activities}
     texts |= {w.notes for w in data.workouts} | {s.slug for w in data.workouts for s in w.sets}
+    texts |= {w.source for w in data.workouts}
     texts |= {c.status for c in data.checkins} | {c.reason_note or "" for c in data.checkins}
     texts |= {f.name for f in data.foods} | {f.food for f in data.food_logs}
     texts |= {f.meal for f in data.food_logs}
@@ -129,3 +131,18 @@ def test_dataset_is_rich_enough_for_the_dashboard() -> None:
 def test_a_later_day_slides_the_window() -> None:
     later = seed.build_dataset(NOW + timedelta(days=1), ZONE)
     assert later.checkins[-1].date == NOW.astimezone(ZONE).date()
+
+
+def test_the_b_days_are_hevy_workouts_and_the_rest_app_workouts() -> None:
+    """P9.19 scope item 6 (ADR 0028, 0040): the workouts of "Upper B" and "Lower B" carry `hevy`,
+    so the demo shows the badge; every other workout is `app`. Both kinds are on the history's
+    first page of the last weeks."""
+    data = seed.build_dataset(NOW, ZONE)
+    names = [name for name, _, _ in seed.PROGRAM_DAYS]
+    for workout in data.workouts:
+        hevy = names[workout.day_index] in {"Upper B", "Lower B"}
+        assert workout.source == ("hevy" if hevy else "app"), names[workout.day_index]
+    last_two_weeks = [w for w in data.workouts if w.started_at >= NOW - timedelta(weeks=2)]
+    assert {w.source for w in last_two_weeks} == {"app", "hevy"}
+    hevy_count = sum(w.source == "hevy" for w in data.workouts)
+    assert 0 < hevy_count < len(data.workouts)
