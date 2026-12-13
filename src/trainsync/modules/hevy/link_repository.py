@@ -179,9 +179,10 @@ class HevyExerciseLinkRepository:
         return _view(row)
 
     async def template_for(self, exercise_id: int) -> str | None:
-        """The Hevy template that stands for this exercise (for P9.17): the user's link (`manual`,
-        then `builtin`, then `created`, then `pushed`), else the map's template for a built-in
-        exercise unless the user has a link for that template, else `None`."""
+        """The Hevy template that stands for this exercise (read by the routine push, P9.17): the
+        user's link (`manual`, then `builtin`, then `created`, then `pushed`), else the map's
+        template for a built-in exercise unless the user has a link for that template, else
+        `None`."""
         linked: str | None = await self._session.scalar(
             select(HevyExerciseLink.hevy_template_id)
             .where(self._mine(), HevyExerciseLink.exercise_id == exercise_id)

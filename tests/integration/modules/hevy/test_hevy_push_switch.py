@@ -1,6 +1,7 @@
 """P9.17 spec items 1 and 7, plan 1.2: `PATCH /v1/me/hevy` `{push_routines}` switches the routine
 push and queues it by name; `GET /v1/me/hevy` reports the switch and the routine counts. The push
-job itself comes in plan part 3; here the switch, its refusals and the counts, for two users."""
+job itself is tested in `test_hevy_routine_push.py`; here the switch, its refusals, the counts and
+the push a new key queues while it is on (A14), for two users."""
 
 from datetime import UTC, datetime
 

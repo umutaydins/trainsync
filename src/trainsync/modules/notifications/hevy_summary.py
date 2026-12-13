@@ -11,8 +11,9 @@ whenever the bot is on, no quiet hours. The claim `(hevy_workout, workouts.id)` 
 makes it once when both paths, a second enqueue or a second run meet; a definite failure releases
 it and arq tries again with backoff, an unknown outcome keeps it. The text is what `/done` shows
 (sets, exercises, volume, duration, records) under a header line, in the user's language and tone.
-A Hevy workout has no program day until P9.17, so there is no verdict. No line holds the workout's
-title or notes.
+There is no program verdict, also for a workout started from a routine trainsync pushed, which has
+its program day since P9.17 (`modules/hevy/apply.link_day`). No line holds the workout's title or
+notes.
 """
 
 from typing import Any

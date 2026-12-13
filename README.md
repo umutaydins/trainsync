@@ -507,6 +507,23 @@ read of every page has finished, a read takes every page; after that each read t
 yet checked against the real API). The web's screen for the state of this read is planned
 (P9.18).
 
+Since P9.17 the worker sends a user's active program to Hevy as routines once they switch it on
+(`PATCH /v1/me/hevy` with `{"push_routines": true}`; off by default): one folder named after the
+program and one routine per program day, at most seven, each with the day's exercises in order,
+their rest, every set's rep range and the weight trainsync suggests for the next session (left out
+when there is none), and a note that trainsync manages the routine. It runs after a new version of
+the active program, a finished workout or an imported Hevy workout, and once a day, and writes a
+routine only when its content changed; an edit made to such a routine in the Hevy app lasts until
+then and is overwritten. An exercise that has no Hevy template gets a custom one, made once in the
+user's account. Hevy allows each account 40 routine creates, 20 routine updates and 20 folder
+creates per 5 minutes; the push waits rather than go over. Nothing is ever deleted in the Hevy
+account: after another program is activated or a day is removed, its routine stays there and
+`GET /v1/me/hevy` counts it as unmanaged (`routines.unmanaged`), and switching off or
+disconnecting stops the writes and leaves the routines. A workout logged in Hevy from such a
+routine counts as that program day, so the next day moves on. The switch and
+the counts are in the API only; the web's screen for them is planned (P9.18). That the routines
+appear in the Hevy app with the suggested weights is an owner check at P9.19.
+
 | Variable | Used by | Default | Purpose |
 |---|---|---|---|
 | `HEVY_ENABLED` | API, worker | `false` | The whole Hevy integration on or off |
@@ -580,6 +597,12 @@ curl -s -H 'X-API-Key: dev-key-1' 'http://localhost:8000/v1/training/programs/<i
 curl -s -H 'X-API-Key: dev-key-1' -H 'Content-Type: application/json' \
   -d '{"version":2,"reason":"Back to the heavier start"}' \
   http://localhost:8000/v1/training/programs/<id>/revert
+
+# Hevy (P9.17, with HEVY_ENABLED and a connection): send the active program to Hevy as routines,
+# then read the switch and the routine counts (managed, unmanaged, errors, pushed_at)
+curl -s -X PATCH -H 'X-API-Key: dev-key-1' -H 'Content-Type: application/json' \
+  -d '{"push_routines":true}' http://localhost:8000/v1/me/hevy
+curl -s -H 'X-API-Key: dev-key-1' http://localhost:8000/v1/me/hevy
 
 # Sync health: runs per athlete, webhook backlog and dead letters, rate-limit usage, circuit state
 curl -s -H 'X-API-Key: dev-key-1' http://localhost:8000/v1/sync/status

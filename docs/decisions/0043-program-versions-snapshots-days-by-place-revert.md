@@ -5,8 +5,8 @@
 
 ## Context
 From Phase 9 on, a program changes not only when the user edits it: the adaptive engine (P9.5)
-and the LLM layer (P9.7) apply approved proposals, and P9.17 pushes each new state to Hevy as
-routines. Every change must be visible, explainable and reversible (P9.4). Until P9.4 an edit
+and the LLM layer (P9.7) apply approved proposals, and P9.17 pushes each new state of the active
+program to Hevy as routines. Every change must be visible, explainable and reversible (P9.4). Until P9.4 an edit
 (`PUT /v1/training/programs/{id}`) deleted every day and inserted new ones, so a workout lost its
 day, the next-day rotation started again and the adherence forgot the workouts done before the
 edit; with weekly engine changes, and routines keyed by day, that would happen every week. The

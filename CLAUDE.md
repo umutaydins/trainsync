@@ -78,7 +78,9 @@ src/trainsync/
                    #   (the one way a job calls Hevy for a user), exercise links, the template
                    #   sync, the workout import (raw plus projection, first import, incremental
                    #   sync, re-projection), the webhook and its secret, the Strava match, the
-                   #   body measurement read (/v1/me/hevy, /webhooks/hevy)
+                   #   body measurement read, the routine push (one folder and a routine per
+                   #   program day, once-only creates, paced under Hevy's limits) and the program
+                   #   day of a workout from a pushed routine (/v1/me/hevy, /webhooks/hevy)
     training/      #   exercises, programs and their versions (snapshot, diff, revert), workouts,
                    #   sets, progression, plates (/v1/training)
     body/          #   body measurements (sample, day and Hevy keys), the value per local day, trend

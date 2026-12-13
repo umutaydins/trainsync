@@ -23,7 +23,8 @@ One run reads, then writes in short transactions, and never holds a session whil
    user's Hevy workouts started from it are re-projected (`reproject_these`), so a workout
    imported before its routine's id was stored gets its day (spec item 8).
 8. The user's data version read again: when it moved during the run, the job runs again; a run
-   whose step 7 changed a workout moved it itself and runs once more, without a Hevy call.
+   whose step 7 changed a workout moved it itself and runs once more, which writes nothing at
+   Hevy.
 
 The mapping rows name program days, so the transaction that inserts them holds the user's program
 rows `FOR KEY SHARE` after the connection, as every writer of the user's Hevy workouts does (A7).

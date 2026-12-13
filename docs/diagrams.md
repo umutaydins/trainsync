@@ -42,6 +42,7 @@ All diagrams are Mermaid, so GitHub renders them inline. They describe the desig
 - [36. Sequence — Hevy first import and incremental sync](#36-sequence--hevy-first-import-and-incremental-sync-p914)
 - [37. Sequence — Hevy webhook, summary and the Strava twin](#37-sequence--hevy-webhook-summary-and-the-strava-twin-p915)
 - [38. Sequence — Hevy body measurements](#38-sequence--hevy-body-measurements-p916)
+- [39. Sequence — Hevy routine push](#39-sequence--hevy-routine-push-p917)
 
 ---
 
@@ -86,7 +87,7 @@ flowchart LR
             principal["CurrentUser<br/>Bearer · API key · service key + X-Acting-User"]
             hooks["webhooks routers<br/>/webhooks/strava · /webhooks/hevy (P9.15)"]
             read["read API<br/>/v1/* · /v1/stats progress (ADR 0038)"]
-            hevyr["hevy router<br/>/v1/me/hevy · /v1/me/hevy/exercises<br/>/v1/me/hevy/webhook-secret (P9.15)"]
+            hevyr["hevy router<br/>/v1/me/hevy (PATCH: routine push switch, P9.17) · /v1/me/hevy/exercises<br/>/v1/me/hevy/webhook-secret (P9.15)"]
             ops["health + /metrics"]
         end
 
@@ -100,7 +101,7 @@ flowchart LR
             purge["purge_user"]
             digest["digest_tick<br/>(cron 5 min)"]
             notifier["Notifier<br/>TelegramNotifier · NullNotifier"]
-            hjobs["hevy_backfill · hevy_sync · hevy_reproject<br/>hevy_sync_templates · hevy_disconnect · hevy_match_activities (P9.15)<br/>hevy_sync_body (P9.16)<br/>schedule_hevy_sync (cron every minute) · schedule_hevy_templates (cron :41)<br/>schedule_hevy_body (cron :23)"]
+            hjobs["hevy_backfill · hevy_sync · hevy_reproject<br/>hevy_sync_templates · hevy_disconnect · hevy_match_activities (P9.15)<br/>hevy_sync_body (P9.16) · hevy_push_routines (P9.17)<br/>schedule_hevy_sync (cron every minute) · schedule_hevy_templates (cron :41)<br/>schedule_hevy_body (cron :23) · schedule_hevy_routines (cron :53)"]
             haccess["HevyAccess<br/>the user's key, active only"]
         end
 
@@ -149,10 +150,11 @@ flowchart LR
     principal --> hevyr
     hevyr -- "check the key at connect" --> hclient
     hevyr -- "connections, keys, links" --> pg
-    hevyr -- "enqueue first import, template sync, re-projection" --> redis
+    hevyr -- "enqueue first import, template sync, re-projection, routine push" --> redis
+    read -- "training routes: enqueue hevy_push_routines by name (P9.17)" --> redis
     hjobs --> haccess
-    haccess -- "exercise templates, workout events" --> hclient
-    hjobs -- "links, exercises, Hevy workouts" --> pg
+    haccess -- "exercise templates, workout events · routines, folders, templates written (P9.17)" --> hclient
+    hjobs -- "links, exercises, Hevy workouts, routine mapping" --> pg
     worker -- "upsert" --> pg
     read -- "SELECT" --> pg
     read -- "stats cache (data version key)" --> redis
@@ -667,6 +669,8 @@ erDiagram
     exercises |o--o{ hevy_exercise_links : "stands for"
     hevy_connections ||--o{ hevy_workouts : "imports (P9.14)"
     workouts ||--o| hevy_workouts : "projected from"
+    hevy_connections ||--o{ hevy_routines : "keeps routines (P9.17)"
+    program_days ||--o| hevy_routines : "pushed as"
 
     users {
         bigint id PK
@@ -677,12 +681,17 @@ erDiagram
     workouts {
         bigint id PK
     }
+    program_days {
+        bigint id PK
+    }
     hevy_connections {
         bigint user_id PK, FK
         text hevy_user_id UK "one user per Hevy account"
         text username "nullable"
         varchar status "active | invalid | disconnecting"
-        boolean push_routines "default false, P9.17"
+        boolean push_routines "default false, the routine push's switch (P9.17)"
+        int routines_created "default 0, routines this connection made (P9.17)"
+        jsonb routine_writes "default empty, the push's writes of the last 5 minutes by kind (P9.17)"
         timestamptz connected_at
         timestamptz backfill_started_at "nullable"
         jsonb backfill_cursor "nullable"
@@ -707,7 +716,7 @@ erDiagram
         text hevy_primary_muscle "nullable"
         text_array hevy_secondary_muscles
         text hevy_equipment "nullable"
-        varchar origin "builtin | created | untracked | pending | manual"
+        varchar origin "builtin | created | untracked | pending | manual | pushed (P9.17)"
         timestamptz updated_at
     }
     hevy_workouts {
@@ -719,6 +728,17 @@ erDiagram
         int projected_sets
         jsonb skipped "reason to count, default empty"
         timestamptz synced_at
+    }
+    hevy_routines {
+        bigint user_id PK, FK "to hevy_connections, cascade"
+        bigint program_day_id PK, FK "to program_days, cascade"
+        text hevy_routine_id UK "nullable, unique with user_id"
+        bigint hevy_folder_id "nullable"
+        int program_version "at least 1"
+        bytea payload_hash "nullable, SHA-256 of the routine last sent"
+        timestamptz pushed_at "nullable"
+        timestamptz create_sent_at "nullable, a create whose result is not stored"
+        text last_error "nullable, a fixed word with ids"
     }
 ```
 
@@ -737,6 +757,13 @@ Hevy's body measurements (P9.16) are `body_measurements` rows with `source = 'he
 "Body and goals"), with no key to the connection: `hevy_disconnect` deletes them after the
 connection. While `body_synced_at` is null, as on a new connection, the next body read takes
 every page (diagram 38).
+`hevy_routines` (P9.17, migration 0027) maps each day of the user's active program to the Hevy
+routine trainsync keeps for it (diagram 39). It goes with the connection and with the day, both
+cascades, and the push removes the rows of days outside the active program; their routines stay in
+Hevy and `GET /v1/me/hevy` counts them as unmanaged (`routines_created` less the rows that hold a
+routine). A Hevy workout started from a routine a row maps gets that row's `program_day_id` and
+the version it was pushed with, once (the back-link). The export leaves `payload_hash` out as
+internal state.
 
 ## 4. Class diagram — core modules
 
@@ -1104,6 +1131,9 @@ sequenceDiagram
     API->>Q: enqueue hevy_backfill while the first import has not finished (job id hevy-backfill:{user_id})
     API->>Q: enqueue hevy_sync_templates every time (job id hevy-templates:{user_id}, P9.13)
     API->>Q: enqueue hevy_sync_body every time (job id hevy-body:{user_id}, P9.16, diagram 38)
+    opt push_routines on
+        API->>Q: enqueue hevy_push_routines (job id hevy-push:{user_id}, P9.17, diagram 39)
+    end
     API-->>U: 201 new / 200 new key, the connection without the key
 ```
 
@@ -2184,8 +2214,9 @@ sequenceDiagram
         W->>H: GET /v1/workouts/events?since=epoch&page=n (low priority)
         H-->>W: events newest first, page_count
         loop each event, oldest first, one transaction each
-            W->>DB: lock my connection (FOR NO KEY UPDATE), then the workout row
+            W->>DB: lock my connection (FOR NO KEY UPDATE), my programs (FOR KEY SHARE, P9.17), then the workout row
             W->>DB: upsert workout, sets and raw copy where a value differs, or delete
+            W->>DB: a workout from a pushed routine gets its program day once (P9.17, diagram 39)
             W->>DB: an update also relinks the workout to its Strava strength twin (P9.15, diagram 37)
         end
         opt a set without a link
@@ -2195,6 +2226,7 @@ sequenceDiagram
     end
     alt page = page_count
         W->>DB: backfill_finished_at, events_since = backfill_started_at
+        W->>Q: enqueue hevy_push_routines while my push is on (P9.17, diagram 39)
     else page cap reached
         W->>Q: Retry (1 s) under the same job id, behind the jobs queued meanwhile
     end
@@ -2216,6 +2248,9 @@ sequenceDiagram
             W->>Q: enqueue notify_hevy_workout(workout_id), job id notify-hevy:{workout_id} (P9.15)
         end
         W->>DB: events_since = the start of the run (never back), last_synced_at = now
+        opt the applies wrote, and my push is on
+            W->>Q: enqueue hevy_push_routines (P9.17, diagram 39)
+        end
     end
     Note over W,H: 429, budget closed, breaker open → Retry until the window or the breaker opens, outage → Retry after 60 s.<br/>Key refused (401) → connection invalid, the job paused. Worker killed → the job runs again after the stored page.<br/>Any other error ends the job and arq does not try it again: the next sync queues the import again, a sync runs at its next slot.
 ```
@@ -2272,9 +2307,12 @@ sequenceDiagram
     else outage or any other error
         W->>DB: failed (retry cron with backoff, dead letter after 8 attempts)
     else the workout
-        W->>DB: lock my connection, then the workout: apply, relink the nearest Strava strength twin
+        W->>DB: lock my connection, my programs, then the workout: apply, relink the nearest Strava strength twin
         opt the apply inserted the workout
             W->>Q: enqueue notify_hevy_workout(workout_id), job id notify-hevy:{workout_id}
+        end
+        opt applied, and my push is on
+            W->>Q: enqueue hevy_push_routines (P9.17, diagram 39)
         end
         W->>DB: processed, applied or unchanged
     end
@@ -2330,4 +2368,72 @@ sequenceDiagram
     W->>DB: delete my Hevy rows that the read lacks, within what it read
     W->>DB: body_synced_at = now, COMMIT
     Note over W,H: 429, budget closed, breaker open → Retry until the window or the breaker opens, outage → Retry after 60 s, nothing written.<br/>Hevy off, key refused, connection not active → paused. Any other error ends the job, the next day's run reads again.
+```
+
+## 39. Sequence — Hevy routine push (P9.17)
+
+One user's push, as flow 1g of [architecture.md](architecture.md) has it (ADR 0040, "Routine
+push"). The one job that writes to Hevy. Every call goes through `HevyAccess` and the Hevy client
+at low priority, behind the budget all users share; no session is open while Hevy answers. Each
+write is a short transaction that holds the user's connection first, so one user's Hevy writers
+take turns. A create's marker commits before the call and its id right after it, so a create is
+made once. Nothing is deleted at Hevy.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant T as Triggers
+    participant Q as Redis (arq)
+    participant W as Worker: hevy_push_routines
+    participant DB as PostgreSQL
+    participant H as Hevy API (shared budget, breaker)
+
+    Note over T,Q: training, while HEVY_ENABLED: an activation, a new version of the active program, a finish<br/>Hevy side, while my push is on: a sync or webhook apply that wrote, the finished first import,<br/>a re-projection that changed, PUT /v1/me/hevy, PATCH /v1/me/hevy true, the cron schedule_hevy_routines (:53)
+    T->>Q: enqueue hevy_push_routines(user_id), job id hevy-push:{user_id}, no kept result
+    Q->>W: hevy_push_routines(user_id)
+    W->>DB: read, no lock: connection, data version, switch, the active program's days with suggestions and templates, my rows, language
+    alt Hevy off or connection not active
+        W-->>Q: paused, nothing written
+    else no connection, or disconnecting
+        W-->>Q: skipped, nothing written
+    end
+    W->>DB: lock my connection, delete my rows of days outside the active program (their routines stay in Hevy)
+    alt switch off
+        W-->>Q: off, nothing sent
+    end
+    W->>DB: lock my connection, my programs (FOR KEY SHARE), a row for each day without one, the current version on every row
+    opt no folder yet
+        opt a folder create's marker is set
+            W->>H: GET /v1/routine_folders, every page once, take the folder that create made
+        end
+        W->>DB: lock my connection, switch still on, log folder_create under Hevy's limit, set the marker, COMMIT
+        W->>H: POST /v1/routine_folders (the program's name)
+        W->>DB: lock my connection, store the folder id, clear the marker
+    end
+    loop each day in place order whose routine is missing or whose payload hash changed
+        opt an exercise without a template
+            W->>H: GET /v1/exercise_templates once, take my unlinked custom template of that name, else POST /v1/exercise_templates
+            W->>DB: lock my connection, link it as pushed
+        end
+        opt a routine create's marker is set
+            W->>H: GET /v1/routines, every page once, take the routine that create made
+        end
+        W->>DB: lock my connection, switch still on, log routine_create or routine_update under Hevy's limit, set a create's marker, COMMIT
+        alt no routine yet
+            W->>H: POST /v1/routines (title, folder, note, sets with rep ranges and suggested weights)
+        else
+            W->>H: PUT /v1/routines/{routine_id}, the whole routine
+        end
+        W->>DB: lock my connection, store the id, hash, version and pushed_at, clear the marker
+    end
+    opt this run stored a routine id that earlier Hevy workouts name
+        W->>DB: re-project them, each with my connection, my programs, then the workout: it gets its day once
+    end
+    W->>DB: read my data version again
+    alt it moved during the run
+        W-->>Q: Retry in 5 s (rerun)
+    else
+        W-->>Q: pushed, or unchanged (nothing written at Hevy)
+    end
+    Note over W,H: Over Hevy's limit of a kind (40 routine creates, 20 updates, 20 folder creates per 5 minutes) → Retry until the oldest write leaves the window.<br/>429, budget closed, breaker open → Retry until the window or the breaker opens, outage or an unreadable create answer → Retry after 60 s, the marker kept.<br/>Hevy 404 to an update → the routine is made again. A refused routine keeps its hash and hevy_refused, a refused template leaves its exercise out.
 ```
