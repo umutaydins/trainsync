@@ -1,6 +1,7 @@
 # 0043 — Program versions: whole snapshots, days by place, revert as a new version
 
 - Status: accepted by the lead under the Hevy delegation (`docs/conventions/agent-workflow.md`, "Owner delegation"); the owner reviews it at the Hevy checkpoint (P9.19)
+- Status note (P9.19): since P9.18 the web's program editor keeps each day's weekday and start time on save (A2 of `docs/log/P9.18-brief.md`), so the editor sentence of "Consequences" no longer holds: a save without a change writes no version.
 - Date: 2026-12-12
 
 ## Context

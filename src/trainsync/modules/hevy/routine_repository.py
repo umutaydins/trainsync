@@ -228,7 +228,8 @@ class HevyRoutineRepository:
         )
 
     async def store_refused(self, day_id: int, payload_hash: bytes, error: str) -> None:
-        """A payload Hevy refused: its hash kept, so it is not sent again until it changes."""
+        """A payload Hevy refused: the day's hash kept (its payload with the templates it leaves
+        out, `payload_hash`), so the day is not sent again until the day changes."""
         await self._session.execute(
             update(HevyRoutine)
             .where(self._days([day_id]))

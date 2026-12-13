@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-10-19
+- Numbered 0040 on `main` until M2 renumbered it (`docs/log/M2.md`); the commits of pull request #13 cite it as ADR 0040.
 
 ## Context
 The UI review found two API shapes that leaked into the screens:
