@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,7 +13,6 @@ import { renderWithIntl } from "./support/intl";
 
 const fetchMock = vi.fn<typeof fetch>();
 const clipboard = { writeText: vi.fn(async () => undefined) };
-const FAST = 15;
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -221,10 +220,12 @@ describe("Hevy card: connected", () => {
   });
 
   it("hides the card when a poll finds Hevy turned off (spec item 7)", async () => {
+    vi.useFakeTimers();
     fetchMock.mockResolvedValue(json({ error: "Not Found" }, 404));
-    renderCard({ initial: hevyConnection({ backfill_finished_at: null }), pollMs: FAST });
+    renderCard({ initial: hevyConnection({ backfill_finished_at: null }), pollMs: POLL_MS });
     expect(screen.getByRole("region", { name: "Hevy" })).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByRole("region", { name: "Hevy" })).not.toBeInTheDocument());
+    await passIntervals(1);
+    expect(screen.queryByRole("region", { name: "Hevy" })).not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain("Hevy");
   });
 });
@@ -248,33 +249,40 @@ describe("Hevy card: invalid key", () => {
 
 describe("Hevy card: disconnect", () => {
   it("says what is deleted and what stays, then shows only the removal until the connection is gone", async () => {
+    vi.useFakeTimers();
     let gone = false;
     fetchMock.mockImplementation(async (url, init) => {
       if (init?.method === "DELETE") return json({ status: "disconnecting", deleted_at_hevy: false }, 202);
       return gone ? refused("hevy_not_connected", 404) : json(hevyConnection({ status: "disconnecting" }));
     });
-    renderCard({ initial: hevyConnection({ webhook_secret_set: true }), pollMs: FAST });
-    await userEvent.click(screen.getByRole("button", { name: "Disconnect Hevy" }));
-    const dialog = await screen.findByRole("dialog", { name: "Disconnect Hevy?" });
+    renderCard({ initial: hevyConnection({ webhook_secret_set: true }), pollMs: POLL_MS });
+    // fireEvent, not user-event: user-event's calls and findBy end by awaiting a setTimeout(0) that
+    // Testing Library advances only for Jest's fake timers, so on Vitest's fake clock they never end.
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect Hevy" }));
+    const dialog = screen.getByRole("dialog", { name: "Disconnect Hevy?" });
     const details = within(dialog).getByTestId("hevy-disconnect-details");
     expect(details).toHaveTextContent(
       "Deleted hereYour Hevy key at once, then the imported workouts and their sets, the exercise links, the routine mapping and the body measurements from Hevy.",
     );
     expect(details).toHaveTextContent("Stays hereThe exercises the sync made for you, and everything you logged in trainsync.");
     expect(details).toHaveTextContent("Stays at HevyEverything in your Hevy account, the routines trainsync sent included.");
-    await userEvent.click(within(dialog).getByRole("button", { name: "Disconnect Hevy" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect Hevy" }));
+    // The DELETE's answer arrives without moving the clock: no poll has run yet.
+    await act(() => vi.advanceTimersByTimeAsync(0));
 
-    expect(await screen.findByTestId("hevy-disconnecting")).toHaveTextContent("Removing your Hevy data here…");
+    expect(screen.getByTestId("hevy-disconnecting")).toHaveTextContent("Removing your Hevy data here…");
     expect(screen.queryByRole("button", { name: "Disconnect Hevy" })).not.toBeInTheDocument();
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
     expect(screen.queryByTestId("hevy-webhook")).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Review exercise links" })).not.toBeInTheDocument();
     // Polls while the worker removes the data.
-    await waitFor(() => expect(calls().filter(({ call }) => call === "GET /api/ts/v1/me/hevy").length).toBeGreaterThanOrEqual(2));
+    await passIntervals(2);
+    expect(calls().filter(({ call }) => call === "GET /api/ts/v1/me/hevy").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByTestId("hevy-disconnecting")).toBeInTheDocument();
     gone = true;
-    expect(await screen.findByRole("button", { name: "Connect Hevy" })).toBeInTheDocument();
-    expect((await screen.findByTestId("toast")).textContent).toBe("Hevy disconnected");
+    await passIntervals(1);
+    expect(screen.getByRole("button", { name: "Connect Hevy" })).toBeInTheDocument();
+    expect(screen.getByTestId("toast").textContent).toBe("Hevy disconnected");
     expect(calls().some(({ call }) => call === "GET /api/ts/v1/sync/status")).toBe(false);
   });
 
