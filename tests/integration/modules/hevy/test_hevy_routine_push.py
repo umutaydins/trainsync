@@ -448,8 +448,14 @@ async def test_the_cron_queues_the_hour_s_users_with_push_on(
         assert (line["hour"], line["users"]) == (user.id % 24, queued)
     fake_clock.set(fake_clock.now().replace(hour=alice.id % 24))
     off = job_ctx(
-        sessionmaker, cipher, None, "cron", clock=fake_clock.now, queue=_Recording(), enabled=False
-    )  # type: ignore[arg-type]
+        sessionmaker,
+        cipher,
+        None,  # type: ignore[arg-type]
+        "cron",
+        clock=fake_clock.now,
+        queue=_Recording(),  # type: ignore[arg-type]
+        enabled=False,
+    )
     assert await schedule_hevy_routines(off) == 0
 
 
@@ -888,10 +894,22 @@ async def test_another_program_activated_leaves_the_routines_unmanaged(
     fake_hevy: FakeHevyState,
     push: Callable[[int], Run],
     alice: Account,
+    bob: Account,
 ) -> None:
     """Spec item 7: the run removes the rows of the old program's days (their routines stay in
-    Hevy) and makes a new folder and routines; `GET /v1/me/hevy` counts the old ones unmanaged."""
+    Hevy) and makes a new folder and routines; `GET /v1/me/hevy` counts the old ones unmanaged.
+    The removal is alice's alone: bob's pushed program keeps its rows and counts (A38)."""
     await connect_pushing(sessionmaker, cipher, alice, KEY_1)
+    await connect_pushing(sessionmaker, cipher, bob, KEY_2)
+    async with signed_in(app, bob) as api:
+        bob_days = await active_program(
+            api, sessionmaker, [("Upper A", ["bench-press"]), ("Lower A", ["back-squat"])]
+        )
+        assert await push(bob.id)() == "pushed"
+        bob_counts = (await api.get("/v1/me/hevy")).json()["routines"]
+    bob_rows = await routine_rows(sessionmaker, bob.id)
+    assert [r.program_day_id for r in bob_rows] == bob_days
+    assert (bob_counts["managed"], bob_counts["unmanaged"]) == (2, 0)
     async with signed_in(app, alice) as api:
         await active_program(
             api, sessionmaker, [("Upper A", ["bench-press"]), ("Lower A", ["back-squat"])]
@@ -903,6 +921,10 @@ async def test_another_program_activated_leaves_the_routines_unmanaged(
         with capture_logs() as logs:
             assert await push(alice.id)() == "pushed"
         counts = (await api.get("/v1/me/hevy")).json()["routines"]
+    assert await routine_rows(sessionmaker, bob.id) == bob_rows
+    async with signed_in(app, bob) as api:
+        assert (await api.get("/v1/me/hevy")).json()["routines"] == bob_counts
+    assert await routines_made(sessionmaker, bob.id) == 2
     assert [r.program_day_id for r in await routine_rows(sessionmaker, alice.id)] == new_days
     assert len(ours(fake_hevy.account_number(1))[1]) == 2  # the old ones stay
     assert len(ours(fake_hevy.account_number(1), "Phase 2")[1]) == 1
@@ -1039,6 +1061,71 @@ async def test_the_lines_hold_counts_and_no_title(
     for entry in logs:
         for value in entry.values():
             assert not any(w in str(value) for w in words), entry
+
+
+@pytest.mark.parametrize("when", ["at the read", "after the folder"])
+async def test_the_off_line_holds_what_the_run_did(
+    when: str,
+    app: FastAPI,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: TokenCipher,
+    fake_hevy_client: httpx.AsyncClient,
+    push: Callable[[int], Run],
+    monkeypatch: pytest.MonkeyPatch,
+    alice: Account,
+) -> None:
+    """A38 (QA finding 3): the `off` line holds the run's counts, in the fields of the `pushed`
+    line. alice activates another program, so the run removes the old days' rows first; switched
+    off at the read, it ends there; switched off after the new folder is made, it stops before
+    the routine, and the line says the folder was made."""
+    await connect_pushing(sessionmaker, cipher, alice, KEY_1)
+    async with signed_in(app, alice) as api:
+        await active_program(
+            api, sessionmaker, [("Upper A", ["bench-press"]), ("Lower A", ["back-squat"])]
+        )
+        assert await push(alice.id)() == "pushed"
+        new_days = await active_program(
+            api, sessionmaker, [("Full", ["bench-press"])], name="Phase 2"
+        )
+    made = when == "after the folder"
+    if made:
+        store_folder = routine_push._store_folder
+
+        async def then_off(*args: Any) -> None:
+            await store_folder(*args)  # committed: the switch goes off after it
+            await switch_push(sessionmaker, alice.id, False)
+
+        monkeypatch.setattr(routine_push, "_store_folder", then_off)
+    else:
+        await switch_push(sessionmaker, alice.id, False)
+    before = await fake_requests(fake_hevy_client)
+
+    with capture_logs() as logs:
+        assert await push(alice.id)() == "off"
+
+    requests = requests_between(before, await fake_requests(fake_hevy_client))
+    assert requests == ({"POST /v1/routine_folders": {"201": 1}} if made else {})
+    rows = await routine_rows(sessionmaker, alice.id)
+    assert [(r.program_day_id, r.hevy_routine_id) for r in rows] == (
+        [(new_days[0], None)] if made else []
+    )
+    (line,) = [e for e in logs if e["event"] == "hevy_routines_off"]
+    assert line == {
+        "event": "hevy_routines_off",
+        "log_level": "info",
+        "user_id": alice.id,
+        "folder": "created" if made else "kept",
+        "created": 0,
+        "taken": 0,
+        "updated": 0,
+        "unchanged": 0,
+        "removed": 2,
+        "templates_created": 0,
+        "templates_taken": 0,
+        "left_out": 0,
+        "refused": 0,
+        "relinked": 0,
+    }
 
 
 async def test_a_disconnect_between_the_read_and_the_write_writes_nothing(

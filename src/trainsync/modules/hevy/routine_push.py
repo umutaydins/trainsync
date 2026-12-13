@@ -107,15 +107,6 @@ OFF = "off"
 SKIPPED = "skipped"
 
 
-class PushStoppedError(Exception):
-    """The run ends early: the connection is gone or being removed (`skipped`), or the switch
-    went off before a write (`off`). Nothing more is written or sent."""
-
-    def __init__(self, outcome: str) -> None:
-        super().__init__(outcome)
-        self.outcome = outcome
-
-
 class PushLimitedError(Exception):
     """The next write would pass Hevy's per-account limit of its kind: nothing was sent."""
 
@@ -148,6 +139,17 @@ class PushCounts:
             or self.created + self.taken + self.updated + self.templates_created > 0
             or self.templates_taken + self.refused > 0
         )
+
+
+class PushStoppedError(Exception):
+    """The run ends early: the connection is gone or being removed (`skipped`), or the switch
+    went off before a write (`off`). Nothing more is written or sent; `counts` holds what the run
+    did before it stopped (the rows it removed, the folder it made), for the `off` line."""
+
+    def __init__(self, outcome: str, counts: PushCounts | None = None) -> None:
+        super().__init__(outcome)
+        self.outcome = outcome
+        self.counts = counts if counts is not None else PushCounts()
 
 
 @dataclass(frozen=True, slots=True)
@@ -355,7 +357,7 @@ async def _before(run: _Run, kind: WriteKind, marks: Collection[int]) -> None:
 
     async def action(routines: HevyRoutineRepository) -> None:
         if not await routines.push_on():
-            raise PushStoppedError(OFF)
+            raise PushStoppedError(OFF, run.counts)
         resume_at = await routines.pace(kind, now)
         if resume_at is not None:
             raise PushLimitedError(kind, resume_at)

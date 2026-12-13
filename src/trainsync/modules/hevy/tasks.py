@@ -5,7 +5,7 @@ import `modules/sync`, where the Strava jobs' context lives.
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -579,10 +579,8 @@ async def hevy_push_routines(ctx: dict[str, Any], user_id: int) -> str:
         except HevyPausedError:
             return _push_paused(user_id, "paused")
         except PushStoppedError as stop:
-            if stop.outcome == OFF:
-                log.info("hevy_routines_off", user_id=user_id, removed=0)
-                HEVY_SYNC.labels(kind=ROUTINES, outcome=OFF).inc()
-                return OFF
+            if stop.outcome == OFF:  # switched off during the run: what it did before the stop
+                return _pushed(user_id, PushRun(OFF, stop.counts))
             return _push_paused(user_id, PUSH_SKIPPED)
         except PushLimitedError as limited:
             now = deps.clock()
@@ -620,10 +618,11 @@ def _push_paused(user_id: int, outcome: str) -> str:
 
 
 def _pushed(user_id: int, run: PushRun) -> str:
-    """The run's line, counts and ids only: no title, name, note or weight."""
+    """The run's line, counts and ids only: no title, name, note or weight. The `off` line holds
+    the same counts, so a run switched off midway says what it had removed and made."""
     counts = run.counts
     if run.outcome == OFF:
-        log.info("hevy_routines_off", user_id=user_id, removed=counts.removed)
+        log.info("hevy_routines_off", user_id=user_id, **asdict(counts))
     else:
         log.info(
             "hevy_routines_pushed",

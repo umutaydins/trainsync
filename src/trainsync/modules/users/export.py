@@ -3,7 +3,7 @@
 Driven by the metadata, so a new user-owned table is exported without touching this file:
 every table with a `user_id` column, minus secrets (token and password hashes, encrypted
 tokens), the tables that only hold them and internal bookkeeping (the statistics cache version, the
-hash of the routine last sent to Hevy). Every binary column of an exported table is a secret or
+routine push's hash of each program day). Every binary column of an exported table is a secret or
 internal (a unit test), since JSON has no bytes.
 """
 
@@ -20,7 +20,8 @@ from trainsync.modules.models import Base
 SECRET_COLUMNS = frozenset(
     {"password_hash", "token_hash", "code_hash", "access_token_enc", "refresh_token_enc"}
 )
-# Internal state, not the user's data: the SHA-256 of the routine payload last sent (P9.17).
+# Internal state, not the user's data: the routine push's SHA-256 of a program day, sent, refused
+# or with nothing to send (`hevy_routines.payload_hash`, its row in docs/architecture.md; P9.17).
 INTERNAL_COLUMNS = frozenset({"payload_hash"})
 SECRET_TABLES = frozenset({"oauth_tokens", "password_resets", "hevy_api_keys"})
 INTERNAL_TABLES = frozenset({"user_data_versions"})
