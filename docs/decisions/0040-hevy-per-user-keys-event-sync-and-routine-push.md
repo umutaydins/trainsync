@@ -141,9 +141,10 @@ sent to Hevy as routines, and the work is part of Phase 9.
   custom templates first; a create is never retried. Hevy's per-account limits (40 routine
   creates, 20 updates, 20 folder creates per 5 minutes) are paced as sliding logs on the
   connection, checked under its lock before each write; over a limit the job waits by arq `Retry`.
-  A routine is written only when the SHA-256 of its canonical payload changed, so an edit made in
-  Hevy lasts until trainsync's next change; a payload Hevy refused is not sent again until it
-  changes. Triggers are enqueued by job name (`hevy-push:{user_id}`): an activation, a version of
+  A routine is written only when the SHA-256 of its day changed (the canonical payload, and the
+  template each exercise it leaves out would be created with), so an edit made in Hevy lasts until
+  trainsync's next change; a payload or a custom template Hevy refused is not sent again until the
+  day changes. Triggers are enqueued by job name (`hevy-push:{user_id}`): an activation, a version of
   the active program, a finished workout, a Hevy run that wrote workouts, switching push on, a new
   key and a daily run; a run that saw the user's data version move runs again. The back-link sets
   a Hevy workout's day and version once; since a Hevy workout can now have a day, every
