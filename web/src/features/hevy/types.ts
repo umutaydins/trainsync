@@ -19,6 +19,9 @@ export type LinkOrigin = Schemas["LinkOrigin"];
 type LinksQuery = NonNullable<operations["exercise_links_v1_me_hevy_exercises_get"]["parameters"]["query"]>;
 export type LinkState = NonNullable<LinksQuery["state"]>;
 
+/** Links per page of `/me/connections/hevy/exercises`; "Load more" reads the next one. */
+export const LINKS_PAGE_SIZE = 100;
+
 /** The links page's filter, in its order: the links to review first (scope item 2). */
 export const LINK_STATES = ["untracked", "created", "pending", "all"] as const satisfies readonly LinkState[];
 

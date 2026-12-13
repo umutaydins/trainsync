@@ -177,8 +177,12 @@ describe("Hevy card: connected", () => {
       [hevyConnection({ backfill_finished_at: null }), pages(3, null)],
       [hevyConnection(), pages(5, "2026-12-09T08:04:30Z")],
     ] as const;
+    // The second round waits until the test has seen the first one: no race with a fast poll.
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
     let round = 0;
     fetchMock.mockImplementation(async (url) => {
+      if (round >= 1) await gate;
       if (String(url) === "/api/ts/v1/me/hevy") return json(answers[Math.min(round, 1)]![0]);
       const body = { hevy: answers[Math.min(round, 1)]![1] };
       round += 1;
@@ -186,6 +190,7 @@ describe("Hevy card: connected", () => {
     });
     renderCard({ initial: hevyConnection({ backfill_finished_at: null }), pollMs: FAST });
     expect(await screen.findByText("Importing your Hevy history: page 3 of 5")).toBeInTheDocument();
+    release();
     expect(await screen.findByTestId("hevy-imported")).toBeInTheDocument();
     const settled = fetchMock.mock.calls.length;
     expect(calls().slice(0, 4).map(({ call }) => call)).toEqual([

@@ -103,5 +103,42 @@
     "staysHere": "The exercises the sync made for you, and everything you logged in trainsync.",
     "staysAtHevyTitle": "Stays at Hevy",
     "staysAtHevy": "Everything in your Hevy account, the routines trainsync sent included."
+  },
+  "links": {
+    "title": "Hevy exercise links",
+    "subtitle": "Which trainsync exercise each of your Hevy exercises stands for",
+    "back": "Connections",
+    "connectionFailed": "Could not load your Hevy connection",
+    "notConnected": "Hevy is not connected",
+    "notConnectedHint": "Connect Hevy first: your Hevy exercises show up here after the first sync.",
+    "connect": "Go to Connections",
+    "loadFailed": "Could not load your exercise links",
+    "filterLabel": "Show",
+    "filter": "{name} ({count})",
+    "states": {
+      "untracked": "Not tracked",
+      "created": "Made for you",
+      "pending": "Made at first use",
+      "all": "All"
+    },
+    "linkedTo": "In trainsync:",
+    "notTracked": "Not tracked",
+    "origins": {
+      "builtin": "Matched from Hevy's library",
+      "created": "Made for you",
+      "untracked": "Not tracked",
+      "pending": "Made when first used",
+      "manual": "Your choice",
+      "pushed": "Made in Hevy by trainsync"
+    },
+    "builtinGuess": "trainsync's guess; change it if it is wrong",
+    "change": "Change",
+    "changeFor": "Change the link of {title}",
+    "sheetTitle": "Link {title}",
+    "sheetBody": "Pick the trainsync exercise this Hevy exercise stands for, or set it to not tracked.",
+    "setNotTracked": "Set to not tracked",
+    "saved": "Link saved. Your Hevy workouts are updated in the background.",
+    "empty": "No exercises here",
+    "emptyHint": "Choose another filter."
   }
 }
