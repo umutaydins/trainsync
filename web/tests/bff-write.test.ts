@@ -424,3 +424,118 @@ describe("BFF mutations: upstream answers", () => {
     }
   });
 });
+
+describe("BFF allowlist: Hevy (P9.18, spec item 6)", () => {
+  const KEY = "fake-hevy-key-1";
+  const UUID = "0b9c7a52-5d0e-4c43-9a8e-2f1d6c7b8a90";
+
+  beforeEach(() => {
+    stubServerEnv();
+    fetchMock.mockReset();
+    fetchMock.mockImplementation(async () => jsonResponse({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  // [method, path, expected status]: 200 forwarded, 404 unknown path, 405 known path, wrong method.
+  const TABLE: [HandlerMethod, string, number][] = [
+    ["GET", "v1/me/hevy", 200],
+    ["PUT", "v1/me/hevy", 200],
+    ["PATCH", "v1/me/hevy", 200],
+    ["DELETE", "v1/me/hevy", 200],
+    ["POST", "v1/me/hevy/webhook-secret", 200],
+    ["DELETE", "v1/me/hevy/webhook-secret", 200],
+    ["GET", "v1/me/hevy/exercises", 200],
+    ["PUT", "v1/me/hevy/exercises/79D0BB3A", 200],
+    ["PUT", `v1/me/hevy/exercises/${UUID}`, 200],
+    ["POST", "v1/me/hevy", 405],
+    ["GET", "v1/me/hevy/webhook-secret", 405],
+    ["PUT", "v1/me/hevy/webhook-secret", 405],
+    ["PATCH", "v1/me/hevy/webhook-secret", 405],
+    ["POST", "v1/me/hevy/exercises", 405],
+    ["PUT", "v1/me/hevy/exercises", 405],
+    ["DELETE", "v1/me/hevy/exercises", 405],
+    ["GET", "v1/me/hevy/exercises/79D0BB3A", 405],
+    ["POST", "v1/me/hevy/exercises/79D0BB3A", 405],
+    ["PATCH", "v1/me/hevy/exercises/79D0BB3A", 405],
+    ["DELETE", "v1/me/hevy/exercises/79D0BB3A", 405],
+    ["PUT", `v1/me/hevy/exercises/${"A".repeat(65)}`, 404],
+    ["PUT", "v1/me/hevy/exercises/79D0BB3A/x", 404],
+    ["PUT", "v1/me/hevy/exercises/79D0_BB3A", 404],
+    ["PUT", "v1/me/hevy/exercises/79D0BB3A.json", 404],
+    ["GET", "v1/me/hevyx", 404],
+    ["GET", "v1/me/hevy/body", 404],
+    ["GET", "v1/me/hevy/webhook-secret/x", 404],
+    ["POST", "webhooks/hevy", 404],
+  ];
+
+  it.each(TABLE)("%s %s → %i", async (method, path, status) => {
+    const body = method === "POST" || method === "PUT" || method === "PATCH" ? "{}" : undefined;
+    const response = await call(method, path, { body });
+    expect(response.status).toBe(status);
+    expect(fetchMock).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+    if (status === 200) {
+      const [url, init] = fetchMock.mock.calls[0] ?? [];
+      expect(String(url)).toBe(`http://api.test:8000/${path}`);
+      expect(init?.method).toBe(method);
+    }
+  });
+
+  it("allows exactly the listed methods on each Hevy path", () => {
+    expect(allowedMethods("/v1/me/hevy")).toEqual(["GET", "PUT", "PATCH", "DELETE"]);
+    expect(allowedMethods("/v1/me/hevy/webhook-secret")).toEqual(["POST", "DELETE"]);
+    expect(allowedMethods("/v1/me/hevy/exercises")).toEqual(["GET"]);
+    expect(allowedMethods("/v1/me/hevy/exercises/79D0BB3A")).toEqual(["PUT"]);
+    expect(allowedMethods(`/v1/me/hevy/exercises/${UUID}`)).toEqual(["PUT"]);
+  });
+
+  it("needs the CSRF token for every Hevy write", async () => {
+    for (const [method, path] of [
+      ["PUT", "v1/me/hevy"],
+      ["PATCH", "v1/me/hevy"],
+      ["DELETE", "v1/me/hevy"],
+      ["POST", "v1/me/hevy/webhook-secret"],
+      ["DELETE", "v1/me/hevy/webhook-secret"],
+      ["PUT", "v1/me/hevy/exercises/79D0BB3A"],
+    ] as const) {
+      const response = await call(method, path, { body: "{}", headerToken: null });
+      expect(response.status, `${method} ${path}`).toBe(403);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("forwards the API key once, as sent, and neither answers nor logs it", async () => {
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map((name) =>
+      vi.spyOn(console, name).mockImplementation(() => undefined),
+    );
+    try {
+      const body = JSON.stringify({ api_key: KEY });
+      for (const answer of [jsonResponse({ status: "active" }, 201), jsonResponse({ detail: "invalid_key" }, 422)]) {
+        fetchMock.mockReset();
+        fetchMock.mockResolvedValueOnce(answer);
+        const response = await call("PUT", "v1/me/hevy", { body });
+        const [, init] = fetchMock.mock.calls[0] ?? [];
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(init?.body).toBe(body);
+        const headers = [...response.headers.entries()].map(([k, v]) => `${k}: ${v}`).join("\n");
+        expect(`${headers}\n${await response.text()}`).not.toContain(KEY);
+        expect(response.headers.get("cache-control")).toBe("no-store");
+      }
+      for (const spy of spies) {
+        expect(JSON.stringify(spy.mock.calls)).not.toContain(KEY);
+      }
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+
+  it("answers the webhook secret with no-store", async () => {
+    const secret = { url: "http://localhost:8000/webhooks/hevy", authorization: "Bearer test-webhook-value-not-real-0000" };
+    fetchMock.mockResolvedValueOnce(jsonResponse(secret, 201));
+    // `mutate` sends a POST without a body with its JSON content type.
+    const response = await call("POST", "v1/me/hevy/webhook-secret", { headers: { "content-type": "application/json" } });
+    expect(response.status).toBe(201);
+    expect(fetchMock.mock.calls[0]?.[1]?.body).toBeNull();
+    expect(await response.json()).toEqual(secret);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+});

@@ -43,6 +43,7 @@ All diagrams are Mermaid, so GitHub renders them inline. They describe the desig
 - [37. Sequence — Hevy webhook, summary and the Strava twin](#37-sequence--hevy-webhook-summary-and-the-strava-twin-p915)
 - [38. Sequence — Hevy body measurements](#38-sequence--hevy-body-measurements-p916)
 - [39. Sequence — Hevy routine push](#39-sequence--hevy-routine-push-p917)
+- [40. State — Hevy connection](#40-state--hevy-connection-p912-adr-0040)
 
 ---
 
@@ -150,11 +151,11 @@ flowchart LR
     principal --> hevyr
     hevyr -- "check the key at connect" --> hclient
     hevyr -- "connections, keys, links" --> pg
-    hevyr -- "enqueue first import, template sync, re-projection, routine push" --> redis
+    hevyr -- "enqueue first import, template sync, body read, re-projection, routine push" --> redis
     read -- "training routes: enqueue hevy_push_routines by name (P9.17)" --> redis
     hjobs --> haccess
-    haccess -- "exercise templates, workout events · routines, folders, templates written (P9.17)" --> hclient
-    hjobs -- "links, exercises, Hevy workouts, routine mapping" --> pg
+    haccess -- "exercise templates, workout events, body measurements (P9.16) · routines, folders, templates written (P9.17)" --> hclient
+    hjobs -- "links, exercises, Hevy workouts, Hevy body measurements, routine mapping" --> pg
     worker -- "upsert" --> pg
     read -- "SELECT" --> pg
     read -- "stats cache (data version key)" --> redis
@@ -246,6 +247,9 @@ flowchart TB
     api -- "token exchange" --> fake
     worker -- "API calls" --> fake
     fake -. "webhook events" .-> api
+    api -. "key check at connect (only with HEVY_ENABLED)" .-> fakehevy
+    worker -. "Hevy calls (only with HEVY_ENABLED)" .-> fakehevy
+    fakehevy -. "webhook (sent through /_control)" .-> api
     bot -- "getUpdates / sendMessage" --> telegram
     worker -- "notifications" --> telegram
     bot -. "questions" .-> anthropic
@@ -253,7 +257,9 @@ flowchart TB
 
 Without `TELEGRAM_BOT_TOKEN` the bot does not poll (it only serves its metrics and stays healthy)
 and the worker uses the `NullNotifier`, so the stack and `make compose-smoke` behave the same with
-or without a token.
+or without a token. Hevy is off unless `HEVY_ENABLED` is set (in `.env` or the shell); then the
+api and the worker call `fake-hevy` (`HEVY_API_BASE_URL`), with the seeded keys
+`fake-hevy-key-1` and `fake-hevy-key-2`.
 
 ## 3. Data model (ER)
 
@@ -1631,6 +1637,7 @@ sequenceDiagram
 ```mermaid
 flowchart TB
     strava[("Strava<br/>OAuth + webhooks")]
+    hevy[("Hevy<br/>api.hevyapp.com + webhooks<br/>(only with HEVY_ENABLED)")]
     vercel["Vercel<br/>web/ BFF (server-side)"]
     gha["GitHub Actions<br/>public-check (every 6 h) · uptime (every 15 min)"]
     tg["Telegram"]
@@ -1658,6 +1665,7 @@ flowchart TB
     end
 
     strava -- "https://host/auth/strava/callback<br/>https://host/webhooks/strava" --> funnel
+    hevy -- "https://host/webhooks/hevy" --> funnel
     vercel -- "https://host/v1/* + Bearer session token" --> funnel
     gha -- "allowlisted → forwarded<br/>everything else → 404" --> funnel
     funnel -- "http 127.0.0.1:8080" --> gw
@@ -1667,6 +1675,8 @@ flowchart TB
     worker --> pg
     worker --> rd
     bot --> api
+    api -. "HTTPS: the key check at connect" .-> hevy
+    worker -. "HTTPS: imports, body read, routine push" .-> hevy
     agent -. "docker compose up" .-> dd
     deploy -. "images tagged by git SHA" .-> dd
     funnel -- "http 127.0.0.1:8081" --> demo
@@ -1804,7 +1814,7 @@ flowchart TB
     gw --> api
     api -- "reads" --> pg
     api --> rd
-    seed -- "wipe + synthetic dataset<br/>(seed.py, fixed RNG)" --> pg
+    seed -- "wipe + synthetic dataset<br/>(seed.py, fixed RNG)<br/>the B days' workouts source hevy,<br/>Hevy off: no connection, no key" --> pg
     worker -- "same reset nightly" --> pg
     api -. "Strava URLs point here" .-> fs
 ```
@@ -2437,3 +2447,24 @@ sequenceDiagram
     end
     Note over W,H: Over Hevy's limit of a kind (40 routine creates, 20 updates, 20 folder creates per 5 minutes) → Retry until the oldest write leaves the window.<br/>429, budget closed, breaker open → Retry until the window or the breaker opens, outage or an unreadable create answer → Retry after 60 s, the marker kept.<br/>Hevy 404 to an update → the routine is made again. A refused routine keeps its hash and hevy_refused, a refused template leaves its exercise out and stays in the day's hash: neither is sent again until the day changes.
 ```
+
+## 40. State — Hevy connection (P9.12, ADR 0040)
+
+```mermaid
+stateDiagram-v2
+    [*] --> active : PUT /v1/me/hevy, Hevy accepts the key (201)
+    active --> active : PUT with a new key of the same Hevy account (200)
+    active --> invalid : Hevy answers 401 to a job's call, last_error invalid_key
+    invalid --> active : PUT with a key Hevy accepts (200)
+    active --> disconnecting : DELETE /v1/me/hevy or DELETE /v1/me, the key deleted at once
+    invalid --> disconnecting : DELETE /v1/me/hevy or DELETE /v1/me, the key deleted at once
+    disconnecting --> disconnecting : PUT answers 409 hevy_disconnecting, DELETE answers 202 again
+    disconnecting --> [*] : hevy_disconnect deletes the connection and the Hevy rows, or the purge
+```
+
+A key Hevy refuses at `PUT` stores nothing and changes no state (`422 invalid_key`), and a key of
+another Hevy account answers `409` (`hevy_account_taken`, `hevy_account_differs`). Only an `active`
+connection is called (`HevyAccess`, flow 1b, step 5). While `HEVY_ENABLED` is false no route
+reaches a connection (404) and no job calls Hevy; the disconnect job, the re-projection and the
+Strava match still run, and a stored key stays until Hevy is on again or the account is deleted
+(`docs/operations.md`, "Hevy").

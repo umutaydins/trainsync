@@ -5,6 +5,9 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { Stat } from "@/components/ui/stat";
+import { HevyBadge } from "@/features/hevy/components/hevy-badge";
+import { SkippedSets } from "@/features/hevy/components/skipped-sets";
+import { isHevyWorkout } from "@/features/hevy/types";
 import { formatClock } from "@/lib/format";
 import type { WorkoutDetail } from "@/features/training/types";
 import { useTrainingFormat } from "@/features/training/use-training-format";
@@ -16,17 +19,31 @@ export function workoutDurationS(workout: Pick<WorkoutDetail, "started_at" | "en
   return Math.max(0, (Date.parse(workout.ended_at) - Date.parse(workout.started_at)) / MS_PER_S);
 }
 
-/** Duration, total volume, sets and the records this workout set. */
+/**
+ * Duration, total volume, sets and the records this workout set. A workout imported from Hevy gets
+ * its badge, a note that it is changed in Hevy, and the sets that were not imported, by reason.
+ */
 export function WorkoutSummaryCard({ workout }: { workout: WorkoutDetail }) {
   const t = useTranslations("workout.summary");
+  const hevyText = useTranslations("hevy.workout");
   const fmt = useTrainingFormat();
   const duration = workoutDurationS(workout);
+  const hevy = isHevyWorkout(workout);
   return (
-    <div className="flex flex-col gap-4" data-testid="workout-summary" data-volume={workout.volume_kg}>
+    <div className="flex flex-col gap-4" data-testid="workout-summary" data-volume={workout.volume_kg} data-source={workout.source ?? "app"}>
       <div>
         <p className="text-sm font-semibold uppercase tracking-[0.08em] text-accent-ink">{fmt.dateTime(workout.started_at)}</p>
-        <h2 className="text-2xl font-black tracking-tight">{workout.program_day_name ?? t("freeWorkout")}</h2>
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="text-2xl font-black tracking-tight">{workout.program_day_name ?? t("freeWorkout")}</h2>
+          {hevy ? <HevyBadge /> : null}
+        </div>
       </div>
+      {hevy ? (
+        <div className="flex flex-col gap-2" data-testid="hevy-workout-note">
+          <p className="rounded-control bg-surface-2 px-4 py-3 text-sm">{hevyText("readOnly")}</p>
+          <SkippedSets counts={workout.skipped_sets} title={hevyText("skipped")} />
+        </div>
+      ) : null}
       <Card>
         <dl className="grid grid-cols-3 gap-3">
           <Stat label={t("duration")} value={duration === null ? t("inProgress") : formatClock(duration)} />

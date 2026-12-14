@@ -18,6 +18,7 @@
           "training": "Training data you enter: workouts, sets, programs, daily check-ins and personal records.",
           "nutrition": "Food and body data you enter: your food log, nutrition profile (sex, birth year, height, everyday activity, targets) and body weight.",
           "strava": "If you connect Strava: your Strava activities and athlete id, and the Strava access tokens, which are stored encrypted.",
+          "hevy": "If you connect Hevy: your Hevy workouts as Hevy sent them, your Hevy exercise templates and how they are linked to trainsync's exercises, your body weight, body fat and lean mass by date, and your Hevy API key, which is stored encrypted.",
           "telegram": "If you link Telegram: the id of your chat with the trainsync bot, so it can message you.",
           "settings": "Your settings: coach tone, reminders, quiet hours and similar choices."
         }
@@ -27,9 +28,17 @@
         "body": "trainsync reads your Strava activities only to show them to you and to compute your own statistics. They are never sold, never shared with other users or anyone else, and never used for advertising.",
         "control": "You can disconnect Strava at any time in Me, or revoke trainsync's access in your Strava settings. Disconnecting deletes your Strava tokens and activities from trainsync, and deleting your account deletes them too."
       },
+      "hevy": {
+        "title": "Your Hevy data",
+        "body": "If you connect Hevy with your API key, trainsync reads your Hevy workouts, your exercise templates and your body measurements (body weight, body fat and lean mass) to show them to you and to compute your own statistics. The key is stored encrypted and never shown again. Nothing of it is sold, shared with other users or used for advertising.",
+        "webhook": "If you set up Hevy's webhook, trainsync keeps only a hash of its secret, to check that a delivery comes from Hevy.",
+        "push": "If you switch on “Send my program to Hevy”, trainsync writes your active program to your Hevy account as routines. Those routines stay in your Hevy account: Hevy does not let trainsync delete them.",
+        "leaving": "You can disconnect Hevy at any time in Me → Connections. The key is deleted at once; then your imported Hevy workouts and their sets, the exercise links, the routine mapping and the body measurements from Hevy are deleted from trainsync. The exercises the sync made for you stay, and nothing is deleted in your Hevy account. Deleting your account deletes all of it too.",
+        "bodyRead": "A body measurement from Hevy that you delete in trainsync comes back with the next read while Hevy still holds it: change or delete it in Hevy."
+      },
       "services": {
         "title": "Other services",
-        "body": "Food lookups by name or barcode ask Open Food Facts (no personal data is sent). If plain-language questions in the bot are turned on, a question you ask and the training data needed to answer it are sent to Anthropic's Claude API to write the answer."
+        "body": "Food lookups by name or barcode ask Open Food Facts (no personal data is sent). If plain-language questions in the bot are turned on, a question you ask and the training numbers needed to answer it, workouts imported from Strava or Hevy included, are sent to Anthropic's Claude API, an AI provider, to write the answer."
       },
       "export": {
         "title": "Export and deletion",

@@ -1,0 +1,150 @@
+{
+  "errors": {
+    "invalidKey": "Hevy did not accept this key. Check it and enter it again.",
+    "invalidRequest": "The request could not be read. Try again.",
+    "notConnected": "Hevy is not connected.",
+    "accountTaken": "This Hevy account is already connected to another trainsync account.",
+    "accountDiffers": "You are connected to another Hevy account. Disconnect it first.",
+    "disconnecting": "Your Hevy data is still being removed. Try again in a minute.",
+    "unavailable": "Hevy cannot be reached right now. Nothing was saved; try again later.",
+    "linkNotFound": "This Hevy exercise is no longer in your list. Reload the page.",
+    "exerciseNotFound": "That exercise is not available. Pick another one.",
+    "off": "Hevy is turned off on this server.",
+    "failed": "That did not work. Try again."
+  },
+  "skipped": {
+    "total": "{count, plural, one {# set not imported} other {# sets not imported}}",
+    "reasons": {
+      "no_link": "Not linked to a trainsync exercise yet",
+      "unknown_type": "A kind of exercise trainsync does not know",
+      "not_projected_type": "Timed or distance sets, not stored here",
+      "no_reps": "No reps entered",
+      "reps_out_of_range": "Reps out of range",
+      "weight_out_of_range": "Weight out of range",
+      "untracked": "The exercise is set to not tracked"
+    }
+  },
+  "card": {
+    "title": "Hevy",
+    "body": "Workouts you log in Hevy come in here on their own and stay read-only.",
+    "connected": "Hevy connected. Your history is being imported.",
+    "keySaved": "New key saved",
+    "disconnected": "Hevy disconnected",
+    "connectedAs": "Connected as {name}",
+    "connectedPlain": "Connected",
+    "status": {
+      "active": "Syncing",
+      "invalid": "Hevy refused the key",
+      "disconnecting": "Removing your Hevy data here"
+    },
+    "lastSync": "Last sync {time}",
+    "neverSynced": "Not synced yet",
+    "invalidKey": "Hevy refused your key. Syncing and the push to Hevy wait until you enter a new one.",
+    "importStarting": "Starting the import of your Hevy history…",
+    "importing": "Importing your Hevy history: page {read} of {count}",
+    "imported": "History imported on {date}",
+    "workouts": "{count, plural, =0 {No Hevy workouts imported yet} one {# Hevy workout imported} other {# Hevy workouts imported}}",
+    "links": "{count, plural, =0 {No Hevy exercises linked yet} one {# Hevy exercise linked} other {# Hevy exercises linked}}",
+    "linksCounts": "{created} made for you, {pending} made when first used, {untracked} not tracked",
+    "reviewLinks": "Review exercise links",
+    "disconnecting": "Removing your Hevy data here… This takes a moment.",
+    "loadFailed": "Could not load your Hevy connection"
+  },
+  "connect": {
+    "notConnected": "Not connected",
+    "doesImport": "Your Hevy workouts are imported and kept in sync, read-only.",
+    "doesLinks": "Each Hevy exercise is linked to a trainsync exercise; you can change any link.",
+    "doesBody": "Your body weight, body fat and lean mass are read from Hevy.",
+    "doesKey": "Your key is stored encrypted and never shown again.",
+    "where": "Make your key on <site>hevy.com</site>: sign in, open Settings → Developer and choose “Generate API Key”. Hevy gives its API to <plans>Hevy Pro</plans> members only.",
+    "keyLabel": "Hevy API key",
+    "newKeyLabel": "New Hevy API key",
+    "keyHint": "Paste the key exactly as Hevy shows it.",
+    "connect": "Connect Hevy",
+    "saveKey": "Enter a new key",
+    "connecting": "Connecting…"
+  },
+  "push": {
+    "label": "Send my program to Hevy",
+    "body": "Your active program becomes routines in Hevy, one per day, with the weights trainsync suggests. Edits made to them in Hevy are overwritten at the next change.",
+    "managed": "{count, plural, =0 {No routines in Hevy yet.} one {# routine kept up to date in Hevy.} other {# routines kept up to date in Hevy.}}",
+    "pushedAt": "Last sent {time}.",
+    "notPushed": "Not sent yet.",
+    "unmanaged": "{count, plural, one {# routine trainsync made no longer matches a day of your program.} other {# routines trainsync made no longer match a day of your program.}} They stay in Hevy, which does not let trainsync delete them; delete them in the Hevy app if you like.",
+    "errors": "{count, plural, one {# program day was not sent completely:} other {# program days were not sent completely:}} Hevy refused it, an exercise was left out, or the day has nothing to send. Changing the day sends it again."
+  },
+  "webhook": {
+    "title": "Webhook",
+    "body": "With a webhook, Hevy tells trainsync about a saved workout at once instead of at the next sync.",
+    "create": "Create webhook secret",
+    "onceOnly": "Copy both values now: they are shown only once.",
+    "url": "Webhook URL",
+    "header": "Authorization header value",
+    "stepUrl": "In Hevy's developer settings on hevy.com, add a webhook and paste this URL.",
+    "stepHeader": "Paste this value as its authorization header, exactly as shown, and save.",
+    "lastDelivery": "Last delivery from Hevy {time}",
+    "noDelivery": "No delivery from Hevy yet",
+    "rotate": "Rotate secret",
+    "rotateTitle": "Make a new webhook secret?",
+    "rotateBody": "The old secret stops working at once. Paste the new values at Hevy.",
+    "remove": "Remove webhook",
+    "removeTitle": "Remove the webhook secret?",
+    "removeBody": "Hevy's next delivery is refused. Remove the webhook on Hevy's site too.",
+    "copyLabel": "Copy {label}",
+    "copyFailed": "Could not copy. Select the text and copy it yourself."
+  },
+  "disconnect": {
+    "action": "Disconnect Hevy",
+    "title": "Disconnect Hevy?",
+    "body": "Syncing stops at once.",
+    "deletedTitle": "Deleted here",
+    "deleted": "Your Hevy key at once, then the imported workouts and their sets, the exercise links, the routine mapping and the body measurements from Hevy.",
+    "staysHereTitle": "Stays here",
+    "staysHere": "The exercises the sync made for you, and everything you logged in trainsync.",
+    "staysAtHevyTitle": "Stays at Hevy",
+    "staysAtHevy": "Everything in your Hevy account, the routines trainsync sent included."
+  },
+  "links": {
+    "title": "Hevy exercise links",
+    "subtitle": "Which trainsync exercise each of your Hevy exercises stands for",
+    "back": "Connections",
+    "connectionFailed": "Could not load your Hevy connection",
+    "notConnected": "Hevy is not connected",
+    "notConnectedHint": "Connect Hevy first: your Hevy exercises show up here after the first sync.",
+    "connect": "Go to Connections",
+    "loadFailed": "Could not load your exercise links",
+    "filterLabel": "Show",
+    "filter": "{name} ({count})",
+    "states": {
+      "untracked": "Not tracked",
+      "created": "Made for you",
+      "pending": "Made at first use",
+      "all": "All"
+    },
+    "linkedTo": "In trainsync:",
+    "notTracked": "Not tracked",
+    "origins": {
+      "builtin": "Matched from Hevy's library",
+      "created": "Made for you",
+      "untracked": "Not tracked",
+      "pending": "Made when first used",
+      "manual": "Your choice",
+      "pushed": "Made in Hevy by trainsync"
+    },
+    "builtinGuess": "trainsync's guess; change it if it is wrong",
+    "change": "Change",
+    "changeFor": "Change the link of {title}",
+    "sheetTitle": "Link {title}",
+    "sheetBody": "Pick the trainsync exercise this Hevy exercise stands for, or set it to not tracked.",
+    "setNotTracked": "Set to not tracked",
+    "saved": "Link saved. Your Hevy workouts are updated in the background.",
+    "empty": "No exercises here",
+    "emptyHint": "Choose another filter."
+  },
+  "workout": {
+    "badge": "Hevy",
+    "badgeLabel": "Imported from Hevy",
+    "readOnly": "This workout comes from Hevy and is read-only here. Change it in Hevy; the change comes in with the next sync.",
+    "skipped": "Some sets of this workout were not imported"
+  }
+}

@@ -22,6 +22,14 @@ export interface DraftExercise {
 export interface DraftDay {
   key: string;
   name: string;
+  /**
+   * The day's schedule, kept as the program or the preview has it and sent back on save: the editor
+   * does not change it, and leaving it out would reset it (P9.4's A11, fixed in P9.18). 0 = Monday;
+   * null = the default spread.
+   */
+  weekday: number | null;
+  /** Local start time (`HH:MM:SS`); null = the default reminder time. */
+  startTime: string | null;
   exercises: DraftExercise[];
 }
 
@@ -49,6 +57,8 @@ export function fromPreview(preview: ProgramPreview): DraftProgram {
     days: program.days.map((day, d) => ({
       key: key(),
       name: day.name,
+      weekday: day.weekday ?? null,
+      startTime: day.start_time ?? null,
       exercises: day.exercises.map((e, i) => {
         const shown = preview.days[d]?.exercises[i];
         return {
@@ -77,6 +87,8 @@ export function fromProgram(program: ProgramOut): DraftProgram {
     days: program.days.map((day) => ({
       key: key(),
       name: day.name,
+      weekday: day.weekday ?? null,
+      startTime: day.start_time ?? null,
       exercises: day.exercises.map((e) => ({
         key: key(),
         exerciseId: e.exercise.id,
@@ -145,6 +157,8 @@ export function toProgramIn(draft: DraftProgram): Checked {
     if (day.exercises.length > 20) errors.push({ key: "tooMany", ...where });
     return {
       name: day.name.trim(),
+      weekday: day.weekday,
+      start_time: day.startTime,
       exercises: day.exercises.map((e) => {
         const at = { ...where, name: e.name };
         const sets = int(e.sets, 1, 10);

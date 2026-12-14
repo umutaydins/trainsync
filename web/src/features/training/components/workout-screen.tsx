@@ -95,7 +95,15 @@ export function WorkoutScreen({
       {error ? (
         <Failure
           title={t("finishFailed")}
-          message={error.kind === "pending" ? t("pending", { count: error.count }) : isBackendDown(error.status) ? t("offline") : undefined}
+          message={
+            error.kind === "pending"
+              ? t("pending", { count: error.count })
+              : error.kind === "managedByHevy"
+                ? t("managedByHevy")
+                : isBackendDown(error.status)
+                  ? t("offline")
+                  : undefined
+          }
         />
       ) : null}
       <Button size="lg" block onClick={() => void workout.onFinish()} disabled={workout.finishing}>

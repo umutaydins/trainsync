@@ -36,6 +36,7 @@ export const APP_PAGES = [
   "/me/profile",
   "/me/coach",
   "/me/connections",
+  "/me/connections/hevy/exercises",
   "/me/data",
   "/me/security",
   "/admin",

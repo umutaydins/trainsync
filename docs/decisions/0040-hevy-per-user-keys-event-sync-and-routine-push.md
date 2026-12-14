@@ -2,6 +2,8 @@
 
 - Status: accepted
 - Date: 2026-12-08
+- Checked against the code at the Hevy gate (P9.19, 2026-12-13): "Built differently" and "Open
+  points" at the end.
 
 ## Context
 The owner logs gym sessions in the Hevy app, not in trainsync's own logger, so the strength
@@ -154,7 +156,7 @@ sent to Hevy as routines, and the work is part of Phase 9.
   otherwise). A link the push writes for a template it created has the origin `pushed`. Unchecked
   on the real API: whether a routine created a moment ago is in the list at once, whether routines
   and folders carry `created_at`, Hevy's answer at its per-account limits, and `reps_only` for a
-  created bodyweight template; owner checks at the Hevy gate.
+  created bodyweight template; owner checks 50 and 51 ("Open points").
 - **Body measurements**: read only, `source='hevy'`, used in the trend only on days without a
   row from another source.
   Decided on 2026-12-12 while planning P9.16, by the lead under the Hevy delegation: the body read
@@ -166,7 +168,7 @@ sent to Hevy as routines, and the work is part of Phase 9.
   the dates fall strictly over every entry read, P9.17); a deletion at Hevy during a read
   can hide a neighbour until a later read. Unchecked on the real API (the owner's account holds no
   body measurement): the list's order, whether the app deletes an entry, and that `weight_kg` and
-  `lean_mass_kg` are kilograms; an owner check at the Hevy gate.
+  `lean_mass_kg` are kilograms; owner check 52 ("Open points").
 - **Leaving**: `DELETE /v1/me/hevy` deletes the key at once and a job deletes every Hevy-sourced
   row of the user (as Strava in ADR 0037). Routines already sent stay in Hevy: its API has no
   delete. The trainsync exercises that the links created also stay (decided on 2026-12-10 with
@@ -227,4 +229,66 @@ sent to Hevy as routines, and the work is part of Phase 9.
   `GET /v1/body_measurements`; whether built-in template ids are the same on every account;
   whether `since` on the events feed is inclusive and which timestamp it compares; the id type
   `POST /v1/exercise_templates` returns (the document says integer, template ids elsewhere are
-  strings). P9.19 records the answers here.
+  strings). These and the points the later tasks found are listed under "Open points", each with
+  the owner check its answer comes from.
+
+## Built differently
+
+Read against the code at the Hevy gate (P9.19, 2026-12-13). Each point is a refinement that a
+task's brief decided; none changes the decision above.
+
+- **Webhook secret**: the user is found by the SHA-256 of the secret, not of the whole
+  `Authorization` value. White space and one leading `Bearer` (any case) are taken off first, so
+  the value as handed out (`Bearer <secret>`), the bare secret and a value Hevy prefixes itself
+  all work (`modules/hevy/webhook_secret.py`, `presented_secret`; P9.15). The secret is stored as
+  its hash in `hevy_api_keys.webhook_secret_hash`, so it goes with the key.
+- **The created template's id**: the client reads a JSON `{"id": …}` and the bare id as text,
+  because two public sources report the second and a create cannot be undone
+  (`integrations/hevy/client.py`, `_template_id`; `docs/research/hevy-builtin-template-ids.md`,
+  section 3).
+- **One session once**: "a few minutes" is `HEVY_STRAVA_MATCH_MINUTES` (20), and only the
+  strength sport types `WeightTraining`, `Workout` and `Crossfit` are matched
+  (`STRENGTH_SPORT_TYPES`). The endurance figures keep the linked activity (A3 of
+  `docs/log/P9.15-brief.md`), and the new-activity message is not sent for an activity a Hevy
+  workout links to (P9.15).
+- **`HEVY_ENABLED=false`** turns off every route (404) and every call to Hevy, not every job: the
+  disconnect, the re-projection and the Strava match call nothing at Hevy and still run. A key
+  stored while Hevy is off cannot be removed through the API (`docs/operations.md`, "Hevy").
+  `compose.prod.yml` passes only `HEVY_ENABLED` to the containers (P9.19); the other `HEVY_*`
+  settings keep their defaults in production.
+- **Built-in template ids**: the map (`modules/hevy/builtin_map.json`, 65 of 451 built-ins) is
+  keyed by id. That the ids are the same on every account rests on five accounts that agree
+  (`docs/research/hevy-builtin-template-ids.md`, section 1;
+  `docs/research/hevy-real-api-observations.md`, section 4), not on a statement by Hevy.
+
+## Open points
+
+What the real API has not shown yet, on 2026-12-13. "Research" means a file in
+`docs/research/` answers it as far as public sources and one read-only pass with the owner's key
+can; "open" means nothing has. Each answer comes from an owner check in `docs/operations.md`
+("Owner checks"), which only the owner records. When the owner records one, its answer and date
+are written into this list. The code is built so that either answer is safe, unless the row says
+otherwise.
+
+| Point | State | Owner check |
+| --- | --- | --- |
+| The real key connects, and no answer holds it | open | 41 |
+| The first import's count equals Hevy's `GET /v1/workouts/count` | open | 42 |
+| An edit and a delete in Hevy reach trainsync | open; `fake_hevy` only | 43 |
+| Built-in template ids are the same on every account, and how much of a real history the map covers | research: five accounts agree; the coverage is open | 44 |
+| Built-in titles for an account in another language | open; no check, since the map is keyed by id | none |
+| `/webhooks/hevy` refuses a call without the secret from outside | open | 45 |
+| The key page's URL (`https://hevy.com/settings?developer`?), the webhook form and its labels | research: Settings → Developer, from a third party; the URL and the form are open | 46 |
+| A real delivery arrives once with its summary, and whether Hevy adds `Bearer` itself | open; both forms are taken | 47 |
+| `make public-check` with the `webhooks` route after the Hevy deploy | open | 48 |
+| The folder and one routine per day in the Hevy app, with the suggested weights | open | 49 |
+| The id `POST /v1/exercise_templates` returns | research: the bare id as text, two sources; both forms are read | 50 |
+| Hevy accepts `reps_only` for a created template, a `weight_kg` of 0, a `rep_range` on a `reps_only` exercise and `folder_id` in a `PUT` | open; a refused day is counted and not sent again until it changes | 50 |
+| A routine created a moment ago is in Hevy's list at once (the settling of an unfinished create relies on it) | open | 50 |
+| Routines and folders carry `created_at` | open | 50 |
+| Hevy's answer at its per-account limits, and when their windows start | open; trainsync paces itself under them, so it is not provoked | 51 |
+| The order of `GET /v1/body_measurements` | research: newest first, one source; the owner's account had no entry | 52 |
+| Whether the app deletes a body entry; `weight_kg` and `lean_mass_kg` in kilograms | open | 52 |
+| `since` on the events feed: inclusive or not, which timestamp it compares; the order of the events | research: newest first, one source; the rest open; the 60-minute overlap and "an older `updated_at` is ignored" make it harmless | 53 |
+| A removed custom template stays in the template list | research: it answers `200` by id; the list is open | 53 |
+| A Hevy workout without `end_time` | never seen; it would stop the import on its page (not safe either way) | 54 |

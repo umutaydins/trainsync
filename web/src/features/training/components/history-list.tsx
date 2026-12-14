@@ -7,6 +7,8 @@ import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Empty } from "@/components/ui/states";
+import { HevyBadge } from "@/features/hevy/components/hevy-badge";
+import { isHevyWorkout } from "@/features/hevy/types";
 import { LoadFailed } from "@/features/shell/components/load-failed";
 import { workoutDurationS } from "@/features/training/components/workout-summary";
 import type { WorkoutPage, WorkoutSummary } from "@/features/training/types";
@@ -65,14 +67,18 @@ export function HistoryList({ initial }: { initial: WorkoutPage }) {
       <ul className="divide-y divide-border overflow-hidden rounded-card border border-border bg-surface shadow-card" data-testid="workout-history">
         {items.map((w) => {
           const duration = workoutDurationS(w);
+          const hevy = isHevyWorkout(w);
           return (
-            <li key={w.id} data-workout-id={w.id} data-volume={w.volume_kg}>
+            <li key={w.id} data-workout-id={w.id} data-volume={w.volume_kg} data-source={w.source ?? "app"}>
               <Link
-                href={w.ended_at ? `/training/history/${w.id}` : `/training/workout/${w.id}`}
+                href={w.ended_at || hevy ? `/training/history/${w.id}` : `/training/workout/${w.id}`}
                 className="flex min-h-16 items-center justify-between gap-3 px-4 py-3 transition hover:bg-surface-2"
               >
                 <span className="min-w-0">
-                  <span className="block truncate font-semibold">{w.program_day_name ?? home("freeWorkout")}</span>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="truncate font-semibold">{w.program_day_name ?? home("freeWorkout")}</span>
+                    {hevy ? <HevyBadge /> : null}
+                  </span>
                   <span className="block text-xs text-muted">{fmt.dateTime(w.started_at)}</span>
                 </span>
                 <span className="flex items-center gap-2 text-right tabular">

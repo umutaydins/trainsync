@@ -11,3 +11,4 @@ is in the code, and links to them instead of repeating them.
 
 | Checkpoint | File | Commit described | Owner's go |
 | --- | --- | --- | --- |
+| Hevy: the Hevy part of Phase 9 (P9.11 to P9.19) | [checkpoint-hevy.md](checkpoint-hevy.md) | `3f54acf` | waiting |

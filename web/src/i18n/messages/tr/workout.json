@@ -9,6 +9,7 @@
   "finishFailed": "Antrenman bitirilemedi",
   "pending": "{count} set hâlâ kaydedilmeyi bekliyor. Bağlantını kontrol edip tekrar dene.",
   "offline": "Sunucu yanıt vermiyor. Setlerin bu telefonda duruyor; biraz sonra tekrar dene.",
+  "managedByHevy": "Bu antrenman Hevy'den geliyor. Değişikliği Hevy'de yap.",
   "header": {
     "time": "Süre",
     "sets": "{count} set",
@@ -53,7 +54,8 @@
     "errors": {
       "reps": "Tekrar: 0 ile 100 arasında tam sayı.",
       "weight": "Ağırlık: 0–500 kg, 0,25 kg adımlarla.",
-      "rejected": "Sunucu bu seti almadı. Sayıları kontrol edip tekrar dokun."
+      "rejected": "Sunucu bu seti almadı. Sayıları kontrol edip tekrar dokun.",
+      "managedByHevy": "Bu antrenman Hevy'den geliyor. Değişikliği Hevy'de yap."
     }
   },
   "rest": {

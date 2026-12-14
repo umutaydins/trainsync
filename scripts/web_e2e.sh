@@ -8,6 +8,8 @@ PROJECT=${COMPOSE_PROJECT_NAME:-trainsync-e2e}
 export POSTGRES_HOST_PORT=${POSTGRES_HOST_PORT:-15432} REDIS_HOST_PORT=${REDIS_HOST_PORT:-16379}
 # The e2e logs manually created foods only: no Open Food Facts calls from the stack.
 export OPENFOODFACTS_ENABLED=false
+# The Hevy spec (P9.18) connects to fake-hevy, the stack's Hevy: nothing reaches the real Hevy.
+export HEVY_ENABLED=true
 # An empty env file: the run uses the compose dev defaults whatever your .env overrides.
 compose() { docker compose --env-file /dev/null -p "$PROJECT" "$@"; }
 
@@ -15,7 +17,7 @@ cleanup() {
   status=$?
   if [ "$status" -ne 0 ]; then
     echo "e2e: FAILED, recent logs:" >&2
-    compose logs --tail=50 api worker web fake-strava >&2 || true
+    compose logs --tail=50 api worker web fake-strava fake-hevy >&2 || true
   fi
   compose down -v --remove-orphans >/dev/null 2>&1 || true
   exit "$status"

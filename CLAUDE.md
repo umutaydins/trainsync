@@ -144,12 +144,14 @@ docker compose up -d --build   # full local stack (migrations run in the one-sho
 ## Rules
 
 - All outbound calls to Strava go through `integrations/strava/client.py`. Nothing else imports httpx for Strava.
+- All outbound calls to Hevy go through `integrations/hevy/client.py`. Nothing else imports httpx for Hevy.
 - One shared `httpx.AsyncClient` per process, created in the app/worker lifespan. Explicit timeouts always.
 - Every write that can be repeated (upserts, webhook events, sync checkpoints) must be idempotent.
 - The webhook POST handler only validates, persists and enqueues. No Strava calls inside it.
 - Tokens are encrypted at rest (Fernet key from settings). Never log tokens or secrets.
 - Settings come from environment variables via pydantic-settings. No hard-coded URLs except defaults.
 - Tests never hit the real Strava API. Use respx for unit tests and `fake_strava` for integration and load tests.
+- Tests never hit the real Hevy API. Use respx for unit tests and `fake_hevy` for integration, fault and end-to-end tests.
 - Every non-obvious design choice gets a short ADR in `docs/decisions/` (template in `0000-template.md`).
 - Keep functions small and typed. No `Any` in public signatures.
 - Time-dependent code takes an injected clock/sleep; tests never rely on real sleeps.

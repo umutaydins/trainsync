@@ -10,10 +10,13 @@ import MePage from "@/app/(app)/me/page";
 import ProfilePage from "@/app/(app)/me/profile/page";
 import SecurityPage from "@/app/(app)/me/security/page";
 import { ToastProvider } from "@/components/ui/toast";
+import { hevyApi } from "@/features/hevy/api";
 import { settingsApi } from "@/features/settings/api";
 import { ApiError, api } from "@/lib/api";
 import { renderWithIntl } from "./support/intl";
+import { hevyConnection, hevySync } from "./support/hevy-fixtures";
 import { me, session, settings } from "./support/settings-fixtures";
+import { syncStatus } from "./support/fixtures";
 
 const locale = vi.hoisted(() => ({ current: "en" as "en" | "tr" }));
 vi.mock("next-intl/server", async () => {
@@ -48,6 +51,8 @@ beforeEach(() => {
   vi.spyOn(settingsApi, "sessions").mockResolvedValue({ items: [session()] });
   vi.spyOn(settingsApi, "strava").mockResolvedValue({ connected: false });
   vi.spyOn(settingsApi, "telegram").mockResolvedValue({ linked: false });
+  vi.spyOn(hevyApi, "connection").mockRejectedValue(new ApiError(404, "hevy_not_connected"));
+  vi.spyOn(api, "syncStatus").mockResolvedValue({ ...syncStatus(), hevy: hevySync({ workouts: 7 }) });
 });
 
 describe("Me pages (P8.14)", () => {
@@ -76,6 +81,35 @@ describe("Me pages (P8.14)", () => {
     security.unmount();
     await renderPage(() => ConnectionsPage({ searchParams: NO_PARAMS }));
     expect(screen.getByRole("alert")).toHaveTextContent("Could not load your Telegram connection");
+  });
+
+  it("shows the Hevy card between Strava and Telegram, with the connect form when not connected", async () => {
+    await renderPage(() => ConnectionsPage({ searchParams: NO_PARAMS }));
+    const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    expect(headings).toEqual(["Strava", "Hevy", "Telegram"]);
+    expect(screen.getByRole("button", { name: "Connect Hevy" })).toBeInTheDocument();
+    expect(api.syncStatus).not.toHaveBeenCalled();
+  });
+
+  it("reads the sync status for a Hevy connection and shows its workouts", async () => {
+    vi.mocked(hevyApi.connection).mockResolvedValue(hevyConnection());
+    await renderPage(() => ConnectionsPage({ searchParams: NO_PARAMS }));
+    expect(screen.getByTestId("hevy-workouts")).toHaveTextContent("7 Hevy workouts imported");
+    expect(screen.getByRole("button", { name: "Disconnect Hevy" })).toBeInTheDocument();
+  });
+
+  it("renders nothing of Hevy while the server has it off (spec item 7)", async () => {
+    vi.mocked(hevyApi.connection).mockRejectedValue(new ApiError(404, "Not Found"));
+    await renderPage(() => ConnectionsPage({ searchParams: NO_PARAMS }));
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Strava", "Telegram"]);
+    expect(document.body.textContent).not.toContain("Hevy");
+    expect(api.syncStatus).not.toHaveBeenCalled();
+  });
+
+  it("says so when the Hevy connection cannot be read", async () => {
+    vi.mocked(hevyApi.connection).mockRejectedValue(new ApiError(502, "down"));
+    await renderPage(() => ConnectionsPage({ searchParams: NO_PARAMS }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not load your Hevy connection");
   });
 
   it("the owner gets no delete button", async () => {

@@ -91,12 +91,14 @@ export const PREVIEW: ProgramPreview = {
     days: [
       {
         name: "Upper A",
+        weekday: 0,
+        start_time: "18:00:00",
         exercises: [
           { exercise_id: 20, sets: 4, rep_min: 8, rep_max: 12, rest_seconds: 90, start_weight_kg: null, progression: "double" },
           { exercise_id: 31, sets: 3, rep_min: 10, rep_max: 15, rest_seconds: 60, start_weight_kg: null, progression: "double" },
         ],
       },
-      { name: "Lower A", exercises: [{ exercise_id: 1, sets: 4, rep_min: 8, rep_max: 12, rest_seconds: 90, start_weight_kg: null, progression: "double" }] },
+      { name: "Lower A", weekday: null, start_time: null, exercises: [{ exercise_id: 1, sets: 4, rep_min: 8, rep_max: 12, rest_seconds: 90, start_weight_kg: null, progression: "double" }] },
     ],
   },
 };

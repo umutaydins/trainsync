@@ -3,10 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ProgramBuilder } from "@/features/training/components/program-builder";
 import { CSRF_COOKIE } from "@/lib/csrf-cookie";
-import { fromPreview, move, toProgramIn } from "@/features/training/program-draft";
+import { fromPreview, fromProgram, move, toProgramIn } from "@/features/training/program-draft";
 import type { ProgramSummary } from "@/features/training/types";
 import { jsonResponse } from "./support/env";
 import { renderWithIntl as render } from "./support/intl";
+import { program } from "./support/progress-fixtures";
 import { BENCH, CURL, PREVIEW } from "./support/training-fixtures";
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -19,6 +20,7 @@ const SAVED: ProgramSummary = {
   weeks: 8,
   active: false,
   created_at: "2026-10-18T10:00:00Z",
+  version: 1,
 };
 
 function calls() {
@@ -39,6 +41,17 @@ describe("program draft", () => {
   it("round-trips the generated program unchanged", () => {
     const checked = toProgramIn(fromPreview(PREVIEW));
     expect(checked).toEqual({ ok: true, body: { ...PREVIEW.program } });
+  });
+
+  it("keeps each day's weekday and start time of a saved program (P9.4's A11)", () => {
+    const saved = program();
+    saved.days[0] = { ...saved.days[0]!, weekday: 4, start_time: "07:30:00" };
+    saved.days[1] = { ...saved.days[1]!, weekday: null, start_time: null };
+    const checked = toProgramIn(fromProgram(saved));
+    expect(checked.ok && checked.body.days.map((d) => [d.name, d.weekday, d.start_time])).toEqual([
+      ["Upper A", 4, "07:30:00"],
+      ["Lower A", null, null],
+    ]);
   });
 
   it("moves items and reports bad numbers", () => {
@@ -97,6 +110,29 @@ describe("program builder", () => {
     await screen.findByText("Program activated. Start a day from Today.");
     expect(calls()[3]).toMatchObject({ url: "/api/ts/v1/training/programs/3/activate", method: "POST" });
     await waitFor(() => expect(within(screen.getByTestId("program-list")).getByText("Active")).toBeInTheDocument());
+  });
+
+  it("sends a saved program's schedule back unchanged when it is edited and saved", async () => {
+    const saved = program({ id: 3, name: "Upper/Lower hypertrophy", active: false });
+    saved.days = [
+      { ...saved.days[0]!, weekday: 4, start_time: "07:30:00" },
+      { ...saved.days[1]!, weekday: null, start_time: null },
+    ];
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(saved)) // edit
+      .mockResolvedValueOnce(jsonResponse(saved)) // save
+      .mockResolvedValueOnce(jsonResponse({ items: [SAVED] })); // refresh
+    render(<ProgramBuilder initial={[SAVED]} exercises={[BENCH, CURL]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit Upper/Lower hypertrophy" }));
+    await screen.findByTestId("program-editor");
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await screen.findByText("Saved “Upper/Lower hypertrophy”.");
+    const put = calls()[1]!;
+    expect(put).toMatchObject({ url: "/api/ts/v1/training/programs/3", method: "PUT" });
+    expect(put.body.days.map((d: { weekday: number | null; start_time: string | null }) => [d.weekday, d.start_time])).toEqual([
+      [4, "07:30:00"],
+      [null, null],
+    ]);
   });
 
   it("says when the generator refuses, in the user's words, not the API's", async () => {

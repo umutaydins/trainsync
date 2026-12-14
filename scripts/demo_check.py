@@ -6,7 +6,9 @@
 2. The stack starts (its own check project and port, never the running demo), seeds itself, and
    through the gateway: reads return the seeded data, the published demo account signs in (the
    web's way in), every other kind of write is 403 with the demo message, /metrics is 404. The
-   in-stack reset command runs again cleanly.
+   seeded workouts hold both sources, app and hevy, while Hevy is off: `/v1/me/hevy` is 404 and a
+   write to it or to `/webhooks/hevy` is the demo 403 (P9.19). The in-stack reset command runs
+   again cleanly.
 3. Tear down with volumes.
 
     uv run python scripts/demo_check.py [--keep]
@@ -151,6 +153,20 @@ def check_reads() -> None:
     print(f"  reads: {activities} activities, {workouts} workouts")
 
 
+def check_hevy() -> None:
+    """P9.19 scope item 6: the badge's workouts are there, and Hevy is off (ADR 0028, 0040)."""
+    status, _, body = request("/v1/training/workouts?limit=10")
+    if status != 200:
+        fail(f"GET /v1/training/workouts: {status} {body[:300]!r}")
+    sources = {item.get("source") for item in json.loads(body)["items"]}
+    if sources != {"app", "hevy"}:
+        fail(f"the first page of workouts must hold app and hevy workouts, got {sorted(sources)}")
+    status, _, body = request("/v1/me/hevy")
+    if status != 404 or json.loads(body) != {"detail": "Not Found"}:
+        fail(f"Hevy must be off in the demo: GET /v1/me/hevy gave {status} {body[:200]!r}")
+    print("  hevy: workouts of both sources; Hevy is off (GET /v1/me/hevy is 404)")
+
+
 def check_demo_login() -> None:
     """The web dashboard signs in to the published demo account (ADR 0034); sign-up stays shut."""
     login = json.dumps({"email": DEMO_EMAIL, "password": DEMO_PASSWORD}).encode()
@@ -176,6 +192,8 @@ def check_writes() -> None:
         ("DELETE", "/v1/training/programs/1", None),
         ("POST", "/webhooks/strava", b"{}"),
         ("GET", "/auth/strava/login", None),
+        ("PUT", "/v1/me/hevy", b"{}"),
+        ("POST", "/webhooks/hevy", b"{}"),
     ]
     for method, path, body in writes:
         status, headers, raw = request(path, method, body)
@@ -218,6 +236,7 @@ def main() -> int:
         compose("up", "-d", "--build")
         wait_ready()
         check_reads()
+        check_hevy()
         check_demo_login()
         check_writes()
         check_reset()

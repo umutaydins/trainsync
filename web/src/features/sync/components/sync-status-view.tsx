@@ -4,6 +4,7 @@ import { useFormatter, useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
 import { LoadFailed } from "@/features/shell/components/load-failed";
+import { HevySyncBlock } from "@/features/sync/components/hevy-sync";
 import { Circuit, RateLimits, SyncRuns, Webhooks } from "@/features/sync/components/sync-cards";
 import type { SyncStatus } from "@/lib/types";
 
@@ -54,6 +55,8 @@ export function SyncStatusView({ initial, intervalMs = REFRESH_MS, isOwner = fal
         <RateLimits status={status} />
         <Circuit status={status} />
       </div>
+      {/* Only for a Hevy connection: `hevy` is null without one, and missing from an older API. */}
+      {status.hevy ? <HevySyncBlock hevy={status.hevy} /> : null}
     </div>
   );
 }
