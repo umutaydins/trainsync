@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-10-18
+- Added by [ADR 0045](0045-weekly-proposals-from-fixed-rules.md) (P9.5): a start weight that an approved or auto-applied engine change set is the next session's weight once, before the progression goes on from the history.
 
 ## Context
 "Give me a 4-day upper/lower hypertrophy program for a gym with barbells and dumbbells" should
