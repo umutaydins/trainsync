@@ -74,7 +74,8 @@ without the user. The plan and the lead's answers are in `docs/log/P9.5-brief.md
 - The user's first start weight is overwritten by an engine's. It matters only for an exercise
   without history.
 - The suggestion's action compares the engine's weight with the last one, so a lighter weight
-  for a higher rep range is shown as a deload.
+  for a higher rep range is a `deload`. The answer says with `from_proposal` that the weight is a
+  proposal's, so that a client does not give the progression's reason for it.
 - A program switched on again from an older one keeps its old versions: the adherence rule cannot
   tell when it became active, because activation is not dated.
 - A program that existed before migration 0026 has its first version dated by that migration, so
