@@ -93,8 +93,11 @@ src/trainsync/
     admin/         #   owner-only /v1/admin: invites, accounts, reset links
     stats/         #   weekly totals and progress statistics (/v1/stats), SQL per local day,
                    #   Redis cache keyed by the trigger-bumped user_data_versions (ADR 0038);
-                   #   goals and their progress (/v1/goals, ADR 0042); own layer between chat
-                   #   and admin|users
+                   #   goals and their progress (/v1/goals, ADR 0042); own layer between
+                   #   proposals and admin|users
+    proposals/     #   proposed program changes: typed changes with their reasons, approved (all
+                   #   or some, as one program version) or rejected by the user (/v1/proposals,
+                   #   ADR 0045); own layer between chat and stats
     chat/          #   Telegram conversation over the read API (bot features, read-API client),
                    #   chat links (/v1/me/telegram, /v1/telegram/chats)
     notifications/ #   worker senders per user: new activity, Hevy workout summary, check-in,
