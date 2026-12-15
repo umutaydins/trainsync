@@ -1,0 +1,70 @@
+"""`volume_rebalance`: a muscle whose planned weekly sets lie outside 6 to 24 gets one set more, or
+one less, on an accessory (P9.5, ADR 0045). Pure.
+
+A week trains each day of the program once, and a set counts for the exercise's primary muscle. The
+change is one set per muscle and review, so a muscle far off its bound takes several.
+"""
+
+from collections import Counter
+from collections.abc import Sequence
+
+from trainsync.modules.proposals.changes import VolumeRebalanceReason
+from trainsync.modules.proposals.rules.values import Firing, Planned, Review, at_places
+from trainsync.modules.training.generator import Role
+from trainsync.modules.training.models import Muscle
+from trainsync.modules.training.program_diff import SetsChanged
+
+MIN_WEEKLY_SETS, MAX_WEEKLY_SETS = 6, 24
+
+
+def volume_rebalance(review: Review, fired: Sequence[Firing]) -> list[Firing]:
+    """Nothing beside a volume cut, and nothing for a muscle whose sets another rule changes: one
+    proposal does not take sets away and add them."""
+    if any(firing.reason.rule == "goal_volume_cut" for firing in fired):
+        return []
+    weekly: Counter[Muscle] = Counter()
+    for planned in review.planned:
+        weekly[_muscle(review, planned)] += planned.exercise.sets
+    changed = {
+        review.lifts[change.exercise_id].primary_muscle
+        for firing in fired
+        for change in firing.changes
+        if isinstance(change, SetsChanged)
+    }
+    taken = {address for firing in fired for address in firing.addresses}
+    accessories = [
+        p
+        for p in review.planned
+        if p.address not in taken and review.lifts[p.exercise.exercise_id].role is Role.ACCESSORY
+    ]
+    found = []
+    for muscle, count in weekly.items():
+        own = [p for p in accessories if _muscle(review, p) is muscle]
+        if muscle in changed or not own or MIN_WEEKLY_SETS <= count <= MAX_WEEKLY_SETS:
+            continue
+        firing = _one_set(review, muscle, count, own)
+        if firing is not None:
+            found.append(firing)
+    return found
+
+
+def _one_set(
+    review: Review, muscle: Muscle, weekly_sets: int, accessories: Sequence[Planned]
+) -> Firing | None:
+    """One more for the first accessory, or one less, but never the last, for the one with the
+    most."""
+    if weekly_sets < MIN_WEEKLY_SETS:
+        bound, chosen = MIN_WEEKLY_SETS, accessories[0]
+        sets = chosen.exercise.sets + 1
+    else:
+        bound, chosen = MAX_WEEKLY_SETS, max(accessories, key=lambda p: p.exercise.sets)
+        sets = max(1, chosen.exercise.sets - 1)
+    reason = VolumeRebalanceReason(
+        rule="volume_rebalance", atomic=False, muscle=muscle, weekly_sets=weekly_sets, bound=bound
+    )
+    changed = chosen.exercise.model_copy(update={"sets": sets})
+    return at_places(review, reason, {chosen.address: changed})
+
+
+def _muscle(review: Review, planned: Planned) -> Muscle:
+    return review.lifts[planned.exercise.exercise_id].primary_muscle

@@ -65,6 +65,20 @@ class ProposalRepository:
         page = rows[:limit]
         return page, page[-1].id if len(rows) > limit else None
 
+    async def of_reviews(self, program_id: int, first: date, last: date) -> list[Proposal]:
+        """The program's proposals of the reviews from one Sunday to another, both included,
+        whatever became of them, oldest first."""
+        stmt = (
+            select(Proposal)
+            .where(
+                Proposal.user_id == self._user_id,
+                Proposal.program_id == program_id,
+                Proposal.review_date.between(first, last),
+            )
+            .order_by(Proposal.id)
+        )
+        return list(await self._session.scalars(stmt))
+
     async def add(
         self,
         *,
