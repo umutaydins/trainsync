@@ -137,6 +137,7 @@ async def _trained(
     rpe: float | None = None,
     warmup: bool = False,
     source: WorkoutSource = WorkoutSource.APP,
+    ended: bool = True,
 ) -> int:
     """A workout with sets of one exercise, or with none; its id."""
     async with sessionmaker.begin() as session:
@@ -144,7 +145,7 @@ async def _trained(
             user_id=who.id,
             client_id=uuid.uuid4(),
             started_at=at,
-            ended_at=at + timedelta(hours=1),
+            ended_at=at + timedelta(hours=1) if ended else None,
             program_day_id=day_id,
             source=source.value,
         )
@@ -264,6 +265,54 @@ async def test_what_a_session_says(sessionmaker: Sessions, alice: Lifter) -> Non
         (BENCH, 5, D(80), D("8.5"), False),
     ]
     assert [(s.reps, s.rpe, s.is_warmup) for s in made.sessions[-1].sets] == [(3, None, True)]
+
+
+async def test_a_workout_without_an_end_is_under_way_on_the_sunday_alone(
+    sessionmaker: Sessions, alice: Lifter, bob: Lifter
+) -> None:
+    """3 x 5-8 at 80 kg. Both missed the minimum on Tuesday in a workout nobody ended, which counts,
+    and on Sunday at 19:30 again: Alice's is under way (in UTC it is Monday already), Bob's has
+    ended. Two misses are a deload, for Bob alone (A28)."""
+    for who, ended in ((alice, False), (bob, True)):
+        tuesday, sunday = (
+            datetime.combine(day, time(19, 30), who.zone) for day in (date(2026, 12, 8), SUNDAY)
+        )
+        await _trained(sessionmaker, who, tuesday, SQUAT, 80, 5, 5, 4, ended=False)
+        await _trained(sessionmaker, who, sunday, SQUAT, 80, 4, ended=ended)
+
+    for who, ended, rules in ((alice, False, []), (bob, True, ["deload"])):
+        made = await _read(sessionmaker, who)
+        assert [s.ended for s in made.sessions] == [False, ended]
+        assert [firing.reason.rule for firing in evaluate(made)] == rules
+
+
+async def test_a_workout_under_way_makes_the_sunday_a_trained_day(
+    sessionmaker: Sessions, alice: Lifter, bob: Lifter
+) -> None:
+    """Three days a week, none trained in the first and, with Alice's workout of Sunday evening, one
+    in the second: 1 of 3 is under 60 %, and it is shown as done (A13). Bob logged nothing."""
+    three = program([ex(SQUAT, 3, 5, 8, 60)], [ex(BENCH, 5, 5, 5, 60)], [ex(SQUAT, 3, 8, 12, 50)])
+    november = datetime(2026, 11, 1, 12, tzinfo=UTC)
+    for who in (alice, bob):
+        async with sessionmaker.begin() as session:
+            await ProgramRepository(session, who.id).change(
+                who.program, three, source=ChangeSource.USER
+            )
+        await _dated(sessionmaker, who.program, november, november + timedelta(days=1))
+        await _add(
+            sessionmaker,
+            *[
+                DailyCheckin(user_id=who.id, date=day, status="skipped")
+                for day in (date(2026, 12, 1), date(2026, 12, 8))
+            ],
+        )
+    evening = datetime.combine(SUNDAY, time(19, 30), alice.zone)
+    await _trained(sessionmaker, alice, evening, SQUAT, 60, 5, ended=False)
+
+    for who, done in ((alice, [0, 1]), (bob, [0, 0])):
+        [firing] = evaluate(await _read(sessionmaker, who))
+        assert isinstance(firing.reason, LowAdherenceReason)
+        assert [week.done for week in firing.reason.weeks] == done
 
 
 async def test_the_versions_start_with_the_one_in_force(
@@ -501,9 +550,9 @@ async def test_a_stalled_lift_from_its_rows_to_the_approved_version(
     same sessions are answered once, and Bob, who trained as Alice did at his own weight, keeps
     his program."""
     for who, kg in ((alice, 80), (bob, 70)):
-        for day in (date(2026, 12, 7), date(2026, 12, 9), date(2026, 12, 11)):
+        for day, last in ((date(2026, 12, 7), 5), (date(2026, 12, 9), 5), (date(2026, 12, 11), 4)):
             at = datetime.combine(day, time(19), who.zone)
-            await _trained(sessionmaker, who, at, BENCH, kg, *(5,) * 5, day_id=who.days[1])
+            await _trained(sessionmaker, who, at, BENCH, kg, 5, 5, 5, 5, last, day_id=who.days[1])
     bob_before = await _content(sessionmaker, bob)
 
     evening = datetime.combine(SUNDAY, time(21), LOS_ANGELES)

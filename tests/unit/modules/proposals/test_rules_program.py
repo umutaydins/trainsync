@@ -15,6 +15,7 @@ import pytest
 from tests.support.reviews import (
     ID,
     LIBRARY,
+    SUNDAY,
     at,
     content_after,
     custom,
@@ -33,8 +34,10 @@ from trainsync.modules.checkin.models import CheckinStatus
 from trainsync.modules.proposals.build import build
 from trainsync.modules.proposals.changes import (
     AdherenceWeek,
+    DeloadReason,
     GoalVolumeCutReason,
     LowAdherenceReason,
+    ProposedChange,
     Reason,
     TemplateSwitchReason,
     VolumeRebalanceReason,
@@ -50,6 +53,7 @@ from trainsync.modules.proposals.rules.values import (
     WeightGoal,
 )
 from trainsync.modules.training.models import Equipment, MovementPattern, Muscle, ProgramGoal
+from trainsync.modules.training.program_diff import SetsChanged
 from trainsync.modules.training.program_snapshot import ProgramSnapshot
 
 D = Decimal
@@ -345,6 +349,15 @@ def test_a_logged_workout_is_shown_as_a_day_done() -> None:
     assert [week.done for week in reason.weeks] == [2, 1]
 
 
+def test_a_workout_under_way_makes_its_day_a_trained_one() -> None:
+    """Sunday's, with its first set logged at 20:00: no rule judges its sets, and the day is trained
+    (A13, A28)."""
+    under_way = session(SUNDAY, sets(8, 12, 10), ended=False)
+    [reason] = reasons_of(four(sessions=[under_way]))
+    assert isinstance(reason, LowAdherenceReason)
+    assert [week.done for week in reason.weeks] == [2, 2]
+
+
 SIX_DAYS = program(
     # 4 sets and 90 s: 60 + 180 + 270 = 510 s; 3 sets 375 s; 3 sets and 60 s: 315 s. 1830 s are
     # 30.5 minutes, less 15 is under 20: 1200 s. The pushdown and the raise go: 1200 s are left.
@@ -555,6 +568,17 @@ def test_the_halves_meet_between_the_second_and_the_third_week(middle: date, fir
     )
 
 
+@pytest.mark.parametrize(("ended", "fires"), [(False, False), (True, True)])
+def test_a_workout_under_way_is_no_fall_of_strength(ended: bool, fires: bool) -> None:
+    """The second half has Sunday's workout alone, so far with a light set of each lift (A28)."""
+    sessions = [
+        session(nov(18), sets(SQUAT, 90, 5), sets(BENCH, 75, 8)),
+        session(SUNDAY, sets(SQUAT, 60, 5), sets(BENCH, 50, 8), ended=ended),
+    ]
+    made = review(CUTTING, sessions, lifts=LIFTS, **LOSING)
+    assert ("goal_volume_cut" in rules(made)) is fires
+
+
 # ---------------------------------------------------------------- template_switch
 
 FOR_SQUAT: dict[str, Any] = {"strength_goal": StrengthGoal(8, SQUAT)}
@@ -679,6 +703,150 @@ def test_the_first_of_equal_accessories_changes() -> None:
 )
 def test_the_balance_stays(content: ProgramSnapshot) -> None:
     assert proposed(review(content, lifts=LIFTS)) == []
+
+
+CHEST_FIVE = chest(3, (FLY, 2))
+MORE_FLY = [("volume_rebalance", "sets_changed", 1, 0, 2, 3)]
+EXPIRED, APPROVED, REJECTED = (
+    ProposalStatus.EXPIRED,
+    ProposalStatus.APPROVED,
+    ProposalStatus.REJECTED,
+)
+
+
+@pytest.mark.parametrize("status", [EXPIRED, APPROVED, REJECTED])
+def test_a_set_a_volume_cut_took_is_not_given_back(status: ProposalStatus) -> None:
+    """Whatever became of the cut: what it saw was the strength falling (A29)."""
+    assert proposed(review(CHEST_FIVE, past=(answered(CUT, status),))) == []
+
+
+def test_another_earlier_proposal_leaves_the_balance_alone() -> None:
+    assert proposed(review(CHEST_FIVE, past=(answered(SWITCH, REJECTED),))) == MORE_FLY
+
+
+def test_a_volume_cut_keeps_nothing_above_the_bound() -> None:
+    """Chest: 10 + 10 + 5 = 25 sets, one too many also after a cut."""
+    made = review(chest(10, (INCLINE, 10), (FLY, 5)), past=(answered(CUT, APPROVED),))
+    assert proposed(made) == [("volume_rebalance", "sets_changed", 1, 1, 5, 4)]
+
+
+def _set(exercise_id: int, day: int, before: int, after: int) -> SetsChanged:
+    return SetsChanged(
+        type="sets_changed",
+        day_index=day,
+        position=0,
+        exercise_id=exercise_id,
+        before=before,
+        after=after,
+    )
+
+
+def deloaded(exercise_id: int, day: int = 0, *, applied: bool = True) -> PastProposal:
+    """Last Sunday's deload of a lift on that day, from 4 sets to 3: approved, or rejected."""
+    reason = DeloadReason(
+        rule="deload",
+        atomic=False,
+        exercise_id=exercise_id,
+        trigger="missed_rep_min",
+        rep_min=5,
+        reps=((5, 5, 4), (5, 5, 4)),
+        from_kg=D(100),
+        to_kg=D(90),
+    )
+    return PastProposal(
+        id=9,
+        status=APPROVED if applied else REJECTED,
+        decided_at=at(dec(7), 8),
+        changes=(ProposedChange(change=_set(exercise_id, day, 4, 3), reason=0, minor=False),),
+        reasons=(reason,),
+        applied=frozenset({0}) if applied else frozenset(),
+    )
+
+
+@pytest.mark.parametrize(
+    ("content", "past", "fires"),
+    [
+        pytest.param(CHEST_FIVE, deloaded(BENCH), False, id="the set is off"),
+        pytest.param(CHEST_FIVE, deloaded(BENCH, applied=False), True, id="a rejected deload"),
+        # The user made it 2 sets, and the fly 3.
+        pytest.param(chest(2, (FLY, 3)), deloaded(BENCH), True, id="other sets since"),
+        pytest.param(CHEST_FIVE, deloaded(BENCH, 1), True, id="another day's deload"),
+    ],
+)
+def test_the_set_of_a_deload_stays_off(
+    content: ProgramSnapshot, past: PastProposal, fires: bool
+) -> None:
+    """`deload_end` gives it back once the deload was trained, and no session is logged here
+    (A29). Chest has 5 sets."""
+    assert bool(proposed(review(content, past=(past,)))) is fires
+
+
+def test_a_deload_holds_the_set_of_its_own_muscle_alone() -> None:
+    """The squat's set is off, and chest has 3 + 2 = 5 sets."""
+    plan = program([ex(SQUAT, 3, 5, 8, 90)], [ex(BENCH, 3, 5, 8, 60), ex(FLY, 2, 10, 15)])
+    assert proposed(review(plan, past=(deloaded(SQUAT),))) == [
+        ("volume_rebalance", "sets_changed", 1, 1, 2, 3)
+    ]
+
+
+def test_a_deload_keeps_nothing_above_the_bound() -> None:
+    """Chest: 3 + 10 + 10 + 2 = 25 sets, the bench press one of them off."""
+    plan = chest(3, (INCLINE, 10), (DUMBBELL_BENCH, 10), (FLY, 2))
+    assert proposed(review(plan, past=(deloaded(BENCH),))) == [
+        ("volume_rebalance", "sets_changed", 1, 2, 2, 1)
+    ]
+
+
+def balanced(
+    status: ProposalStatus, *muscles: Muscle, applied: frozenset[int] = frozenset()
+) -> PastProposal:
+    """Last Sunday's proposal of a set for each of the muscles, and which the user took."""
+    return PastProposal(
+        id=9,
+        status=status,
+        decided_at=None if status is EXPIRED else at(dec(7), 8),
+        changes=tuple(
+            ProposedChange(change=_set(FLY, number, 1, 2), reason=number, minor=False)
+            for number, _ in enumerate(muscles)
+        ),
+        reasons=tuple(
+            VolumeRebalanceReason(
+                rule="volume_rebalance", atomic=False, muscle=muscle, weekly_sets=4, bound=6
+            )
+            for muscle in muscles
+        ),
+        applied=applied,
+    )
+
+
+CHEST, BICEPS = Muscle.CHEST, Muscle.BICEPS
+
+
+@pytest.mark.parametrize(
+    ("past", "fires"),
+    [
+        pytest.param(balanced(REJECTED, CHEST), False, id="rejected"),
+        pytest.param(
+            balanced(APPROVED, BICEPS, CHEST, applied=frozenset({0})),
+            False,
+            id="approved without it",
+        ),
+        pytest.param(balanced(EXPIRED, CHEST), True, id="expired"),
+        pytest.param(
+            balanced(APPROVED, BICEPS, CHEST, applied=frozenset({1})), True, id="approved"
+        ),
+        pytest.param(balanced(REJECTED, BICEPS), True, id="another muscle rejected"),
+    ],
+)
+def test_a_muscle_the_user_declined_is_left_alone(past: PastProposal, fires: bool) -> None:
+    """For three reviews; a proposal nobody answered says nothing, and after an approval the next
+    set may follow (A32)."""
+    assert proposed(review(CHEST_FIVE, past=(past,))) == (MORE_FLY if fires else [])
+
+
+def test_a_muscle_declined_above_the_bound_is_left_alone_too() -> None:
+    too_much = chest(10, (INCLINE, 10), (FLY, 5))
+    assert proposed(review(too_much, past=(balanced(REJECTED, CHEST),))) == []
 
 
 def test_each_muscle_gets_its_own_firing() -> None:

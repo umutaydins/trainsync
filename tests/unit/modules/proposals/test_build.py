@@ -200,10 +200,10 @@ def test_a_weight_is_minor_by_the_weight_last_lifted(kg: float, minor: bool) -> 
 
 
 def test_a_stall_s_weight_is_minor_by_the_stalled_weight() -> None:
-    """5 x 5 at 80 kg with a first set of 9: the e1RM of 104.00 gives 82.11 for 8 reps, more than
+    """4 x 3-5 at 80 kg with a first set of 9: the e1RM of 104.00 gives 82.11 for 8 reps, more than
     the 80 it stays at. The weight is minor, the set and the reps beside it are not."""
-    plan = program([ex(BENCH, 3, 5, 5, 50)])
-    same = [session(on, sets(BENCH, 80, 9, 5, 5)) for on in (MON, THU, SAT)]
+    plan = program([ex(BENCH, 4, 3, 5, 50)])
+    same = [session(on, sets(BENCH, 80, 9, 4, 4, 4)) for on in (MON, THU, SAT)]
     changes, _ = build(plan, evaluate(review(plan, same)))
     assert [(c.change.type, c.minor) for c in changes] == [
         ("sets_changed", False),

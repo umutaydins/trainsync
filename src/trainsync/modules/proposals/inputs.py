@@ -158,6 +158,7 @@ async def _sessions(
                     )
                     for _, row in rows
                 ),
+                ended=workout.ended_at is not None,
             )
         )
     return tuple(found)

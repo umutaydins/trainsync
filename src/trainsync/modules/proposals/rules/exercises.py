@@ -1,7 +1,7 @@
 """The rules that answer one planned exercise with its own sessions (P9.5, ADR 0045). Pure.
 
 `deload_end`: a deload was trained, its set comes back. `deload`: two sessions got harder, or both
-missed the rep minimum. `stalled_lift`: three sessions at one weight without a gain. And
+missed the rep minimum. `stalled_lift`: three full sessions at one weight without a gain. And
 `overperformance`: two sessions far past the rep range.
 
 The weight a rule proposes is the place's start weight, which a proposal makes the weight of the
@@ -19,8 +19,8 @@ from trainsync.modules.proposals.changes import (
     OverperformanceReason,
     StalledLiftReason,
 )
-from trainsync.modules.proposals.models import ProposalStatus
 from trainsync.modules.proposals.rules.exposures import Exposure, at_place, judged
+from trainsync.modules.proposals.rules.past import end_answered, sets_off
 from trainsync.modules.proposals.rules.values import (
     Firing,
     PastProposal,
@@ -28,17 +28,22 @@ from trainsync.modules.proposals.rules.values import (
     Review,
     at_places,
 )
+from trainsync.modules.training.generator import DOSES, Role
 from trainsync.modules.training.math import E1RM_MAX_REPS, e1rm
 from trainsync.modules.training.models import LOWER_BODY, Progression
-from trainsync.modules.training.program_diff import ExerciseSwapped, SetsChanged
+from trainsync.modules.training.program_diff import ExerciseSwapped
 from trainsync.modules.training.program_snapshot import SnapshotExercise
 from trainsync.modules.training.progression import deload_weight
 
 HARD_RPE = 9
 STALLED_SESSIONS = 3
-# A stalled lift's rep range goes up by this, as long as it ends at 15 or below.
+# A stalled lift's rep range goes up by this, as long as it ends at 15 or below and no further than
+# this past the generator's dose. No rule brings it down again.
 MORE_REPS = 3
 MAX_REPS = 15
+MAX_REPS_PAST_DOSE = 3
+# No rule gives a stalled lift its set back, so it keeps this many.
+MIN_SETS = 3
 # Every working set this far past the rep maximum, in two sessions.
 REPS_PAST = 2
 BIGGER_STEP = 2  # increments
@@ -51,14 +56,8 @@ MAX_WEIGHT = Decimal(500)
 def deload_end(review: Review, planned: Planned, _fired: Sequence[Firing]) -> Firing | None:
     """The set a deload of the last three reviews took, once the place was trained after the
     approval; not when the user changed the sets since, or has answered it before."""
-    for past in review.past:
-        fewer = _set_taken(past, planned)
-        if (
-            fewer is None
-            or fewer.after != planned.exercise.sets
-            or not _trained_since(review, planned, past)
-            or _end_answered(review, past.id, fewer)
-        ):
+    for past, fewer in sets_off(review, planned):
+        if not _trained_since(review, planned, past) or end_answered(review, past.id, fewer):
             continue
         reason = DeloadEndReason(
             rule="deload_end",
@@ -71,47 +70,10 @@ def deload_end(review: Review, planned: Planned, _fired: Sequence[Firing]) -> Fi
     return None
 
 
-def _set_taken(past: PastProposal, planned: Planned) -> SetsChanged | None:
-    """The change with which a deload of that proposal took a set here, if it was applied."""
-    for index, change in enumerate(past.changes):
-        if (
-            index in past.applied
-            and past.reasons[change.reason].rule == "deload"
-            and isinstance(change.change, SetsChanged)
-            and _is_at(change.change, planned)
-        ):
-            return change.change
-    return None
-
-
-def _is_at(change: SetsChanged, planned: Planned) -> bool:
-    """The exercise and its day: its position may have moved since. A day that plans an exercise
-    twice is judged by no rule here."""
-    return (change.day_index, change.exercise_id) == (
-        planned.address.day_index,
-        planned.exercise.exercise_id,
-    )
-
-
 def _trained_since(review: Review, planned: Planned, past: PastProposal) -> bool:
     decided_at = past.decided_at
     return decided_at is not None and any(
         exposure.started_at > decided_at for exposure in at_place(review, planned)
-    )
-
-
-def _end_answered(review: Review, deload_id: int, fewer: SetsChanged) -> bool:
-    """The user approved or rejected a proposal that gave this place its set back. An approval
-    that left the change out is a no too; one that took it is done, whatever the sets are now."""
-    return any(
-        isinstance(reason := past.reasons[change.reason], DeloadEndReason)
-        and reason.proposal_id == deload_id
-        and isinstance(change.change, SetsChanged)
-        and (change.change.day_index, change.change.exercise_id)
-        == (fewer.day_index, fewer.exercise_id)
-        for past in review.past
-        if past.status in (ProposalStatus.APPROVED, ProposalStatus.REJECTED)
-        for change in past.changes
     )
 
 
@@ -150,22 +112,19 @@ def deload(review: Review, planned: Planned, _fired: Sequence[Firing]) -> Firing
 
 
 def stalled_lift(review: Review, planned: Planned, fired: Sequence[Firing]) -> Firing | None:
-    """Another rep range with the weight for it and one set less; where the range cannot go up,
-    another exercise of the same kind."""
+    """Another rep range with the weight for it, and one set less where more than three are
+    planned; where the range cannot go up, another exercise of the same kind."""
     exercise = planned.exercise
-    last = _loaded(review, planned)[-STALLED_SESSIONS:]
-    if len(last) < STALLED_SESSIONS or len({exposure.load for exposure in last}) > 1:
-        return None
-    first, *later = last
-    if any(e.top_reps > first.top_reps or sum(e.reps) > sum(first.reps) for e in later):
+    stalled = _stalled(exercise, _loaded(review, planned))
+    if not stalled:
         return None
     rep_max = exercise.rep_max + MORE_REPS
     action: Literal["reps", "swap"]
-    if rep_max <= MAX_REPS:
-        action, to_kg = "reps", _start_weight(_weight_for(rep_max, last[-1]), exercise)
+    if rep_max <= _highest_range(review, planned):
+        action, to_kg = "reps", _start_weight(_weight_for(rep_max, stalled[-1]), exercise)
         dose = _with(
             exercise,
-            sets=max(1, exercise.sets - 1),
+            sets=exercise.sets - 1 if exercise.sets > MIN_SETS else exercise.sets,
             rep_min=exercise.rep_min + MORE_REPS,
             rep_max=rep_max,
         )
@@ -180,12 +139,48 @@ def stalled_lift(review: Review, planned: Planned, fired: Sequence[Firing]) -> F
         rule="stalled_lift",
         atomic=False,
         exercise_id=exercise.exercise_id,
-        weight_kg=first.load,
-        reps=tuple(exposure.reps for exposure in last),
+        weight_kg=stalled[-1].load,
+        reps=tuple(exposure.reps for exposure in stalled),
         action=action,
         to_kg=to_kg,
     )
     return at_places(review, reason, {planned.address: changed})
+
+
+def _stalled(exercise: SnapshotExercise, exposures: Sequence[Exposure]) -> list[Exposure]:
+    """The last three sessions with all the planned sets, if no session since the first of them, a
+    shorter one included, had another weight, a better best set or more reps over the planned sets.
+    Empty too when the latest session earned the progression's own next weight."""
+    count = exercise.sets
+    full = [n for n, e in enumerate(exposures) if len(e.sets) >= count][-STALLED_SESSIONS:]
+    if len(full) < STALLED_SESSIONS or _reached(exposures[-1], count, exercise.rep_max):
+        return []
+    first, *later = exposures[full[0] :]
+    if any(
+        e.load != first.load
+        or e.top_reps > first.top_reps
+        or sum(e.reps[:count]) > sum(first.reps[:count])
+        for e in later
+    ):
+        return []
+    return [exposures[n] for n in full]
+
+
+def _reached(exposure: Exposure, count: int, reps: int) -> bool:
+    """All the planned sets, and every set with that many reps."""
+    return len(exposure.sets) >= count and min(exposure.reps) >= reps
+
+
+def _highest_range(review: Review, planned: Planned) -> int:
+    """The highest rep maximum a stall may lead to: near the dose the generator gives the role for
+    the program's goal, or a strength lift would end in sets of 12. An exercise without a movement
+    pattern has no role. The two doses for compounds differ in their sets alone."""
+    role = review.lifts[planned.exercise.exercise_id].role
+    if role is None:
+        return MAX_REPS
+    _, compound, accessory = DOSES[review.content.goal]
+    dose = accessory if role is Role.ACCESSORY else compound
+    return min(MAX_REPS, dose.rep_max + MAX_REPS_PAST_DOSE)
 
 
 def _weight_for(rep_max: int, latest: Exposure) -> Decimal:
@@ -198,16 +193,16 @@ def _weight_for(rep_max: int, latest: Exposure) -> Decimal:
 
 def _variation(review: Review, planned: Planned, fired: Sequence[Firing]) -> int | None:
     """The first other exercise with the same movement pattern, equipment and primary muscle that
-    the day does not plan, nor gets by another swap of this review."""
+    no day of the program plans, nor another swap of this review brings in: two days would swap
+    with each other again and again."""
     lift = review.lifts[planned.exercise.exercise_id]
     if lift.movement_pattern is None:
         return None
-    day_index = planned.address.day_index
-    there = {e.exercise_id for e in review.content.days[day_index].exercises} | {
+    there = {p.exercise.exercise_id for p in review.planned} | {
         change.after.exercise_id
         for firing in fired
         for change in firing.changes
-        if isinstance(change, ExerciseSwapped) and change.day_index == day_index
+        if isinstance(change, ExerciseSwapped)
     }
     kind = (lift.movement_pattern, lift.equipment, lift.primary_muscle)
     others = (
@@ -224,7 +219,7 @@ def overperformance(review: Review, planned: Planned, _fired: Sequence[Firing]) 
     exercise = planned.exercise
     last = _loaded(review, planned)[-2:]
     if len(last) < 2 or not all(
-        len(e.sets) >= exercise.sets and min(e.reps) >= exercise.rep_max + REPS_PAST for e in last
+        _reached(e, exercise.sets, exercise.rep_max + REPS_PAST) for e in last
     ):
         return None
     load, rules = last[-1].load, review.progression

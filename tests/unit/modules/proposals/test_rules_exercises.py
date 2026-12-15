@@ -16,6 +16,7 @@ import pytest
 from tests.support.reviews import (
     ID,
     LIBRARY,
+    SUNDAY,
     at,
     content_after,
     custom,
@@ -40,14 +41,14 @@ from trainsync.modules.proposals.changes import (
 )
 from trainsync.modules.proposals.models import ProposalStatus
 from trainsync.modules.proposals.rules.values import PastProposal, Session
-from trainsync.modules.training.models import Muscle
+from trainsync.modules.training.models import Muscle, ProgramGoal
 from trainsync.modules.training.program_diff import SetsChanged, WeightChanged
 from trainsync.modules.training.program_snapshot import ProgramSnapshot, SnapshotExercise
 from trainsync.modules.training.progression import Rules
 
 D = Decimal
 SQUAT, FRONT_SQUAT, LEG_PRESS = ID["back-squat"], ID["front-squat"], ID["leg-press"]
-BENCH, PULL_UP = ID["bench-press"], ID["pull-up"]
+BENCH, INCLINE, PULL_UP = ID["bench-press"], ID["incline-bench-press"], ID["pull-up"]
 CURL, HAMMER, BARBELL_CURL = ID["dumbbell-curl"], ID["hammer-curl"], ID["barbell-curl"]
 LATERAL, HIP_THRUST = ID["lateral-raise"], ID["hip-thrust"]
 MON, TUE, THU, SAT = dec(7), dec(8), dec(10), dec(12)
@@ -296,6 +297,24 @@ def test_an_exercise_planned_twice_on_a_day_is_not_judged() -> None:
     assert proposed(review(day, both)) == []
 
 
+@pytest.mark.parametrize(
+    ("on", "ended", "fires"),
+    [
+        pytest.param(SUNDAY, False, False, id="the Sunday's, under way"),
+        pytest.param(SUNDAY, True, True, id="the Sunday's, ended"),
+        pytest.param(SAT, False, True, id="an earlier one nobody ended"),
+    ],
+)
+def test_a_workout_under_way_is_not_judged(on: date, ended: bool, fires: bool) -> None:
+    """Monday missed the minimum, and at 20:00 on Sunday one set is logged, of 4 reps: with it, two
+    misses in a row (A28). A workout the user forgot to end counts."""
+    sessions = [
+        session(MON, sets(SQUAT, 100, 5, 5, 4)),
+        session(on, sets(SQUAT, 100, 4), ended=ended),
+    ]
+    assert proposed(review(squat(), sessions)) == (DELOADED if fires else [])
+
+
 # ---------------------------------------------------------------- deload_end
 
 
@@ -437,6 +456,12 @@ def test_a_trained_deload_gives_the_set_back() -> None:
             id="trained only before the approval",
         ),
         pytest.param(
+            LIGHT,
+            [session(SUNDAY, sets(SQUAT, 90, 6), ended=False)],
+            (deloaded(HERE),),
+            id="its first session is under way",
+        ),
+        pytest.param(
             LIGHT_WEEK,
             [session(TUE, sets(SQUAT, 90, 6, 6), day=1)],
             (deloaded(HERE),),
@@ -505,25 +530,35 @@ def test_the_place_is_found_where_the_exercise_stands_now() -> None:
 
 def three(exercise_id: int, *lifted: tuple[float, Sequence[int]]) -> list[Session]:
     """Monday, Thursday and Saturday, each one weight and its sets."""
+    return trained(exercise_id, (MON, THU, SAT), *lifted)
+
+
+def trained(
+    exercise_id: int, days: Sequence[date], *lifted: tuple[float, Sequence[int]]
+) -> list[Session]:
     return [
         session(on, sets(exercise_id, kg, *reps))
-        for on, (kg, reps) in zip((MON, THU, SAT), lifted, strict=True)
+        for on, (kg, reps) in zip(days, lifted, strict=True)
     ]
 
 
 def bench(
-    sessions: list[Session], count: int, reps: tuple[int, int], kg: float | None = 60
+    sessions: list[Session],
+    count: int,
+    reps: tuple[int, int],
+    kg: float | None = 60,
+    goal: ProgramGoal = ProgramGoal.GENERAL,
 ) -> list[tuple[object, ...]]:
-    return [
-        tuple(row) for row in proposed(review(program([ex(BENCH, count, *reps, kg)]), sessions))
-    ]
+    plan = program([ex(BENCH, count, *reps, kg)], goal=goal)
+    return [tuple(row) for row in proposed(review(plan, sessions))]
 
 
 def test_three_sessions_without_a_gain_change_the_rep_range() -> None:
     """Bench press 5 x 5 at 80 kg three times. One set less and 8 reps: the e1RM is
-    80 x (1 + 5/30) = 93.33, for 8 reps 93.33 / (1 + 8/30) = 73.68, rounded down to 72.50. The one
-    set of 4 is no deload: the last two sessions do not both miss."""
-    same = three(BENCH, (80, (5,) * 5), (80, (5, 5, 5, 5, 4)), (80, (5,) * 5))
+    80 x (1 + 5/30) = 93.33, for 8 reps 93.33 / (1 + 8/30) = 73.68, rounded down to 72.50. The set
+    of 4 is the last session's: with five fives it would have earned 82.50 kg (A27). It is no
+    deload, since the last two sessions do not both miss."""
+    same = three(BENCH, (80, (5,) * 5), (80, (5,) * 5), (80, (5, 5, 5, 5, 4)))
     made = review(program([ex(BENCH, 5, 5, 5, 60)]), same)
     assert proposed(made) == [
         ("stalled_lift", "sets_changed", 0, 0, 5, 4),
@@ -536,7 +571,7 @@ def test_three_sessions_without_a_gain_change_the_rep_range() -> None:
             atomic=False,
             exercise_id=BENCH,
             weight_kg=D(80),
-            reps=((5,) * 5, (5, 5, 5, 5, 4), (5,) * 5),
+            reps=((5,) * 5, (5,) * 5, (5, 5, 5, 5, 4)),
             action="reps",
             to_kg=D("72.5"),
         )
@@ -576,15 +611,100 @@ def test_a_lift_that_moved_is_not_stalled(sessions: list[Session]) -> None:
 
 
 @pytest.mark.parametrize(
+    ("last", "fires"),
+    [
+        pytest.param((10, 10, 10), False, id="every set at the maximum"),
+        pytest.param((10, 10, 9), True, id="one set a rep short"),
+        pytest.param((10, 10), True, id="a set left out"),
+    ],
+)
+def test_a_session_that_earned_the_next_weight_is_no_stall(
+    last: Sequence[int], fires: bool
+) -> None:
+    """3 x 8-10 at 60 kg, three full sessions of tens and a fourth: after 10, 10, 10 the
+    progression itself gives 62.50 (A27)."""
+    tens = (60.0, (10, 10, 10))
+    sessions = trained(BENCH, (MON, TUE, THU, SAT), tens, tens, tens, (60, last))
+    assert {row[0] for row in bench(sessions, 3, (8, 10))} == ({"stalled_lift"} if fires else set())
+
+
+def test_a_lift_past_its_range_gets_the_bigger_step_and_no_stall() -> None:
+    """13, 12, 12 three times at 60 kg in 3 x 8-10: not a set off and 57.50 kg, but 65 kg (A27)."""
+    strong = three(BENCH, *[(60, (13, 12, 12))] * 3)
+    assert bench(strong, 3, (8, 10)) == [("overperformance", "weight_changed", 0, 0, D(60), D(65))]
+
+
+FULL = (80.0, (6, 6, 5))  # 3 x 5-8 at 80 kg, 17 reps
+
+
+@pytest.mark.parametrize(
+    "sessions",
+    [
+        pytest.param(
+            trained(BENCH, (MON, TUE, THU, SAT), FULL, (80, (6, 6)), FULL, FULL),
+            id="a short session between them",
+        ),
+        # Four sets: over the three planned ones 6 + 6 + 5 = 17, as before.
+        pytest.param(three(BENCH, FULL, (80, (6, 6, 5, 5)), FULL), id="a set more in one"),
+        pytest.param(
+            trained(BENCH, (MON, TUE, THU, SAT), (82.5, (8, 8, 8)), FULL, FULL, FULL),
+            id="other numbers before them",
+        ),
+    ],
+)
+def test_three_full_sessions_stall_over_the_planned_sets(sessions: list[Session]) -> None:
+    """A full session has the planned sets at least, and is compared over them (A28)."""
+    assert {row[0] for row in bench(sessions, 3, (5, 8))} == {"stalled_lift"}
+
+
+@pytest.mark.parametrize(
+    "sessions",
+    [
+        pytest.param(three(BENCH, FULL, (80, (6, 6)), FULL), id="two full sessions and a short"),
+        # 9 + 9 = 18 in two sets, more than any full session.
+        pytest.param(three(BENCH, (80, (9, 9)), FULL, FULL), id="a short one first"),
+        pytest.param(
+            trained(BENCH, (MON, TUE, THU, SAT), FULL, (80, (7, 5)), FULL, FULL),
+            id="a better best set in a short one",
+        ),
+        pytest.param(
+            trained(BENCH, (MON, TUE, THU, SAT), FULL, (75, (6, 6)), FULL, FULL),
+            id="another load in a short one",
+        ),
+        # 6 + 5 + 5 = 16 with a fourth set of 5 beside it; then 17 in three sets.
+        pytest.param(three(BENCH, (80, (6, 5, 5, 5)), FULL, FULL), id="a set more at first"),
+    ],
+)
+def test_a_session_of_another_length_is_no_stall(sessions: list[Session]) -> None:
+    """Fewer than three full sessions, or a gain that the lengths of the sessions would hide
+    (A28)."""
+    assert bench(sessions, 3, (5, 8)) == []
+
+
+def test_the_reason_and_the_weight_are_the_full_sessions() -> None:
+    """A fourth session of one set of 5 is in neither: 80 x (1 + 6/30) = 96.00, for 11 reps
+    96 / (1 + 11/30) = 70.24, rounded down to 70.00. The 5 would give 93.33, 68.29 and 67.50. The
+    full sessions show all their sets."""
+    sessions = trained(
+        BENCH, (MON, TUE, THU, SAT), FULL, (80, (6, 6, 5, 4)), (80, (6, 5, 5)), (80, (5,))
+    )
+    made = review(program([ex(BENCH, 3, 5, 8, 60)]), sessions)
+    [reason] = reasons_of(made)
+    assert isinstance(reason, StalledLiftReason)
+    assert reason.reps == ((6, 6, 5), (6, 6, 5, 4), (6, 5, 5))
+    assert reason.to_kg == D(70)
+
+
+@pytest.mark.parametrize(
     ("reps", "lifted", "stored", "kg"),
     [
         # 60 x (1 + 12/30) = 84.00, for 15 reps 84 / 1.5 = 56.00 → 55.00. Uncapped, the set of 14
         # would give 88.00, 58.67 and 57.50.
         pytest.param((8, 12), (60, (14, 9, 8)), 40, "55", id="reps capped at 12"),
         # 80 x (1 + 9/30) = 104.00, for 8 reps 104 / (1 + 8/30) = 82.11 → 81.25: above 80.
-        pytest.param((5, 5), (80, (9, 5, 5)), 60, "80", id="never above the current load"),
+        pytest.param((3, 5), (80, (9, 4, 4)), 60, "80", id="never above the current load"),
         # As in the 5 x 5 above, 72.50: the stored weight, so one step lower (A1).
-        pytest.param((5, 5), (80, (5, 5, 5)), 72.5, "71.25", id="the stored start weight"),
+        pytest.param((3, 5), (80, (5, 4, 4)), 72.5, "71.25", id="the stored start weight"),
     ],
 )
 def test_the_weight_for_the_new_range(
@@ -595,12 +715,13 @@ def test_the_weight_for_the_new_range(
 
 
 def test_the_weight_comes_from_the_best_set_at_the_top_weight() -> None:
-    """80 kg for 5, then 60 kg for 12 twice: from the 80 kg, 72.50 as above. The back-off sets'
-    reps at 80 kg would give 112.00 and the full 80."""
+    """80 kg for 5, then 60 kg for 12 twice, in 3 x 4-6: from the 80 kg 93.33, for 9 reps
+    93.33 / (1 + 9/30) = 71.79, rounded down to 71.25. The back-off sets' reps at 80 kg would give
+    112.00 and the full 80."""
     backed_off = [
         session(on, sets(BENCH, 80, 5), sets(BENCH, 60, 12, 12)) for on in (MON, THU, SAT)
     ]
-    assert bench(backed_off, 3, (5, 5))[-1][-1] == D("72.5")
+    assert bench(backed_off, 3, (4, 6))[-1][-1] == D("71.25")
 
 
 def test_a_back_off_set_is_no_best_set() -> None:
@@ -610,12 +731,16 @@ def test_a_back_off_set_is_no_best_set() -> None:
         session(THU, sets(BENCH, 80, 5, 7), sets(BENCH, 60, 13)),
         session(SAT, sets(BENCH, 80, 5, 7), sets(BENCH, 60, 13)),
     ]
-    assert [row[0] for row in bench(sessions, 3, (5, 8))] == ["stalled_lift"] * 3
+    assert [row[0] for row in bench(sessions, 3, (5, 8))] == ["stalled_lift"] * 2
 
 
-def test_a_single_set_gets_the_range_and_the_weight() -> None:
-    rows = bench(three(BENCH, *[(80, (5,))] * 3), 1, (5, 5))
-    assert [row[1] for row in rows] == ["reps_changed", "weight_changed"]
+@pytest.mark.parametrize(("count", "fewer"), [(1, False), (3, False), (4, True)])
+def test_a_set_goes_only_from_more_than_three(count: int, fewer: bool) -> None:
+    """No rule gives the set of a stall back (A31)."""
+    rows = bench(three(BENCH, *[(80, (4,) * count)] * 3), count, (3, 5))
+    taken = [("stalled_lift", "sets_changed", 0, 0, count, count - 1)] if fewer else []
+    assert [row for row in rows if row[1] == "sets_changed"] == taken
+    assert [row[1] for row in rows][-2:] == ["reps_changed", "weight_changed"]
 
 
 TWELVE = (12, (12, 11, 10))  # 12 kg
@@ -656,12 +781,62 @@ def test_the_variation_is_the_first_of_the_library() -> None:
 @pytest.mark.parametrize(
     ("rep_max", "kind"),
     [
-        pytest.param(12, "sets_changed", id="12 rises to 15"),
+        pytest.param(12, "reps_changed", id="12 rises to 15"),
         pytest.param(13, "exercise_swapped", id="13 would be 16"),
     ],
 )
 def test_the_range_rises_to_fifteen_at_most(rep_max: int, kind: str) -> None:
     assert arms(ex(CURL, 3, 8, rep_max, 10))[0][1] == kind
+
+
+STRENGTH, HYPERTROPHY = ProgramGoal.STRENGTH, ProgramGoal.HYPERTROPHY
+
+
+@pytest.mark.parametrize(
+    ("goal", "reps", "after"),
+    [
+        # The generator's dose for a compound lift: 3-6 for strength, 8-12 for muscle.
+        pytest.param(STRENGTH, (3, 6), (6, 9), id="strength, 6 rises to 9"),
+        pytest.param(STRENGTH, (4, 7), None, id="strength, 7 would be 10"),
+        pytest.param(STRENGTH, (6, 9), None, id="strength, 9 would be 12"),
+        pytest.param(HYPERTROPHY, (6, 9), (9, 12), id="hypertrophy, 9 rises to 12"),
+    ],
+)
+def test_a_lift_stays_near_the_range_of_its_goal(
+    goal: ProgramGoal, reps: tuple[int, int], after: tuple[int, int] | None
+) -> None:
+    """At most 3 above the dose's maximum (A31); past it the lift is swapped, at the same dose."""
+    low = reps[0]
+    rows = bench(three(BENCH, *[(80, (low + 1, low, low))] * 3), 3, reps, goal=goal)
+    assert rows[:1] == [
+        ("stalled_lift", "exercise_swapped", 0, 0, BENCH, INCLINE)
+        if after is None
+        else ("stalled_lift", "reps_changed", 0, 0, reps, after)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("exercise_id", "reps", "after"),
+    [
+        # An accessory's dose for strength is 6-10: 3 above it is 13.
+        pytest.param(CURL, (6, 10), (9, 13), id="an accessory"),
+        pytest.param(CURL, (6, 11), None, id="an accessory, 11 would be 14"),
+        # A custom exercise without a movement pattern has no role, and so no dose.
+        pytest.param(100, (6, 12), (9, 15), id="no role"),
+    ],
+)
+def test_the_range_is_the_one_of_the_role(
+    exercise_id: int, reps: tuple[int, int], after: tuple[int, int] | None
+) -> None:
+    lifts = {**LIBRARY, 100: custom(100, Muscle.BICEPS)}
+    plan = program([ex(exercise_id, 3, *reps, 10)], goal=STRENGTH)
+    stalled = three(exercise_id, *[(12, (8, 7, 6))] * 3)
+    rows = [row for row in proposed(review(plan, stalled, lifts=lifts)) if row[0] == "stalled_lift"]
+    assert rows[:1] == [
+        ("stalled_lift", "exercise_swapped", 0, 0, CURL, HAMMER)
+        if after is None
+        else ("stalled_lift", "reps_changed", 0, 0, reps, after)
+    ]
 
 
 @pytest.mark.parametrize(
@@ -679,22 +854,31 @@ def test_without_a_variation_nothing_is_proposed(day: list[SnapshotExercise]) ->
     assert arms(*day) == []
 
 
+def test_a_variation_is_new_to_the_program() -> None:
+    """Dumbbell curls on one day, hammer curls on the other: they would swap with each other, again
+    and again (A30)."""
+    week = program([ex(CURL, 3, 10, 15, 10)], [ex(HAMMER, 3, 10, 15, 10)])
+    assert proposed(review(week, three(CURL, TWELVE, TWELVE, TWELVE))) == []
+
+
 def test_an_exercise_without_a_pattern_has_no_variation() -> None:
     """Two custom exercises of one muscle and equipment, neither with a movement pattern (A4)."""
     mine = {100: custom(100, Muscle.BICEPS), 101: custom(101, Muscle.BICEPS)}
     assert arms(ex(100, 3, 10, 15, 10), lifts={**LIBRARY, **mine}) == []
 
 
-def test_two_stalled_exercises_of_a_day_never_become_the_same() -> None:
+@pytest.mark.parametrize("together", [True, False], ids=["one day", "two days"])
+def test_two_stalled_exercises_never_become_the_same(together: bool) -> None:
     """The walking lunge and the Bulgarian split squat are dumbbell lunges, and the step-up is the
     one that is left: the first takes it, the second stays."""
     lunge, split, step_up = ID["walking-lunge"], ID["bulgarian-split-squat"], ID["step-up"]
-    day = program([ex(lunge, 3, 10, 15, 10), ex(split, 3, 10, 15, 10)])
+    planned = [ex(lunge, 3, 10, 15, 10), ex(split, 3, 10, 15, 10)]
+    week = program(planned) if together else program(*[[e] for e in planned])
     both = [
         session(on, sets(lunge, 12, 12, 11, 10), sets(split, 12, 12, 11, 10))
         for on in (MON, THU, SAT)
     ]
-    assert proposed(review(day, both)) == [
+    assert proposed(review(week, both)) == [
         ("stalled_lift", "exercise_swapped", 0, 0, lunge, step_up)
     ]
 

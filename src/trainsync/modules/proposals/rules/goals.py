@@ -116,7 +116,7 @@ def _strength_changes(review: Review) -> list[Decimal]:
         if review.lifts[exercise_id].role is not Role.COMPOUND:
             continue
         best = {False: Decimal(0), True: Decimal(0)}  # since the middle?
-        for exposure in of_exercise(review.sessions, exercise_id):
+        for exposure in of_exercise(review.finished, exercise_id):
             since = exposure.day > middle
             best[since] = max(best[since], exposure.e1rm or Decimal(0))
         if best[False] and best[True]:

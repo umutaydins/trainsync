@@ -2,13 +2,16 @@
 one less, on an accessory (P9.5, ADR 0045). Pure.
 
 A week trains each day of the program once, and a set counts for the exercise's primary muscle. The
-change is one set per muscle and review, so a muscle far off its bound takes several.
+change is one set per muscle and review, so a muscle far off its bound takes several. The rule
+looks at the program alone, which says the same every Sunday, so what the last three reviews said
+holds it back: the user's no, a volume cut, and a deload that is not over.
 """
 
 from collections import Counter
 from collections.abc import Sequence
 
 from trainsync.modules.proposals.changes import VolumeRebalanceReason
+from trainsync.modules.proposals.rules.past import balance_declined, sets_off
 from trainsync.modules.proposals.rules.values import Firing, Planned, Review, at_places
 from trainsync.modules.training.generator import Role
 from trainsync.modules.training.models import Muscle
@@ -40,12 +43,28 @@ def volume_rebalance(review: Review, fired: Sequence[Firing]) -> list[Firing]:
     found = []
     for muscle, count in weekly.items():
         own = [p for p in accessories if _muscle(review, p) is muscle]
-        if muscle in changed or not own or MIN_WEEKLY_SETS <= count <= MAX_WEEKLY_SETS:
+        if (
+            muscle in changed
+            or not own
+            or MIN_WEEKLY_SETS <= count <= MAX_WEEKLY_SETS
+            or _held_back(review, muscle, count)
+        ):
             continue
         firing = _one_set(review, muscle, count, own)
         if firing is not None:
             found.append(firing)
     return found
+
+
+def _held_back(review: Review, muscle: Muscle, weekly_sets: int) -> bool:
+    """By the user's no to a change of the muscle. A set more also by a volume cut, whatever became
+    of it, and by a deload at one of the muscle's places: `deload_end` gives that set back."""
+    if balance_declined(review, muscle):
+        return True
+    return weekly_sets < MIN_WEEKLY_SETS and (
+        review.answered("goal_volume_cut")
+        or any(sets_off(review, p) for p in review.planned if _muscle(review, p) is muscle)
+    )
 
 
 def _one_set(

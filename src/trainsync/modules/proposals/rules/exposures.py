@@ -1,10 +1,11 @@
 """The sessions of an exercise, as the rules judge them (P9.5, ADR 0045). Pure.
 
 An exposure is a workout with at least one working set of the exercise: no warm-up, one rep or
-more. The rules that answer one planned exercise look at the exposures of its own place in the
-program, and only at those since its rep range and start weight last changed: sets of 5 are no
-misses of a range of 8, a heavy and a light day of one lift are two histories, and an approved
-proposal, which changes the one or the other, is not made again from the same sessions.
+more. One still under way is none (`Review.finished`). The rules that answer one planned exercise
+look at the exposures of its own place in the program, and only at those since its rep range and
+start weight last changed: sets of 5 are no misses of a range of 8, a heavy and a light day of one
+lift are two histories, and an approved proposal, which changes the one or the other, is not made
+again from the same sessions.
 """
 
 from collections.abc import Sequence
@@ -65,7 +66,7 @@ def at_place(review: Review, planned: Planned) -> list[Exposure]:
     days = [p.address.day_index for p in review.planned if p.exercise.exercise_id == exercise_id]
     if days.count(day_index) > 1:
         return []
-    followed = [s for s in review.sessions if len(days) == 1 or s.day_index == day_index]
+    followed = [s for s in review.finished if len(days) == 1 or s.day_index == day_index]
     return of_exercise(followed, exercise_id)
 
 

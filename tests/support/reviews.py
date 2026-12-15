@@ -140,13 +140,20 @@ def sets(
     ]
 
 
-def session(on: date, *logged: Sequence[LoggedSet], day: int | None = 0, hour: int = 18) -> Session:
+def session(
+    on: date,
+    *logged: Sequence[LoggedSet],
+    day: int | None = 0,
+    hour: int = 18,
+    ended: bool = True,
+) -> Session:
     """A workout of that day, on a day of the program or on none."""
     return Session(
         started_at=at(on, hour),
         day=on,
         day_index=day,
         sets=tuple(entry for group in logged for entry in group),
+        ended=ended,
     )
 
 

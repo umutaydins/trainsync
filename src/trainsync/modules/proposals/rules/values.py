@@ -57,6 +57,7 @@ class Session:
     day: date
     day_index: int | None  # the day of the program it followed; None for any other workout
     sets: tuple[LoggedSet, ...]
+    ended: bool  # False while it runs, and for good when the user never ended it
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,6 +133,13 @@ class Review:
             for day_index, day in enumerate(self.content.days)
             for position, exercise in enumerate(day.exercises)
         ]
+
+    @property
+    def finished(self) -> list[Session]:
+        """The sessions without one still under way, a workout of the Sunday that has no end: with
+        half its sets logged it would read as a worse one. An earlier workout without an end
+        counts, its user forgot to end it."""
+        return [s for s in self.sessions if s.ended or s.day < self.review_date]
 
     def answered(self, rule: str) -> bool:
         """A proposal of the last three reviews held a firing of the rule, whatever became of it."""
