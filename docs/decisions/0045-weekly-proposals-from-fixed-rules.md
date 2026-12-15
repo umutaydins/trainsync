@@ -18,7 +18,8 @@ without the user. The plan and the lead's answers are in `docs/log/P9.5-brief.md
   `ProgramRepository.change`.
 - **One row per proposal** (`proposals`), owned by a user (ADR 0035): its program and the version
   it was computed against, the local Sunday it reviews, the changes, the reasons, the status, the
-  version it wrote and the user's note. At most one is pending per program.
+  version it wrote with the changes that went into it, and the user's note. At most one is pending
+  per program.
 - **Changes and reasons are typed.** A change is an entry of ADR 0043's diff vocabulary. The
   stored list is the diff between the program and the proposed content, in the diff's order, each
   entry with the reason it belongs to and whether it is minor. A reason is a rule id with its
