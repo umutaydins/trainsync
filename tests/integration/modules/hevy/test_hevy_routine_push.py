@@ -8,7 +8,7 @@ Hevy's answer and the commit of its result (R1)."""
 import uuid
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import httpx
@@ -63,7 +63,9 @@ from trainsync.modules.hevy.tasks import (
     schedule_hevy_routines,
 )
 from trainsync.modules.hevy.webhook import handle_webhook_event
-from trainsync.modules.training.models import Exercise, ProgramDay
+from trainsync.modules.training.models import ChangeSource, Exercise, ProgramDay, ProgramVersion
+from trainsync.modules.training.program_snapshot import ProgramSnapshot, snapshot_of
+from trainsync.modules.training.repository import ProgramRepository
 
 BENCH = "79D0BB3A"
 SQUAT = "D04AC939"
@@ -166,6 +168,68 @@ async def test_a_second_push_with_nothing_changed_makes_no_hevy_call(
     assert await fake_requests(fake_hevy_client) == before
     (line,) = [e for e in logs if e["event"] == "hevy_routines_pushed"]
     assert (line["created"], line["updated"], line["unchanged"]) == (0, 0, 2)
+
+
+async def test_an_approved_weight_is_sent_until_a_session_has_used_it(
+    app: FastAPI,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: TokenCipher,
+    fake_hevy: FakeHevyState,
+    push: Callable[[int], Run],
+    alice: Account,
+    bob: Account,
+) -> None:
+    """P9.5, ADR 0045: the routine's weight is the next-day suggestion's. Both users benched 80 kg
+    once; an engine's version takes alice's bench to 70, and her session at 70 ends it: 12 reps
+    in every set make the next one 72.5. bob's routine stays at 80."""
+    await connect_pushing(sessionmaker, cipher, alice, KEY_1)
+    await connect_pushing(sessionmaker, cipher, bob, KEY_2)
+    bench = (await exercise_ids(sessionmaker))["bench-press"]
+
+    def sent(number: int) -> set[float | None]:
+        (routine,) = ours(fake_hevy.account_number(number))[1]
+        return {s["weight_kg"] for s in routine.exercises[0]["sets"]}
+
+    async def train(api: httpx.AsyncClient, at: datetime, kg: float, reps: int) -> None:
+        workout = f"/v1/training/workouts/{uuid.uuid4()}"
+        started = await api.put(workout, json={"started_at": at.isoformat()})
+        assert started.status_code == 201, started.text
+        for index in range(3):
+            logged = {"exercise_id": bench, "set_index": index, "reps": reps, "weight_kg": kg}
+            answer = await api.put(
+                f"/v1/training/workouts/{started.json()['id']}/sets/{uuid.uuid4()}",
+                json={**logged, "completed_at": at.isoformat()},
+            )
+            assert answer.status_code == 201, answer.text
+
+    async with signed_in(app, alice) as mine, signed_in(app, bob) as theirs:
+        for api, user in ((mine, alice), (theirs, bob)):
+            day_ids = await active_program(api, sessionmaker, [("Upper A", ["bench-press"])])
+            await train(api, NOW - timedelta(days=3), 80, 10)
+            assert await push(user.id)() == "pushed"
+            if user == alice:
+                program_id = await program_of(sessionmaker, day_ids[0])
+        assert (sent(1), sent(2)) == ({80.0}, {80.0})
+
+        async with sessionmaker.begin() as session:
+            programs = ProgramRepository(session, alice.id)
+            tree = await programs.tree(program_id)
+            assert tree is not None
+            content = snapshot_of(tree.program, tree.days).model_dump()
+            content["days"][0]["exercises"][0]["start_weight_kg"] = 70
+            lighter = ProgramSnapshot.model_validate(content)
+            await programs.change(program_id, lighter, source=ChangeSource.ENGINE)
+            await session.execute(
+                update(ProgramVersion)
+                .where(ProgramVersion.program_id == program_id, ProgramVersion.version == 2)
+                .values(created_at=NOW)
+            )
+        assert (await push(alice.id)(), await push(bob.id)()) == ("pushed", "unchanged")
+        assert (sent(1), sent(2)) == ({70.0}, {80.0})
+
+        await train(mine, NOW + timedelta(days=1), 70, 12)
+        assert (await push(alice.id)(), await push(bob.id)()) == ("pushed", "unchanged")
+        assert (sent(1), sent(2)) == ({72.5}, {80.0})
 
 
 @pytest.mark.parametrize("when", ["before the run", "after the folder"])

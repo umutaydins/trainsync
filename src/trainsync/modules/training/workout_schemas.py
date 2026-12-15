@@ -14,6 +14,7 @@ from trainsync.modules.training.schemas import (
     EXERCISE_EXAMPLE,
     PR_EXAMPLE,
     SET_EXAMPLE,
+    START_WEIGHT_DESCRIPTION,
     ExerciseOut,
     Kg,
     RecordOut,
@@ -110,7 +111,9 @@ class LastPerformance(BaseModel):
 class SuggestionOut(BaseModel):
     """Next weight by double progression (ADR 0018). `start`: no history yet, `weight_kg` is
     the planned start weight (may be null); `increase`: every set hit `rep_max` last time;
-    `deload`: two sessions in a row below `rep_min` (-10 %); `hold`: same weight, more reps."""
+    `deload`: two sessions in a row below `rep_min` (-10 %); `hold`: same weight, more reps.
+    A start weight that a proposal changed is the `weight_kg` of the next session whatever the
+    history says, once (ADR 0045); `action` then says how it compares with the last weight."""
 
     action: Action
     weight_kg: Kg | None
@@ -135,7 +138,7 @@ class PlannedExercise(BaseModel):
     rep_min: int
     rep_max: int
     rest_seconds: int
-    start_weight_kg: Kg | None
+    start_weight_kg: Kg | None = Field(description=START_WEIGHT_DESCRIPTION)
     progression: ProgressionKind
     last_performance: LastPerformance | None
     suggestion: SuggestionOut

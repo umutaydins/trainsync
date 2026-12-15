@@ -28,6 +28,7 @@ from trainsync.modules.hevy.models import HevyWorkout
 from trainsync.modules.training.models import (
     Program,
     ProgramDay,
+    ProgramExercise,
     ProgramVersion,
     Workout,
     WorkoutSet,
@@ -435,6 +436,46 @@ class WorkoutRepository:
         """Per exercise, the working sets of the most recent other workout that logged it."""
         recent = await self.recent_performances(exercise_ids, 1, exclude_workout_id)
         return {exercise_id: sessions[0] for exercise_id, sessions in recent.items()}
+
+    async def last_trained(
+        self,
+        exercise_ids: Sequence[int],
+        *,
+        program_id: int,
+        program_day_id: int,
+        exclude_workout_id: int | None = None,
+    ) -> dict[int, datetime]:
+        """Per exercise, the start of the last other workout that trained it at its place in this
+        program day; an exercise without one is left out. Every workout with a working set of it
+        counts, one without a program day included, but not one on another day of the program that
+        plans the exercise too: that one trained the place there (ADR 0045)."""
+        elsewhere = (
+            select(ProgramExercise.id)
+            .join(ProgramDay, ProgramDay.id == ProgramExercise.program_day_id)
+            .where(
+                ProgramDay.id == Workout.program_day_id,
+                ProgramDay.id != program_day_id,
+                ProgramDay.program_id == program_id,
+                ProgramExercise.exercise_id == WorkoutSet.exercise_id,
+            )
+            .correlate(Workout, WorkoutSet)
+            .exists()
+        )
+        stmt = (
+            select(WorkoutSet.exercise_id, func.max(Workout.started_at))
+            .join(Workout, Workout.id == WorkoutSet.workout_id)
+            .where(
+                WorkoutSet.user_id == self._user_id,
+                WorkoutSet.exercise_id.in_(exercise_ids),
+                WorkoutSet.is_warmup.is_(False),
+                ~elsewhere,
+            )
+            .group_by(WorkoutSet.exercise_id)
+        )
+        if exclude_workout_id is not None:
+            stmt = stmt.where(WorkoutSet.workout_id != exclude_workout_id)
+        result = await self._session.execute(stmt)
+        return {exercise_id: started_at for exercise_id, started_at in result}
 
     async def recent_performances(
         self, exercise_ids: Sequence[int], sessions: int, exclude_workout_id: int | None = None

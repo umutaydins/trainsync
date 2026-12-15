@@ -5187,7 +5187,10 @@ export interface components {
             rest_seconds: number;
             /** Sets */
             sets: number;
-            /** Start Weight Kg */
+            /**
+             * Start Weight Kg
+             * @description The weight of the first session; null: none. One that a proposal changed is also the weight of the next session of this exercise on this day, once (ADR 0045)
+             */
             start_weight_kg: number | null;
             suggestion: components["schemas"]["SuggestionOut"];
         };
@@ -5288,7 +5291,10 @@ export interface components {
             rest_seconds: number;
             /** Sets */
             sets: number;
-            /** Start Weight Kg */
+            /**
+             * Start Weight Kg
+             * @description The weight of the first session; null: none. One that a proposal changed is also the weight of the next session of this exercise on this day, once (ADR 0045)
+             */
             start_weight_kg: number | null;
         };
         /**
@@ -7953,6 +7959,8 @@ export interface components {
          * @description Next weight by double progression (ADR 0018). `start`: no history yet, `weight_kg` is
          *     the planned start weight (may be null); `increase`: every set hit `rep_max` last time;
          *     `deload`: two sessions in a row below `rep_min` (-10 %); `hold`: same weight, more reps.
+         *     A start weight that a proposal changed is the `weight_kg` of the next session whatever the
+         *     history says, once (ADR 0045); `action` then says how it compares with the last weight.
          */
         SuggestionOut: {
             action: components["schemas"]["Action"];
@@ -8414,6 +8422,8 @@ export interface components {
         };
         /**
          * WeightChanged
+         * @description The start weight. One that a proposal changed is also the weight of the next session of
+         *     this exercise on this day, once (ADR 0045).
          * @example {
          *       "after": 90,
          *       "before": 100,

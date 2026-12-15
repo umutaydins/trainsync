@@ -276,6 +276,9 @@ class RestChanged(BaseModel):
 
 
 class WeightChanged(BaseModel):
+    """The start weight. One that a proposal changed is also the weight of the next session of
+    this exercise on this day, once (ADR 0045)."""
+
     model_config = _example(
         {
             "type": "weight_changed",

@@ -16,11 +16,11 @@ import httpx
 import pytest
 import respx
 from pydantic import SecretStr
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.conftest import make_settings
-from tests.support.accounts import OWNER_ID
+from tests.support.accounts import OWNER_ID, create_user
 from tests.support.linked import link_chat, outcome_of
 from tests.support.swears import swears
 from tests.support.telegram import BOT_TOKEN, BOT_URL, TELEGRAM, error, ok, sent_messages
@@ -42,7 +42,14 @@ from trainsync.modules.notifications.coach import (
     workout_started,
 )
 from trainsync.modules.notifications.models import Notification
-from trainsync.modules.training.models import Program, ProgramDay, ProgramExercise
+from trainsync.modules.training.models import (
+    ChangeSource,
+    Program,
+    ProgramDay,
+    ProgramExercise,
+    ProgramVersion,
+)
+from trainsync.modules.training.program_snapshot import ProgramSnapshot, snapshot_of
 from trainsync.modules.training.progression import Rules
 from trainsync.modules.training.repository import (
     ExerciseRepository,
@@ -115,12 +122,13 @@ async def program(
     start: time | None = time(18, 0),
     sets: int = 2,
     weight: str | None = "80",
+    user_id: int = OWNER_ID,
 ) -> tuple[int, int]:
     """An active 1-day program on `weekday` with bench press; (day id, exercise id)."""
     async with sessionmaker.begin() as session:
-        bench = await ExerciseRepository(session, OWNER_ID).by_slug("bench-press")
+        bench = await ExerciseRepository(session, user_id).by_slug("bench-press")
         assert bench is not None
-        repo = ProgramRepository(session, OWNER_ID)
+        repo = ProgramRepository(session, user_id)
         saved = await repo.add(
             Program(name="Push", goal="strength", days_per_week=1, weeks=4),
             [
@@ -279,10 +287,14 @@ async def test_disabled_without_telegram(
 
 
 async def start(
-    sessionmaker: async_sessionmaker[AsyncSession], at: datetime, day_id: int | None, cid: uuid.UUID
+    sessionmaker: async_sessionmaker[AsyncSession],
+    at: datetime,
+    day_id: int | None,
+    cid: uuid.UUID,
+    user_id: int = OWNER_ID,
 ) -> int:
     async with sessionmaker.begin() as session:
-        workout, _ = await WorkoutRepository(session, OWNER_ID).start(cid, at, day_id)
+        workout, _ = await WorkoutRepository(session, user_id).start(cid, at, day_id)
         return workout.id
 
 
@@ -294,9 +306,10 @@ async def log(
     reps: int,
     weight: str,
     at: datetime,
+    user_id: int = OWNER_ID,
 ) -> int:
     async with sessionmaker.begin() as session:
-        result = await WorkoutRepository(session, OWNER_ID).put_set(
+        result = await WorkoutRepository(session, user_id).put_set(
             workout_id, uuid.uuid4(), SetValues(exercise_id, index, reps, Decimal(weight), at)
         )
         assert result is not None
@@ -357,6 +370,50 @@ async def test_a_complete_workout_gets_the_good_verdict_and_no_rest_after_the_la
         await WorkoutRepository(session, OWNER_ID).finish(workout, clock.now)
     assert await workout_finished(deps, workout) == "sent"
     assert texts(send)[-1].endswith(MSG(Key.COACH_DONE_GOOD))
+
+
+async def test_the_target_is_the_weight_an_approved_proposal_set(
+    coach: tuple[CoachDeps, respx.Route],
+    clock: Clock,
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    """P9.5, ADR 0045: two users benched 100 kg last week, and an engine's version of yesterday
+    takes the owner's bench to 90. A set of 90 kg is then on target for the owner, in the session
+    that uses the weight, and under the other user's 100."""
+    deps, send = coach
+    other = (await create_user(sessionmaker, "other@example.com", timezone=ZONE.key)).id
+    await link_chat(sessionmaker, CHAT + 1, other)
+    logged = {}
+    for user_id in (OWNER_ID, other):
+        day_id, bench = await program(sessionmaker, sets=3, user_id=user_id)
+        week_ago = clock.now - timedelta(days=7)
+        earlier = await start(sessionmaker, week_ago, day_id, uuid.uuid4(), user_id)
+        await log(sessionmaker, earlier, bench, 1, 5, "100", week_ago, user_id)
+        today = await start(sessionmaker, clock.now, day_id, uuid.uuid4(), user_id)
+        logged[user_id] = await log(sessionmaker, today, bench, 1, 5, "90", clock.now, user_id)
+    async with sessionmaker.begin() as session:
+        repo = ProgramRepository(session, OWNER_ID)
+        active = await repo.active()
+        assert active is not None
+        tree = await repo.tree(active.id)
+        assert tree is not None
+        content = snapshot_of(tree.program, tree.days).model_dump()
+        content["days"][0]["exercises"][0]["start_weight_kg"] = Decimal(90)
+        lighter = ProgramSnapshot.model_validate(content)
+        await repo.change(active.id, lighter, source=ChangeSource.ENGINE)
+        await session.execute(
+            update(ProgramVersion)
+            .where(ProgramVersion.program_id == active.id, ProgramVersion.version == 2)
+            .values(created_at=clock.now - timedelta(days=1))
+        )
+
+    assert await set_logged(deps, logged[OWNER_ID], None) == "ok"
+    assert await set_logged(deps, logged[other], None) == "sent"
+    (message,) = sent_messages(send)
+    assert message["chat_id"] == CHAT + 1
+    assert message["text"] == MSG(
+        Key.COACH_UNDER_TARGET, exercise="Bench Press", done="90 kg x 5", target="100 kg x 5"
+    )
 
 
 async def test_check_in_workouts_get_no_live_messages(

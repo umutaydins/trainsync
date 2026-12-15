@@ -6445,6 +6445,7 @@
                 "type": "null"
               }
             ],
+            "description": "The weight of the first session; null: none. One that a proposal changed is also the weight of the next session of this exercise on this day, once (ADR 0045)",
             "title": "Start Weight Kg"
           },
           "suggestion": {
@@ -6677,6 +6678,7 @@
                 "type": "null"
               }
             ],
+            "description": "The weight of the first session; null: none. One that a proposal changed is also the weight of the next session of this exercise on this day, once (ADR 0045)",
             "title": "Start Weight Kg"
           }
         },
@@ -11268,7 +11270,7 @@
         "type": "object"
       },
       "SuggestionOut": {
-        "description": "Next weight by double progression (ADR 0018). `start`: no history yet, `weight_kg` is\nthe planned start weight (may be null); `increase`: every set hit `rep_max` last time;\n`deload`: two sessions in a row below `rep_min` (-10 %); `hold`: same weight, more reps.",
+        "description": "Next weight by double progression (ADR 0018). `start`: no history yet, `weight_kg` is\nthe planned start weight (may be null); `increase`: every set hit `rep_max` last time;\n`deload`: two sessions in a row below `rep_min` (-10 %); `hold`: same weight, more reps.\nA start weight that a proposal changed is the `weight_kg` of the next session whatever the\nhistory says, once (ADR 0045); `action` then says how it compares with the last weight.",
         "properties": {
           "action": {
             "$ref": "#/components/schemas/Action"
@@ -12050,6 +12052,7 @@
         "type": "object"
       },
       "WeightChanged": {
+        "description": "The start weight. One that a proposal changed is also the weight of the next session of\nthis exercise on this day, once (ADR 0045).",
         "examples": [
           {
             "after": 90.0,

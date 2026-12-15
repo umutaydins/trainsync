@@ -1,13 +1,18 @@
 """Build a workout's read model: summary fields, the planned exercises with last performance and
-the next-weight suggestion, the sets and the records they beat."""
+the next-weight suggestion, the sets and the records they beat.
+
+Every reader of a suggestion takes it from `planned_exercises`: the workout and next-day answers
+(with the bot and the web behind them), the coach and the routine push."""
 
 from collections.abc import Sequence
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from trainsync.core.settings import Settings
+from trainsync.modules.training.engine_weights import PROPOSING, Place, engine_weights, places
 from trainsync.modules.training.math import detect_prs, volume
 from trainsync.modules.training.models import LOWER_BODY, Workout, WorkoutSet, WorkoutSource
 from trainsync.modules.training.models import Progression as ProgressionKind
@@ -86,6 +91,9 @@ async def planned_exercises(
     recent = await WorkoutRepository(session, user_id).recent_performances(
         ids, SUGGESTION_SESSIONS, exclude_workout_id=workout.id
     )
+    weights = await _engine_weights(
+        session, user_id, workout.program_day_id, list(recent), exclude_workout_id=workout.id
+    )
     last = {exercise_id: sessions[0] for exercise_id, sessions in recent.items()}
     started = await _started_at(session, user_id, {sets[0].workout_id for sets in last.values()})
     return [
@@ -107,12 +115,38 @@ async def planned_exercises(
                     lower_body=exercises[p.exercise_id].primary_muscle in LOWER_BODY,
                     start_weight_kg=p.start_weight_kg,
                     auto=p.progression == ProgressionKind.DOUBLE,
+                    planned_kg=weights.get(place),
                     rules=rules,
                 )
             ),
         )
-        for p in planned
+        for p, place in zip(planned, places(ids), strict=True)
     ]
+
+
+async def _engine_weights(
+    session: AsyncSession,
+    user_id: int,
+    program_day_id: int,
+    exercise_ids: Sequence[int],
+    exclude_workout_id: int | None,
+) -> dict[Place, Decimal]:
+    """The day's places that wait for a weight an approved proposal set (ADR 0045), of these
+    exercises: those with a history, since the start weight stands for any other. One query when
+    the program has no such version."""
+    programs = ProgramRepository(session, user_id)
+    changed = await programs.changed_by(program_day_id, PROPOSING) if exercise_ids else None
+    if changed is None:
+        return {}
+    trained = await WorkoutRepository(session, user_id).last_trained(
+        exercise_ids,
+        program_id=changed.program_id,
+        program_day_id=program_day_id,
+        exclude_workout_id=exclude_workout_id,
+    )
+    since = min(trained.get(i, changed.first_change) for i in exercise_ids)
+    versions = await programs.versions_since(changed.program_id, since)
+    return engine_weights(versions, changed.day_index, trained)
 
 
 async def _started_at(
