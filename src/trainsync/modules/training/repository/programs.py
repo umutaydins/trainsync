@@ -58,6 +58,17 @@ class ProgramRepository:
             select(Program).where(Program.id == program_id, Program.user_id == self._user_id)
         )
 
+    async def locked(self, program_id: int) -> Program | None:
+        """The user's program as it is now, its row locked until the transaction ends. `change`
+        takes this lock itself; a caller that makes the new content from the current one (an
+        approval, P9.5) takes it before it reads."""
+        return await self._session.scalar(
+            select(Program)
+            .where(Program.id == program_id, Program.user_id == self._user_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+
     async def all(self) -> list[Program]:
         stmt = (
             select(Program)
@@ -179,12 +190,7 @@ class ProgramRepository:
         version numbered `current_version + 1` records the content, its source, its reason and,
         for a revert, the number it restored. A content without days that differs from the
         current one raises `ProgramWithoutDaysError` before anything is written."""
-        program = await self._session.scalar(
-            select(Program)
-            .where(Program.id == program_id, Program.user_id == self._user_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
+        program = await self.locked(program_id)
         if program is None:
             return None
         days = await self._days(program_id)

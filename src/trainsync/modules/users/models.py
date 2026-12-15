@@ -43,6 +43,8 @@ class UserSettings(Base):
     checkin_enabled: Mapped[bool | None] = mapped_column(Boolean)
     # Weekly and monthly progress digests (P8.11).
     stats_digest_enabled: Mapped[bool | None] = mapped_column(Boolean)
+    # The weekly review applies its minor changes without asking (P9.5, ADR 0045).
+    auto_apply_minor: Mapped[bool | None] = mapped_column(Boolean)
     checkin_time: Mapped[time | None] = mapped_column(Time)
     checkin_reminder_minutes: Mapped[int | None] = mapped_column(Integer)
     quiet_hours: Mapped[str | None] = mapped_column(String(11))

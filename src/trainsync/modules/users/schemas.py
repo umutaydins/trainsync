@@ -21,6 +21,7 @@ SETTINGS_EXAMPLE: dict[str, Any] = {
     "lang": "en",
     "checkin_enabled": True,
     "stats_digest_enabled": True,
+    "auto_apply_minor": False,
     "checkin_time": "21:00:00",
     "checkin_reminder_minutes": 90,
     "quiet_hours": "23:00-07:00",
@@ -46,6 +47,13 @@ class SettingsOut(BaseModel):
     lang: BotLang
     checkin_enabled: bool
     stats_digest_enabled: bool = Field(description="Weekly (Monday) and monthly (1st) digests")
+    # A factory, not a default: the generated web types keep it optional.
+    auto_apply_minor: bool = Field(
+        default_factory=lambda: False,
+        description="The weekly review of your program applies the changes of a reason without "
+        "asking when every one of them is minor (a rest, or a weight within 5 % of the working "
+        "weight); everything else waits for your approval (`/v1/proposals`, ADR 0045)",
+    )
     checkin_time: time
     checkin_reminder_minutes: int
     quiet_hours: str
@@ -65,6 +73,7 @@ class SettingsOut(BaseModel):
             lang=values.lang,
             checkin_enabled=values.checkin_enabled,
             stats_digest_enabled=values.stats_digest_enabled,
+            auto_apply_minor=values.auto_apply_minor,
             checkin_time=values.checkin_time,
             checkin_reminder_minutes=values.checkin_reminder_minutes,
             quiet_hours=values.quiet_hours,
@@ -90,6 +99,7 @@ class SettingsPatch(BaseModel):
     lang: BotLang | None = None
     checkin_enabled: bool | None = None
     stats_digest_enabled: bool | None = None
+    auto_apply_minor: bool | None = None
     checkin_time: time | None = None
     checkin_reminder_minutes: Annotated[int, Field(ge=0, le=720)] | None = None
     quiet_hours: str | None = Field(default=None, examples=["22:30-06:30"])

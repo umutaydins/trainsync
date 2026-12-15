@@ -83,6 +83,9 @@ def test_the_spec_has_writes_and_reads() -> None:
         ("GET", "/v1/training/programs/1/versions"),
         ("GET", "/v1/training/programs/1/diff"),
     } <= set(READS)
+    # P9.5: deciding a proposal is a write; the proposals are reads.
+    assert {("POST", "/v1/proposals/1/approve"), ("POST", "/v1/proposals/1/reject")} <= set(WRITES)
+    assert {("GET", "/v1/proposals"), ("GET", "/v1/proposals/1")} <= set(READS)
 
 
 async def _client(demo: bool) -> AsyncIterator[httpx.AsyncClient]:

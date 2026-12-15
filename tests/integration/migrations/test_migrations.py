@@ -51,6 +51,7 @@ TABLES = {
     "hevy_exercise_links",
     "hevy_workouts",
     "hevy_routines",  # P9.17
+    "proposals",  # P9.5
 }
 
 

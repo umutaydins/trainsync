@@ -12,6 +12,7 @@ from trainsync.modules.checkin import models as checkin
 from trainsync.modules.hevy import models as hevy
 from trainsync.modules.notifications import models as notifications
 from trainsync.modules.nutrition import models as nutrition
+from trainsync.modules.proposals import models as proposals
 from trainsync.modules.stats import models as stats
 from trainsync.modules.strava import models as strava
 from trainsync.modules.sync import models as sync
@@ -27,6 +28,7 @@ MODEL_MODULES = (
     hevy,
     notifications,
     nutrition,
+    proposals,
     stats,
     strava,
     sync,

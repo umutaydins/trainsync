@@ -385,6 +385,12 @@ class Settings(BaseSettings):
     # Local time of the digests (each user's zone; quiet hours postpone them).
     stats_digest_time: time = time(9, 0)
 
+    # ---- Adaptive training engine (P9.5, ADR 0045)
+    # The default of each user's `auto_apply_minor` (null = this): the weekly review applies the
+    # changes of a reason without waiting for the user when every one of them is minor (a rest, a
+    # weight within 5 % of the working weight). Everything else waits for the user's approval.
+    auto_apply_minor: bool = False
+
     @field_validator("coach_messages_enabled", "stats_digest_enabled", mode="before")
     @classmethod
     def _empty_coach_bool_as_none(cls, value: object) -> object:

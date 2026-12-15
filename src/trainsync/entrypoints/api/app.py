@@ -40,6 +40,7 @@ from trainsync.modules.checkin import router as checkins
 from trainsync.modules.hevy import router as hevy
 from trainsync.modules.hevy import webhook_router as hevy_webhooks
 from trainsync.modules.nutrition import router as nutrition
+from trainsync.modules.proposals import router as proposals
 from trainsync.modules.stats import goal_router as goals
 from trainsync.modules.stats import router as stats
 from trainsync.modules.strava import router as auth
@@ -118,6 +119,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(checkins.router)
     app.include_router(body.router)
     app.include_router(goals.router)
+    app.include_router(proposals.router)
     _document_validation_errors(app)
 
     @app.get("/metrics", include_in_schema=False)

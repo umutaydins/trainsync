@@ -24,6 +24,7 @@ from tests.support.factories import create_athlete, strava_activity
 from tests.support.hevy_connections import connect_hevy, connection_of, key_of
 from tests.support.hevy_links import link_template, links_of
 from tests.support.hevy_workouts import hevy_workout_json, store_hevy_workout
+from tests.support.proposals import add_proposal, sets_change, volume_reason
 from trainsync.core.crypto import TokenCipher
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.api.app import create_app
@@ -76,6 +77,7 @@ class Owned:
     session_id: int
     measurement_id: int
     goal_id: int  # an `e1rm` goal on A's own exercise
+    proposal_id: int  # pending, for A's active program
 
 
 @pytest.fixture
@@ -191,6 +193,15 @@ async def _create_everything(
         hevy_workout_json("6a5b4c3d-0000-4000-8000-00000000000a", template_id=HEVY_TEMPLATE),
         skipped={"untracked": 1},
     )
+    # P9.5: one more set of the bench press, proposed for the program's version 2.
+    proposal_id = await add_proposal(
+        sessionmaker,
+        alice.id,
+        program["id"],
+        [sets_change(bench_id, 3, 4)],
+        [volume_reason()],
+        base_version=2,
+    )
     sessions = await _ok(await api.get("/v1/me/sessions"))
     return Owned(
         program_id=program["id"],
@@ -205,6 +216,7 @@ async def _create_everything(
         session_id=sessions["items"][0]["id"],
         measurement_id=measurement["id"],
         goal_id=goal["id"],
+        proposal_id=proposal_id,
     )
 
 
@@ -224,6 +236,7 @@ def _path_values(owned: Owned, method: str, path: str) -> dict[str, object]:
         "template_id": HEVY_TEMPLATE,
         "measurement_id": owned.measurement_id,
         "goal_id": owned.goal_id,
+        "proposal_id": owned.proposal_id,
     }
 
 
@@ -258,6 +271,8 @@ def _body(method: str, path: str, owned: Owned) -> dict[str, Any] | None:
         return {"active": False}
     if path == "/v1/training/programs/{program_id}/revert":  # A's version 1 exists (P9.4)
         return {"version": 1}
+    if path == "/v1/proposals/{proposal_id}/reject":  # P9.5; approve takes the empty body below
+        return {"note": "x"}
     return {"name": "stolen"} if method == "PATCH" else {}
 
 
@@ -331,6 +346,12 @@ async def test_user_b_gets_404_on_every_one_of_user_a_s_ids(
             60.0,
             True,
         )
+        # P9.5: B could neither approve nor reject A's proposal.
+        proposal = await _ok(await as_alice.get(f"/v1/proposals/{owned.proposal_id}"))
+        assert (proposal["status"], proposal["stale"], proposal["note"]) == ("pending", False, None)
+        assert [c["change"] for c in proposal["changes"]] == [
+            sets_change(owned.bench_id, 3, 4)["change"]
+        ]
     link = (await links_of(sessionmaker, alice.id))[HEVY_TEMPLATE]
     assert (link["origin"], link["exercise_id"]) == ("builtin", owned.bench_id)
 
@@ -354,6 +375,7 @@ async def test_lists_never_show_another_user_s_rows(
             "/v1/checkins": "items",
             "/v1/body/measurements": "items",  # P9.1
             "/v1/goals": "items",  # P9.1
+            "/v1/proposals": "items",  # P9.5
         }
         for path, key in empty_lists.items():
             params = {"from": "2026-10-01", "to": "2026-10-31"} if "checkins" in path else None

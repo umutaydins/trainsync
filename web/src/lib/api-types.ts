@@ -980,6 +980,83 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List proposals
+         * @description Your proposals, newest first, keyset-paginated by id: pass `next_before` back as `before`. A proposal holds typed changes to a program (ADR 0043) and the reasons for them; nothing changes until you approve it, except minor changes while `auto_apply_minor` of `/v1/me/settings` is on (ADR 0045).
+         */
+        get: operations["list_proposals_v1_proposals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/proposals/{proposal_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a proposal */
+        get: operations["get_proposal_v1_proposals__proposal_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/proposals/{proposal_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a proposal
+         * @description Applies every change, or the ones `changes` names, as one new version of the program with `change_source` `engine` and the rules' ids as its reason. The changes of a reason with `atomic` are applied together or not at all. A proposal is decided once, and not any more once the program has changed since it was made.
+         */
+        post: operations["approve_proposal_v1_proposals__proposal_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/proposals/{proposal_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject a proposal
+         * @description Changes nothing in the program. The body, and the note in it, are optional.
+         */
+        post: operations["reject_proposal_v1_proposals__proposal_id__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/stats/heatmap": {
         parameters: {
             query?: never;
@@ -1847,6 +1924,33 @@ export interface components {
             set_ratio: number | null;
         };
         /**
+         * AdherenceWeek
+         * @description One ISO week of the adherence (ADR 0020), as the review counted it (ADR 0045).
+         * @example {
+         *       "done": 1,
+         *       "planned": 4,
+         *       "week_start": "2026-12-07"
+         *     }
+         */
+        AdherenceWeek: {
+            /**
+             * Done
+             * @description Trained days, at most `planned`: days with a check-in `done` or `partial`, or with a logged workout
+             */
+            done: number;
+            /**
+             * Planned
+             * @description Planned days, without the sick and injured ones
+             */
+            planned: number;
+            /**
+             * Week Start
+             * Format: date
+             * @description Its Monday
+             */
+            week_start: string;
+        };
+        /**
          * AdminUserList
          * @example {
          *       "items": [
@@ -1881,6 +1985,22 @@ export interface components {
             /** Id */
             id: number;
             role: components["schemas"]["UserRole"];
+        };
+        /**
+         * ApproveIn
+         * @example {
+         *       "changes": [
+         *         0,
+         *         2
+         *       ]
+         *     }
+         */
+        ApproveIn: {
+            /**
+             * Changes
+             * @description The `index` of each change to apply, none twice; null or left out: all of them. The changes of a reason with `atomic` go together
+             */
+            changes?: number[] | null;
         };
         /** AthleteSync */
         AthleteSync: {
@@ -2047,6 +2167,7 @@ export interface components {
          *       "display_name": "Runner",
          *       "role": "user",
          *       "settings": {
+         *         "auto_apply_minor": false,
          *         "checkin_enabled": true,
          *         "checkin_reminder_minutes": 90,
          *         "checkin_time": "21:00:00",
@@ -2705,6 +2826,122 @@ export interface components {
         DeleteAccountIn: {
             /** Password */
             password: string;
+        };
+        /**
+         * DeloadEndReason
+         * @description A deload was trained and its sets are still off: they come back.
+         * @example {
+         *       "atomic": false,
+         *       "exercise_id": 1,
+         *       "proposal_id": 9,
+         *       "rule": "deload_end"
+         *     }
+         */
+        DeloadEndReason: {
+            /**
+             * Atomic
+             * @description Its changes can only be approved together: true for `low_adherence`
+             */
+            atomic: boolean;
+            /**
+             * Exercise Id
+             * @description The planned exercise it judged
+             */
+            exercise_id: number;
+            /**
+             * Proposal Id
+             * @description The proposal that held the deload
+             */
+            proposal_id: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            rule: "deload_end";
+        };
+        /**
+         * DeloadReason
+         * @description Two sessions that got harder (the e1RM fell at a high RPE), or that both had a working set
+         *     below the planned minimum of reps.
+         * @example {
+         *       "atomic": false,
+         *       "average_rpe": 9.5,
+         *       "e1rm_kg": [
+         *         116.67,
+         *         113.33
+         *       ],
+         *       "exercise_id": 1,
+         *       "from_kg": 100,
+         *       "rep_min": 3,
+         *       "reps": [
+         *         [
+         *           5,
+         *           5,
+         *           5
+         *         ],
+         *         [
+         *           4,
+         *           4,
+         *           4
+         *         ]
+         *       ],
+         *       "rule": "deload",
+         *       "to_kg": 90,
+         *       "trigger": "rpe"
+         *     }
+         */
+        DeloadReason: {
+            /**
+             * Atomic
+             * @description Its changes can only be approved together: true for `low_adherence`
+             */
+            atomic: boolean;
+            /**
+             * Average Rpe
+             * @description Over the two sessions' sets that carry one; null when none does
+             */
+            average_rpe?: number | null;
+            /**
+             * E1Rm Kg
+             * @description The best e1RM of the two sessions, the earlier one first; null when one of them has none
+             */
+            e1rm_kg?: number[] | null;
+            /**
+             * Exercise Id
+             * @description The planned exercise it judged
+             */
+            exercise_id: number;
+            /**
+             * From Kg
+             * @description The weight of the later session
+             */
+            from_kg: number;
+            /**
+             * Rep Min
+             * @description The planned minimum of reps
+             */
+            rep_min: number;
+            /**
+             * Reps
+             * @description The reps of the working sets of the two sessions, the earlier one first
+             */
+            reps: number[][];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            rule: "deload";
+            /**
+             * To Kg
+             * @description The lighter weight proposed; null when none above 0 is left
+             */
+            to_kg?: number | null;
+            /**
+             * Trigger
+             * @description `rpe`: the e1RM fell while the average RPE was 9 or more; `missed_rep_min`: both sessions had a working set below the planned minimum of reps
+             * @enum {string}
+             */
+            trigger: "rpe" | "missed_rep_min";
         };
         /** EffortOut */
         EffortOut: {
@@ -3593,6 +3830,50 @@ export interface components {
          */
         GoalStatus: "ok" | "achieved" | "insufficient_data";
         /**
+         * GoalVolumeCutReason
+         * @description Strength fell fast while the user's goal is a lower weight.
+         * @example {
+         *       "atomic": false,
+         *       "goal_id": 7,
+         *       "rule": "goal_volume_cut",
+         *       "strength_change_pct": -5.9,
+         *       "target_kg": 75,
+         *       "trend_kg": 80
+         *     }
+         */
+        GoalVolumeCutReason: {
+            /**
+             * Atomic
+             * @description Its changes can only be approved together: true for `low_adherence`
+             */
+            atomic: boolean;
+            /**
+             * Goal Id
+             * @description The active `weight` goal
+             */
+            goal_id: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            rule: "goal_volume_cut";
+            /**
+             * Strength Change Pct
+             * @description The median change of the compound lifts' best e1RM from the first two of the last four weeks to the other two, in percent
+             */
+            strength_change_pct: number;
+            /**
+             * Target Kg
+             * @description The goal's target
+             */
+            target_kg: number;
+            /**
+             * Trend Kg
+             * @description The trend weight on the day of the review
+             */
+            trend_kg: number;
+        };
+        /**
          * HTTPValidationError
          * @example {
          *       "detail": [
@@ -4417,6 +4698,56 @@ export interface components {
             password: string;
         };
         /**
+         * LowAdherenceReason
+         * @description Fewer than 60 % of the planned days trained in each of the last two weeks.
+         * @example {
+         *       "action": "fewer_days",
+         *       "atomic": true,
+         *       "days_per_week": 4,
+         *       "rule": "low_adherence",
+         *       "weeks": [
+         *         {
+         *           "done": 2,
+         *           "planned": 4,
+         *           "week_start": "2026-11-30"
+         *         },
+         *         {
+         *           "done": 1,
+         *           "planned": 4,
+         *           "week_start": "2026-12-07"
+         *         }
+         *       ]
+         *     }
+         */
+        LowAdherenceReason: {
+            /**
+             * Action
+             * @description `fewer_days`: the program made again with one day less; `shorter_sessions`: the same days with less in each
+             * @enum {string}
+             */
+            action: "fewer_days" | "shorter_sessions";
+            /**
+             * Atomic
+             * @description Its changes can only be approved together: true for `low_adherence`
+             */
+            atomic: boolean;
+            /**
+             * Days Per Week
+             * @description The program's days per week at the review
+             */
+            days_per_week: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            rule: "low_adherence";
+            /**
+             * Weeks
+             * @description The two weeks, the earlier one first
+             */
+            weeks: components["schemas"]["AdherenceWeek"][];
+        };
+        /**
          * MeOut
          * @example {
          *       "created_at": "2026-10-19T08:00:00Z",
@@ -4710,6 +5041,67 @@ export interface components {
             logging_rate: components["schemas"]["Change"];
             /** Sugar Limit G */
             sugar_limit_g: number;
+        };
+        /**
+         * OverperformanceReason
+         * @description Two sessions in which every working set went at least two reps past the planned maximum.
+         * @example {
+         *       "atomic": false,
+         *       "exercise_id": 32,
+         *       "from_kg": 100,
+         *       "rep_max": 10,
+         *       "reps": [
+         *         [
+         *           12,
+         *           12,
+         *           12
+         *         ],
+         *         [
+         *           13,
+         *           12,
+         *           12
+         *         ]
+         *       ],
+         *       "rule": "overperformance",
+         *       "to_kg": 105
+         *     }
+         */
+        OverperformanceReason: {
+            /**
+             * Atomic
+             * @description Its changes can only be approved together: true for `low_adherence`
+             */
+            atomic: boolean;
+            /**
+             * Exercise Id
+             * @description The planned exercise it judged
+             */
+            exercise_id: number;
+            /**
+             * From Kg
+             * @description The weight of the later session
+             */
+            from_kg: number;
+            /**
+             * Rep Max
+             * @description The planned maximum of reps
+             */
+            rep_max: number;
+            /**
+             * Reps
+             * @description The reps of the working sets of the two sessions, the earlier one first
+             */
+            reps: number[][];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            rule: "overperformance";
+            /**
+             * To Kg
+             * @description The heavier weight proposed
+             */
+            to_kg: number;
         };
         /**
          * PasswordChangeIn
@@ -5561,7 +5953,7 @@ export interface components {
          *     }
          */
         ProgramVersionOut: {
-            /** @description Who made it: `user` (created, edited or reverted the program). `engine` and `llm` are kept for approved proposals of the adaptive engine and of the assistant, which nothing makes yet */
+            /** @description Who made it: `user` (created, edited or reverted the program) or `engine` (a proposal of the weekly review, approved or applied as minor; `reason` then holds the ids of its rules, ADR 0045). `llm` is kept for approved proposals of the assistant, which nothing makes yet */
             change_source: components["schemas"]["ChangeSource"];
             /**
              * Created At
@@ -5600,7 +5992,7 @@ export interface components {
          *         {
          *           "change_source": "engine",
          *           "created_at": "2026-12-06T19:00:00Z",
-         *           "reason": "Bench press stalled for three sessions",
+         *           "reason": "stalled_lift",
          *           "version": 3
          *         }
          *       ],
@@ -5663,6 +6055,502 @@ export interface components {
              * @enum {string}
              */
             type: "progression_changed";
+        };
+        /**
+         * ProposalKind
+         * @description What a proposal changes.
+         * @enum {string}
+         */
+        ProposalKind: "program" | "nutrition";
+        /**
+         * ProposalOut
+         * @example {
+         *       "base_version": 4,
+         *       "changes": [
+         *         {
+         *           "applied": false,
+         *           "change": {
+         *             "after": 4,
+         *             "before": 5,
+         *             "day_index": 0,
+         *             "exercise_id": 20,
+         *             "position": 0,
+         *             "type": "sets_changed"
+         *           },
+         *           "index": 0,
+         *           "minor": false,
+         *           "reason": 0
+         *         },
+         *         {
+         *           "applied": false,
+         *           "change": {
+         *             "after": {
+         *               "rep_max": 8,
+         *               "rep_min": 8
+         *             },
+         *             "before": {
+         *               "rep_max": 5,
+         *               "rep_min": 5
+         *             },
+         *             "day_index": 0,
+         *             "exercise_id": 20,
+         *             "position": 0,
+         *             "type": "reps_changed"
+         *           },
+         *           "index": 1,
+         *           "minor": false,
+         *           "reason": 0
+         *         },
+         *         {
+         *           "applied": false,
+         *           "change": {
+         *             "after": 72.5,
+         *             "before": 60,
+         *             "day_index": 0,
+         *             "exercise_id": 20,
+         *             "position": 0,
+         *             "type": "weight_changed"
+         *           },
+         *           "index": 2,
+         *           "minor": false,
+         *           "reason": 0
+         *         }
+         *       ],
+         *       "created_at": "2026-12-13T17:37:05Z",
+         *       "exercises": [
+         *         {
+         *           "equipment": "barbell",
+         *           "id": 20,
+         *           "is_custom": false,
+         *           "movement_pattern": "horizontal_push",
+         *           "name": "Bench Press",
+         *           "primary_muscle": "chest",
+         *           "secondary_muscles": [
+         *             "triceps",
+         *             "shoulders"
+         *           ],
+         *           "slug": "bench-press"
+         *         }
+         *       ],
+         *       "id": 12,
+         *       "kind": "program",
+         *       "program_id": 3,
+         *       "reasons": [
+         *         {
+         *           "action": "reps",
+         *           "atomic": false,
+         *           "exercise_id": 20,
+         *           "reps": [
+         *             [
+         *               5,
+         *               5,
+         *               5,
+         *               5,
+         *               5
+         *             ],
+         *             [
+         *               5,
+         *               5,
+         *               5,
+         *               5,
+         *               4
+         *             ],
+         *             [
+         *               5,
+         *               5,
+         *               5,
+         *               5,
+         *               5
+         *             ]
+         *           ],
+         *           "rule": "stalled_lift",
+         *           "to_kg": 72.5,
+         *           "weight_kg": 80
+         *         }
+         *       ],
+         *       "review_date": "2026-12-13",
+         *       "source": "rules",
+         *       "stale": false,
+         *       "status": "pending"
+         *     }
+         * @example {
+         *       "applied_version": 4,
+         *       "base_version": 3,
+         *       "changes": [
+         *         {
+         *           "applied": true,
+         *           "change": {
+         *             "after": 105,
+         *             "before": 80,
+         *             "day_index": 0,
+         *             "exercise_id": 32,
+         *             "position": 1,
+         *             "type": "weight_changed"
+         *           },
+         *           "index": 0,
+         *           "minor": true,
+         *           "reason": 0
+         *         }
+         *       ],
+         *       "created_at": "2026-12-06T17:37:04Z",
+         *       "decided_at": "2026-12-06T18:02:40Z",
+         *       "exercises": [
+         *         {
+         *           "equipment": "barbell",
+         *           "id": 32,
+         *           "is_custom": false,
+         *           "movement_pattern": "horizontal_pull",
+         *           "name": "Barbell Row",
+         *           "primary_muscle": "back",
+         *           "secondary_muscles": [
+         *             "biceps",
+         *             "forearms"
+         *           ],
+         *           "slug": "barbell-row"
+         *         }
+         *       ],
+         *       "id": 11,
+         *       "kind": "program",
+         *       "program_id": 3,
+         *       "reasons": [
+         *         {
+         *           "atomic": false,
+         *           "exercise_id": 32,
+         *           "from_kg": 100,
+         *           "rep_max": 10,
+         *           "reps": [
+         *             [
+         *               12,
+         *               12,
+         *               12
+         *             ],
+         *             [
+         *               13,
+         *               12,
+         *               12
+         *             ]
+         *           ],
+         *           "rule": "overperformance",
+         *           "to_kg": 105
+         *         }
+         *       ],
+         *       "review_date": "2026-12-06",
+         *       "source": "rules",
+         *       "stale": false,
+         *       "status": "approved"
+         *     }
+         */
+        ProposalOut: {
+            /**
+             * Applied Version
+             * @description The program's version its approval wrote
+             */
+            applied_version?: number | null;
+            /**
+             * Base Version
+             * @description The program's version the changes were computed against
+             */
+            base_version?: number | null;
+            /**
+             * Changes
+             * @description What it changes, in the order of a program's diff (ADR 0043)
+             */
+            changes: components["schemas"]["ProposedChangeOut"][];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Decided At
+             * @description When it left `pending`; null while it is
+             */
+            decided_at?: string | null;
+            /**
+             * Exercises
+             * @description Every exercise the changes and the reasons name, by id, so they can be shown by name
+             */
+            exercises: components["schemas"]["ExerciseOut"][];
+            /** Id */
+            id: number;
+            kind: components["schemas"]["ProposalKind"];
+            /**
+             * Note
+             * @description Your note on a rejection
+             */
+            note?: string | null;
+            /**
+             * Program Id
+             * @description The program it changes; null for another `kind`
+             */
+            program_id?: number | null;
+            /**
+             * Reasons
+             * @description Why: a rule's id with the numbers it saw
+             */
+            reasons: (components["schemas"]["StalledLiftReason"] | components["schemas"]["DeloadReason"] | components["schemas"]["DeloadEndReason"] | components["schemas"]["OverperformanceReason"] | components["schemas"]["LowAdherenceReason"] | components["schemas"]["GoalVolumeCutReason"] | components["schemas"]["TemplateSwitchReason"] | components["schemas"]["VolumeRebalanceReason"])[];
+            /**
+             * Review Date
+             * Format: date
+             * @description The Sunday whose review made it, in your time zone
+             */
+            review_date: string;
+            source: components["schemas"]["ProposalSource"];
+            /**
+             * Stale
+             * @description Pending, but the program has changed since: it can only be rejected
+             */
+            stale: boolean;
+            /** @description `pending`; `approved` or `rejected` by you; `expired`: still pending when a later week was reviewed; `applied`: minor changes applied without asking (`auto_apply_minor`) */
+            status: components["schemas"]["ProposalStatus"];
+        };
+        /**
+         * ProposalPage
+         * @description One page of the caller's proposals, newest first.
+         * @example {
+         *       "items": [
+         *         {
+         *           "base_version": 4,
+         *           "changes": [
+         *             {
+         *               "applied": false,
+         *               "change": {
+         *                 "after": 4,
+         *                 "before": 5,
+         *                 "day_index": 0,
+         *                 "exercise_id": 20,
+         *                 "position": 0,
+         *                 "type": "sets_changed"
+         *               },
+         *               "index": 0,
+         *               "minor": false,
+         *               "reason": 0
+         *             },
+         *             {
+         *               "applied": false,
+         *               "change": {
+         *                 "after": {
+         *                   "rep_max": 8,
+         *                   "rep_min": 8
+         *                 },
+         *                 "before": {
+         *                   "rep_max": 5,
+         *                   "rep_min": 5
+         *                 },
+         *                 "day_index": 0,
+         *                 "exercise_id": 20,
+         *                 "position": 0,
+         *                 "type": "reps_changed"
+         *               },
+         *               "index": 1,
+         *               "minor": false,
+         *               "reason": 0
+         *             },
+         *             {
+         *               "applied": false,
+         *               "change": {
+         *                 "after": 72.5,
+         *                 "before": 60,
+         *                 "day_index": 0,
+         *                 "exercise_id": 20,
+         *                 "position": 0,
+         *                 "type": "weight_changed"
+         *               },
+         *               "index": 2,
+         *               "minor": false,
+         *               "reason": 0
+         *             }
+         *           ],
+         *           "created_at": "2026-12-13T17:37:05Z",
+         *           "exercises": [
+         *             {
+         *               "equipment": "barbell",
+         *               "id": 20,
+         *               "is_custom": false,
+         *               "movement_pattern": "horizontal_push",
+         *               "name": "Bench Press",
+         *               "primary_muscle": "chest",
+         *               "secondary_muscles": [
+         *                 "triceps",
+         *                 "shoulders"
+         *               ],
+         *               "slug": "bench-press"
+         *             }
+         *           ],
+         *           "id": 12,
+         *           "kind": "program",
+         *           "program_id": 3,
+         *           "reasons": [
+         *             {
+         *               "action": "reps",
+         *               "atomic": false,
+         *               "exercise_id": 20,
+         *               "reps": [
+         *                 [
+         *                   5,
+         *                   5,
+         *                   5,
+         *                   5,
+         *                   5
+         *                 ],
+         *                 [
+         *                   5,
+         *                   5,
+         *                   5,
+         *                   5,
+         *                   4
+         *                 ],
+         *                 [
+         *                   5,
+         *                   5,
+         *                   5,
+         *                   5,
+         *                   5
+         *                 ]
+         *               ],
+         *               "rule": "stalled_lift",
+         *               "to_kg": 72.5,
+         *               "weight_kg": 80
+         *             }
+         *           ],
+         *           "review_date": "2026-12-13",
+         *           "source": "rules",
+         *           "stale": false,
+         *           "status": "pending"
+         *         },
+         *         {
+         *           "applied_version": 4,
+         *           "base_version": 3,
+         *           "changes": [
+         *             {
+         *               "applied": true,
+         *               "change": {
+         *                 "after": 105,
+         *                 "before": 80,
+         *                 "day_index": 0,
+         *                 "exercise_id": 32,
+         *                 "position": 1,
+         *                 "type": "weight_changed"
+         *               },
+         *               "index": 0,
+         *               "minor": true,
+         *               "reason": 0
+         *             }
+         *           ],
+         *           "created_at": "2026-12-06T17:37:04Z",
+         *           "decided_at": "2026-12-06T18:02:40Z",
+         *           "exercises": [
+         *             {
+         *               "equipment": "barbell",
+         *               "id": 32,
+         *               "is_custom": false,
+         *               "movement_pattern": "horizontal_pull",
+         *               "name": "Barbell Row",
+         *               "primary_muscle": "back",
+         *               "secondary_muscles": [
+         *                 "biceps",
+         *                 "forearms"
+         *               ],
+         *               "slug": "barbell-row"
+         *             }
+         *           ],
+         *           "id": 11,
+         *           "kind": "program",
+         *           "program_id": 3,
+         *           "reasons": [
+         *             {
+         *               "atomic": false,
+         *               "exercise_id": 32,
+         *               "from_kg": 100,
+         *               "rep_max": 10,
+         *               "reps": [
+         *                 [
+         *                   12,
+         *                   12,
+         *                   12
+         *                 ],
+         *                 [
+         *                   13,
+         *                   12,
+         *                   12
+         *                 ]
+         *               ],
+         *               "rule": "overperformance",
+         *               "to_kg": 105
+         *             }
+         *           ],
+         *           "review_date": "2026-12-06",
+         *           "source": "rules",
+         *           "stale": false,
+         *           "status": "approved"
+         *         }
+         *       ],
+         *       "next_before": 11
+         *     }
+         */
+        ProposalPage: {
+            /** Items */
+            items: components["schemas"]["ProposalOut"][];
+            /**
+             * Next Before
+             * @description Pass as `before` for the next page; null on the last page
+             */
+            next_before: number | null;
+        };
+        /**
+         * ProposalSource
+         * @description What made a proposal.
+         * @enum {string}
+         */
+        ProposalSource: "rules" | "llm";
+        /**
+         * ProposalStatus
+         * @enum {string}
+         */
+        ProposalStatus: "pending" | "approved" | "rejected" | "expired" | "applied";
+        /**
+         * ProposedChangeOut
+         * @example {
+         *       "applied": false,
+         *       "change": {
+         *         "after": 4,
+         *         "before": 5,
+         *         "day_index": 0,
+         *         "exercise_id": 20,
+         *         "position": 0,
+         *         "type": "sets_changed"
+         *       },
+         *       "index": 0,
+         *       "minor": false,
+         *       "reason": 0
+         *     }
+         */
+        ProposedChangeOut: {
+            /**
+             * Applied
+             * @description It is in the version `applied_version`; false while nothing is applied, and for a change an approval left out
+             */
+            applied: boolean;
+            /**
+             * Change
+             * @description In the form of a program's diff (ADR 0043)
+             */
+            change: components["schemas"]["ProgramRenamed"] | components["schemas"]["GoalChanged"] | components["schemas"]["WeeksChanged"] | components["schemas"]["DayAdded"] | components["schemas"]["DayRemoved"] | components["schemas"]["DayRenamed"] | components["schemas"]["DayRescheduled"] | components["schemas"]["ExerciseAdded"] | components["schemas"]["ExerciseRemoved"] | components["schemas"]["ExerciseSwapped"] | components["schemas"]["ExercisesReordered"] | components["schemas"]["SetsChanged"] | components["schemas"]["RepsChanged"] | components["schemas"]["RestChanged"] | components["schemas"]["WeightChanged"] | components["schemas"]["ProgressionChanged"];
+            /**
+             * Index
+             * @description Its place in `changes`: what an approval names it by
+             */
+            index: number;
+            /**
+             * Minor
+             * @description A rest, or a weight within 5 % of the working weight. With `auto_apply_minor` on, the review applies a reason whose changes are all minor
+             */
+            minor: boolean;
+            /**
+             * Reason
+             * @description The reason it belongs to: an index into `reasons`
+             */
+            reason: number;
         };
         /**
          * PrsOut
@@ -5911,6 +6799,19 @@ export interface components {
              * @enum {string}
              */
             mode: "invite" | "open" | "closed";
+        };
+        /**
+         * RejectIn
+         * @example {
+         *       "note": "Not this week"
+         *     }
+         */
+        RejectIn: {
+            /**
+             * Note
+             * @description Why, in your words; kept with the proposal
+             */
+            note?: string | null;
         };
         /**
          * RepRange
@@ -6352,6 +7253,7 @@ export interface components {
          * SettingsOut
          * @description Effective values; `custom` names the ones the user set (the rest follow the defaults).
          * @example {
+         *       "auto_apply_minor": false,
          *       "checkin_enabled": true,
          *       "checkin_reminder_minutes": 90,
          *       "checkin_time": "21:00:00",
@@ -6373,6 +7275,11 @@ export interface components {
          *     }
          */
         SettingsOut: {
+            /**
+             * Auto Apply Minor
+             * @description The weekly review of your program applies the changes of a reason without asking when every one of them is minor (a rest, or a weight within 5 % of the working weight); everything else waits for your approval (`/v1/proposals`, ADR 0045)
+             */
+            auto_apply_minor?: boolean;
             /** Checkin Enabled */
             checkin_enabled: boolean;
             /** Checkin Reminder Minutes */
@@ -6441,6 +7348,8 @@ export interface components {
          * @example {}
          */
         SettingsPatch: {
+            /** Auto Apply Minor */
+            auto_apply_minor?: boolean | null;
             /** Checkin Enabled */
             checkin_enabled?: boolean | null;
             /** Checkin Reminder Minutes */
@@ -6582,6 +7491,79 @@ export interface components {
             moving_time_s: number;
             /** Sport Type */
             sport_type: string;
+        };
+        /**
+         * StalledLiftReason
+         * @description Three sessions at one weight, in which neither the best set nor the total reps grew.
+         * @example {
+         *       "action": "reps",
+         *       "atomic": false,
+         *       "exercise_id": 20,
+         *       "reps": [
+         *         [
+         *           5,
+         *           5,
+         *           5,
+         *           5,
+         *           5
+         *         ],
+         *         [
+         *           5,
+         *           5,
+         *           5,
+         *           5,
+         *           4
+         *         ],
+         *         [
+         *           5,
+         *           5,
+         *           5,
+         *           5,
+         *           5
+         *         ]
+         *       ],
+         *       "rule": "stalled_lift",
+         *       "to_kg": 72.5,
+         *       "weight_kg": 80
+         *     }
+         */
+        StalledLiftReason: {
+            /**
+             * Action
+             * @description `reps`: another rep range, with the weight for it; `swap`: another exercise
+             * @enum {string}
+             */
+            action: "reps" | "swap";
+            /**
+             * Atomic
+             * @description Its changes can only be approved together: true for `low_adherence`
+             */
+            atomic: boolean;
+            /**
+             * Exercise Id
+             * @description The planned exercise it judged
+             */
+            exercise_id: number;
+            /**
+             * Reps
+             * @description The reps of the working sets of the three sessions, oldest session first
+             */
+            reps: number[][];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            rule: "stalled_lift";
+            /**
+             * To Kg
+             * @description The weight proposed for the new rep range; null for a swap, or when none above 0 is left
+             */
+            to_kg?: number | null;
+            /**
+             * Weight Kg
+             * @description The weight of the three sessions
+             */
+            weight_kg: number;
         };
         /**
          * StatsSummary
@@ -7076,6 +8058,38 @@ export interface components {
          * @enum {string}
          */
         Template: "full_body" | "upper_lower" | "push_pull_legs";
+        /**
+         * TemplateSwitchReason
+         * @description A strength goal on a hypertrophy program.
+         * @example {
+         *       "atomic": false,
+         *       "exercise_id": 1,
+         *       "goal_id": 8,
+         *       "rule": "template_switch"
+         *     }
+         */
+        TemplateSwitchReason: {
+            /**
+             * Atomic
+             * @description Its changes can only be approved together: true for `low_adherence`
+             */
+            atomic: boolean;
+            /**
+             * Exercise Id
+             * @description The goal's exercise
+             */
+            exercise_id: number;
+            /**
+             * Goal Id
+             * @description The active `e1rm` goal
+             */
+            goal_id: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            rule: "template_switch";
+        };
         /** TotalsOut */
         TotalsOut: {
             /** Count */
@@ -7221,6 +8235,40 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /**
+         * VolumeRebalanceReason
+         * @description A muscle's planned weekly sets lie outside the bounds.
+         * @example {
+         *       "atomic": false,
+         *       "bound": 6,
+         *       "muscle": "chest",
+         *       "rule": "volume_rebalance",
+         *       "weekly_sets": 5
+         *     }
+         */
+        VolumeRebalanceReason: {
+            /**
+             * Atomic
+             * @description Its changes can only be approved together: true for `low_adherence`
+             */
+            atomic: boolean;
+            /**
+             * Bound
+             * @description The bound it is beyond: 6 sets (below) or 24 (above)
+             */
+            bound: number;
+            muscle: components["schemas"]["Muscle"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            rule: "volume_rebalance";
+            /**
+             * Weekly Sets
+             * @description The planned sets per week with it as primary muscle
+             */
+            weekly_sets: number;
         };
         /** WebhookStatusOut */
         WebhookStatusOut: {
@@ -11650,6 +12698,289 @@ export interface operations {
                     /**
                      * @example {
                      *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_proposals_v1_proposals_get: {
+        parameters: {
+            query?: {
+                /** @description Only these; omitted: all */
+                status?: components["schemas"]["ProposalStatus"] | null;
+                /** @description Only this program's; omitted: all */
+                program_id?: number | null;
+                limit?: number;
+                /** @description Proposals with a lower id: `next_before` of the page before */
+                before?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalPage"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_proposal_v1_proposals__proposal_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalOut"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description No such proposal of yours */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "proposal not found"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_proposal_v1_proposals__proposal_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalOut"];
+                };
+            };
+            /** @description An exercise the changes plan does not exist any more */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "unknown exercise ids: [999]"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description No such proposal of yours */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "proposal not found"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description It was decided before (`proposal_decided`), or the program has changed since it was made (`proposal_stale`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "proposal_stale"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description `changes` names one it does not hold (`unknown_change`), a part of the changes that go together (`incomplete_group`) or a selection the program cannot take (`selection_not_applicable`); or the body is not valid, with the list of errors */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "incomplete_group"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    reject_proposal_v1_proposals__proposal_id__reject_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RejectIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalOut"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description No such proposal of yours */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "proposal not found"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description It was decided before (`proposal_decided`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "proposal_decided"
                      *     }
                      */
                     "application/json": unknown;

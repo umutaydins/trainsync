@@ -9,6 +9,7 @@ import pytest
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.api.app import create_app
 from trainsync.modules.hevy.schemas import HevyWebhookIn
+from trainsync.modules.proposals.schemas import ProposalPage
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 TAGS = {
@@ -20,6 +21,7 @@ TAGS = {
     "health",
     "training",
     "nutrition",
+    "proposals",
     "chats",
     "me",
     "admin",
@@ -75,8 +77,13 @@ def test_every_operation_has_summary_tag_and_examples(spec: dict[str, Any]) -> N
 
 # Models whose examples must hold every required field (P9.13 QA finding 1, P9.14). FastAPI
 # leaves the nulls of an example out of the document, so an example with a null in a required
-# field shows a body the route would refuse, or an answer it never gives.
+# field shows a body the route would refuse, or an answer it never gives. The walk follows `$ref`,
+# not a union told apart by a field: each member of `Reason` is named here (P9.5).
 EXAMPLES_KEEP_REQUIRED = (
+    "ApproveIn",
+    "DeloadEndReason",
+    "DeloadReason",
+    "GoalVolumeCutReason",
     "HevyConnectionOut",
     "HevyExerciseLinkIn",
     "HevyExerciseLinkOut",
@@ -85,10 +92,18 @@ EXAMPLES_KEEP_REQUIRED = (
     "HevySyncOut",
     "HevyWebhookAck",
     "HevyWebhookSecretOut",
+    "LowAdherenceReason",
+    "OverperformanceReason",
     "ProgramDiffOut",
     "ProgramOut",
     "ProgramVersionPage",
+    "ProposalOut",
+    "ProposalPage",
+    "RejectIn",
     "RevertIn",
+    "StalledLiftReason",
+    "TemplateSwitchReason",
+    "VolumeRebalanceReason",
     "WorkoutSummary",
 )
 
@@ -131,6 +146,23 @@ def test_examples_keep_their_required_fields(spec: dict[str, Any]) -> None:
     # The nested models were checked through the examples that hold them.
     assert {"HevyImportOut", "HevyBudgetOut", "CircuitOut", "HevyLinkCounts"} <= seen
     assert {"ProgramDayOut", "PlannedExerciseOut", "ProgramVersionOut", "ExerciseOut"} <= seen
+    assert {"ProposedChangeOut", "AdherenceWeek"} <= seen
+
+
+def test_every_kind_of_reason_is_in_the_list_above(spec: dict[str, Any]) -> None:
+    """P9.5: a new member of the union `ProposalOut.reasons` holds joins the list."""
+    reasons = spec["components"]["schemas"]["ProposalOut"]["properties"]["reasons"]["items"]
+    names = {member["$ref"].rsplit("/", 1)[-1] for member in reasons["oneOf"]}
+    assert len(names) == 8
+    assert names <= set(EXAMPLES_KEEP_REQUIRED)
+
+
+def test_the_proposal_examples_are_answers_the_api_gives(spec: dict[str, Any]) -> None:
+    """Read back through the models with what they leave out as null, so a change or a reason of
+    another form fails here: the walk above does not look into the unions."""
+    for example in spec["components"]["schemas"]["ProposalPage"]["examples"]:
+        page = ProposalPage.model_validate(example)
+        assert page.model_dump(mode="json", exclude_none=True) == example
 
 
 def test_the_hevy_webhook_body_examples_are_bodies_the_route_takes(spec: dict[str, Any]) -> None:
@@ -213,6 +245,10 @@ def test_every_endpoint_is_documented(spec: dict[str, Any]) -> None:
         "PATCH /v1/goals/{goal_id}",
         "DELETE /v1/goals/{goal_id}",
         "GET /v1/goals/{goal_id}/progress",
+        "GET /v1/proposals",
+        "GET /v1/proposals/{proposal_id}",
+        "POST /v1/proposals/{proposal_id}/approve",
+        "POST /v1/proposals/{proposal_id}/reject",
         "GET /v1/training/exercises",
         "POST /v1/training/exercises",
         "PATCH /v1/training/exercises/{exercise_id}",

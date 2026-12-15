@@ -1,0 +1,202 @@
+"""`/v1/proposals`: the caller's proposals, and approving or rejecting one (P9.5, ADR 0045).
+
+Another user's proposal answers as one that does not exist (ADR 0035).
+"""
+
+from collections.abc import Sequence
+from typing import Annotated
+
+from fastapi import APIRouter, Body, Path, Query
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from trainsync.core.deps import ClockDep, JobQueueDep, SessionmakerDep, SettingsDep
+from trainsync.core.errors import UNAUTHORIZED, error
+from trainsync.core.logging import get_logger
+from trainsync.modules.auth.dependencies import CurrentUser
+from trainsync.modules.proposals.approval import (
+    DECIDED,
+    INCOMPLETE_GROUP,
+    PROPOSAL_NOT_FOUND,
+    STALE,
+    approve,
+    not_found,
+    reject,
+)
+from trainsync.modules.proposals.models import Proposal, ProposalStatus
+from trainsync.modules.proposals.repository import ProposalRepository
+from trainsync.modules.proposals.schemas import (
+    REJECT_EXAMPLE,
+    ApproveIn,
+    ProposalOut,
+    ProposalPage,
+    RejectIn,
+    exercises_named,
+)
+from trainsync.modules.training.repository import ExerciseRepository, ProgramRepository
+from trainsync.modules.training.routes.workout_common import queue_routine_push
+from trainsync.modules.training.schemas import ExerciseOut
+
+log = get_logger(__name__)
+
+router = APIRouter(prefix="/v1/proposals", tags=["proposals"], responses=UNAUTHORIZED)
+
+PAGE_DEFAULT = 20
+PAGE_MAX = 100
+
+NOT_FOUND = error("No such proposal of yours", PROPOSAL_NOT_FOUND)
+
+ProposalId = Annotated[int, Path(examples=[12])]
+
+
+async def _answers(
+    session: AsyncSession, user_id: int, rows: Sequence[Proposal]
+) -> list[ProposalOut]:
+    ids = sorted({i for row in rows for i in exercises_named(row)})
+    known = await ExerciseRepository(session, user_id).by_ids(ids)
+    exercises = {i: ExerciseOut.from_row(row) for i, row in known.items()}
+    programs = await ProgramRepository(session, user_id).all()
+    versions = {program.id: program.current_version for program in programs}
+    return [ProposalOut.from_row(row, versions, exercises) for row in rows]
+
+
+def _log_decided(user_id: int, answer: ProposalOut) -> None:
+    """After the commit. Ids and counts: never the note, a weight or the changes."""
+    log.info(
+        "proposal_decided",
+        user_id=user_id,
+        proposal_id=answer.id,
+        outcome=answer.status.value,
+        changes=sum(change.applied for change in answer.changes),
+        version=answer.applied_version,
+    )
+
+
+@router.get(
+    "",
+    summary="List proposals",
+    description=(
+        "Your proposals, newest first, keyset-paginated by id: pass `next_before` back as "
+        "`before`. A proposal holds typed changes to a program (ADR 0043) and the reasons for "
+        "them; nothing changes until you approve it, except minor changes while "
+        "`auto_apply_minor` of `/v1/me/settings` is on (ADR 0045)."
+    ),
+    response_model=ProposalPage,
+)
+async def list_proposals(
+    principal: CurrentUser,
+    sessionmaker: SessionmakerDep,
+    status_is: Annotated[
+        ProposalStatus | None,
+        Query(alias="status", description="Only these; omitted: all", examples=["pending"]),
+    ] = None,
+    program_id: Annotated[
+        int | None, Query(ge=1, description="Only this program's; omitted: all", examples=[3])
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=PAGE_MAX)] = PAGE_DEFAULT,
+    before: Annotated[
+        int | None,
+        Query(
+            ge=1,
+            description="Proposals with a lower id: `next_before` of the page before",
+            examples=[11],
+        ),
+    ] = None,
+) -> ProposalPage:
+    async with sessionmaker() as session:
+        rows, next_before = await ProposalRepository(session, principal.user_id).page(
+            limit, before, status=status_is, program_id=program_id
+        )
+        items = await _answers(session, principal.user_id, rows)
+    return ProposalPage(items=items, next_before=next_before)
+
+
+@router.get(
+    "/{proposal_id}",
+    summary="Get a proposal",
+    response_model=ProposalOut,
+    responses={404: NOT_FOUND},
+)
+async def get_proposal(
+    principal: CurrentUser, sessionmaker: SessionmakerDep, proposal_id: ProposalId
+) -> ProposalOut:
+    async with sessionmaker() as session:
+        row = await ProposalRepository(session, principal.user_id).get(proposal_id)
+        if row is None:
+            raise not_found()
+        (answer,) = await _answers(session, principal.user_id, [row])
+    return answer
+
+
+@router.post(
+    "/{proposal_id}/approve",
+    summary="Approve a proposal",
+    description=(
+        "Applies every change, or the ones `changes` names, as one new version of the program "
+        "with `change_source` `engine` and the rules' ids as its reason. The changes of a "
+        "reason with `atomic` are applied together or not at all. A proposal is decided once, "
+        "and not any more once the program has changed since it was made."
+    ),
+    response_model=ProposalOut,
+    responses={
+        400: error(
+            "An exercise the changes plan does not exist any more", "unknown exercise ids: [999]"
+        ),
+        404: NOT_FOUND,
+        409: error(
+            "It was decided before (`proposal_decided`), or the program has changed since it was "
+            "made (`proposal_stale`)",
+            STALE,
+        ),
+        422: error(
+            "`changes` names one it does not hold (`unknown_change`), a part of the changes that "
+            "go together (`incomplete_group`) or a selection the program cannot take "
+            "(`selection_not_applicable`); or the body is not valid, with the list of errors",
+            INCOMPLETE_GROUP,
+        ),
+    },
+)
+async def approve_proposal(
+    principal: CurrentUser,
+    sessionmaker: SessionmakerDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+    queue: JobQueueDep,
+    proposal_id: ProposalId,
+    body: ApproveIn,
+) -> ProposalOut:
+    async with sessionmaker.begin() as session:
+        approved = await approve(session, principal.user_id, proposal_id, body.changes, clock())
+        (answer,) = await _answers(session, principal.user_id, [approved.proposal])
+    _log_decided(principal.user_id, answer)
+    # After the commit: a new version of the active program changes its routines (P9.17).
+    if approved.active:
+        await queue_routine_push(queue, settings, principal.user_id)
+    return answer
+
+
+@router.post(
+    "/{proposal_id}/reject",
+    summary="Reject a proposal",
+    description="Changes nothing in the program. The body, and the note in it, are optional.",
+    response_model=ProposalOut,
+    responses={
+        404: NOT_FOUND,
+        409: error("It was decided before (`proposal_decided`)", DECIDED),
+    },
+)
+async def reject_proposal(
+    principal: CurrentUser,
+    sessionmaker: SessionmakerDep,
+    clock: ClockDep,
+    proposal_id: ProposalId,
+    # An optional body is documented as "this or null", which hides the model's own example.
+    body: Annotated[
+        RejectIn | None, Body(openapi_examples={"note": {"value": REJECT_EXAMPLE}})
+    ] = None,
+) -> ProposalOut:
+    note = None if body is None else body.note
+    async with sessionmaker.begin() as session:
+        row = await reject(session, principal.user_id, proposal_id, note, clock())
+        (answer,) = await _answers(session, principal.user_id, [row])
+    _log_decided(principal.user_id, answer)
+    return answer

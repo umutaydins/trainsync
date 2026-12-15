@@ -17,12 +17,14 @@ from tests.support.hevy_connections import connect_hevy, connection_of, hevy_row
 from tests.support.hevy_links import builtin_id, link_template
 from tests.support.hevy_workouts import hevy_workout_json, store_hevy_workout
 from tests.support.linked import link_chat
+from tests.support.proposals import add_proposal, sets_change, volume_reason
 from trainsync.core.crypto import TokenCipher
 from trainsync.core.jobs import ArqJobQueue
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.api.app import create_app
 from trainsync.modules.activities.repository import ActivityRepository
 from trainsync.modules.hevy.models import HevyRoutine, LinkOrigin
+from trainsync.modules.proposals.models import Proposal
 from trainsync.modules.training.models import Equipment, Muscle, ProgramDay, ProgramVersion
 from trainsync.modules.training.repository import ExerciseRepository, SetValues
 from trainsync.modules.users.export import INTERNAL_COLUMNS, SECRET_COLUMNS, owned_tables
@@ -107,8 +109,26 @@ async def _seed(
             },
         )
         assert edited.status_code == 200, edited.text
+        # P9.5: three proposals: one rejected with the user's note, one approved (version 3) and
+        # one pending, the program's last.
+        for sets, decision, body in (
+            (4, "reject", {"note": f"note {user_id}"}),
+            (4, "approve", {}),
+            (5, None, None),
+        ):
+            proposal = await add_proposal(
+                sessionmaker,
+                user_id,
+                program.json()["id"],
+                [sets_change(bench, sets, sets + 1)],
+                [volume_reason()],
+                base_version=2 if decision else 3,
+            )
+            if decision:
+                decided = await api.post(f"/v1/proposals/{proposal}/{decision}", json=body)
+                assert decided.status_code == 200, decided.text
         await api.post("/v1/nutrition/foods", json={"name": f"{email} bar", "kcal_100g": 400})
-        await api.patch("/v1/me/settings", json={"lang": "tr"})
+        await api.patch("/v1/me/settings", json={"lang": "tr", "auto_apply_minor": True})
         # P9.1: a sample and a day entry.
         await api.put(
             "/v1/body/measurements",
@@ -235,7 +255,11 @@ async def test_export_has_every_row_of_mine_and_no_secret(
                 .order_by(ProgramVersion.version)
             )
         )
-    assert [v.version for v in mine] == [1, 2]
+    assert [(v.version, v.change_source) for v in mine] == [
+        (1, "user"),
+        (2, "user"),
+        (3, "engine"),  # P9.5: the approval
+    ]
     assert sorted(
         (r["id"], r["program_id"], r["version"], r["change_source"], r["snapshot"])
         for r in document["tables"]["program_versions"]
@@ -243,6 +267,25 @@ async def test_export_has_every_row_of_mine_and_no_secret(
     assert [r["id"] for r in document["tables"]["programs"]] == [mine[0].program_id]
     assert workouts["app"]["program_version_id"] == mine[0].id
     assert workouts["hevy"]["program_version_id"] is None
+    # P9.5: Alice's proposals as stored, with her note, and her choice on minor changes.
+    async with sessionmaker() as session:
+        proposals = list(
+            await session.scalars(
+                select(Proposal).where(Proposal.user_id == alice.id).order_by(Proposal.id)
+            )
+        )
+    assert [
+        (r["id"], r["status"], r["note"], r["applied_version"], r["applied_changes"])
+        for r in document["tables"].get("proposals", [])
+    ] == [
+        (proposals[0].id, "rejected", f"note {alice.id}", None, None),
+        (proposals[1].id, "approved", None, 3, [0]),
+        (proposals[2].id, "pending", None, None, None),
+    ]
+    assert [(r["payload"], r["reasons"]) for r in document["tables"]["proposals"]] == [
+        (p.payload, p.reasons) for p in proposals
+    ]
+    assert [r["auto_apply_minor"] for r in document["tables"]["user_settings"]] == [True]
     # P9.1: the body measurements, Alice's own; the old table is gone.
     measured = {(r["kind"], r["source"]) for r in document["tables"].get("body_measurements", [])}
     assert measured == {("body_fat_pct", "manual"), ("weight", "manual")}
@@ -266,8 +309,10 @@ async def test_delete_ends_access_at_once_and_the_purge_removes_everything(
     # P9.1: both have measurements and a goal, so the purge below has them to remove.
     for rows in (bob_rows, await _rows_of(sessionmaker, alice.id)):
         assert {"body_measurements": 2, "goals": 1}.items() <= rows.items()
-        # P9.4: a program with its two versions, and a workout started under the first.
-        assert {"programs": 1, "program_versions": 2, "workouts": 2}.items() <= rows.items()
+        # P9.4: a program with its versions, and a workout started under the first. P9.5: three
+        # proposals, one of them approved (the third version).
+        assert {"programs": 1, "program_versions": 3, "workouts": 2}.items() <= rows.items()
+        assert rows["proposals"] == 3
     async with signed_in(app, alice) as api:
         assert (
             await api.request("DELETE", "/v1/me", json={"password": "wrong!"})

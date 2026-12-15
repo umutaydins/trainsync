@@ -34,6 +34,7 @@ FIELDS = (
     "lang",
     "checkin_enabled",
     "stats_digest_enabled",
+    "auto_apply_minor",
     "checkin_time",
     "checkin_reminder_minutes",
     "quiet_hours",
@@ -55,6 +56,7 @@ class Effective:
     lang: BotLang
     checkin_enabled: bool
     stats_digest_enabled: bool
+    auto_apply_minor: bool
     checkin_time: time
     checkin_reminder_minutes: int
     quiet_hours: str
@@ -100,6 +102,7 @@ def effective(
         stats_digest_enabled=bool(
             pick("stats_digest_enabled", settings.stats_digest_enabled is not False)
         ),
+        auto_apply_minor=bool(pick("auto_apply_minor", settings.auto_apply_minor)),
         checkin_time=cast(time, pick("checkin_time", settings.checkin_time)),
         checkin_reminder_minutes=cast(
             int, pick("checkin_reminder_minutes", settings.checkin_reminder_minutes)

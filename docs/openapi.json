@@ -385,6 +385,41 @@
         "title": "AdherenceOut",
         "type": "object"
       },
+      "AdherenceWeek": {
+        "description": "One ISO week of the adherence (ADR 0020), as the review counted it (ADR 0045).",
+        "examples": [
+          {
+            "done": 1,
+            "planned": 4,
+            "week_start": "2026-12-07"
+          }
+        ],
+        "properties": {
+          "done": {
+            "description": "Trained days, at most `planned`: days with a check-in `done` or `partial`, or with a logged workout",
+            "title": "Done",
+            "type": "integer"
+          },
+          "planned": {
+            "description": "Planned days, without the sick and injured ones",
+            "title": "Planned",
+            "type": "integer"
+          },
+          "week_start": {
+            "description": "Its Monday",
+            "format": "date",
+            "title": "Week Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "week_start",
+          "planned",
+          "done"
+        ],
+        "title": "AdherenceWeek",
+        "type": "object"
+      },
       "AdminUserList": {
         "examples": [
           {
@@ -446,6 +481,39 @@
           "created_at"
         ],
         "title": "AdminUserOut",
+        "type": "object"
+      },
+      "ApproveIn": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "changes": [
+              0,
+              2
+            ]
+          }
+        ],
+        "properties": {
+          "changes": {
+            "anyOf": [
+              {
+                "items": {
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "maxItems": 1000,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The `index` of each change to apply, none twice; null or left out: all of them. The changes of a reason with `atomic` go together",
+            "title": "Changes"
+          }
+        },
+        "title": "ApproveIn",
         "type": "object"
       },
       "AthleteSync": {
@@ -833,6 +901,7 @@
             "display_name": "Runner",
             "role": "user",
             "settings": {
+              "auto_apply_minor": false,
               "checkin_enabled": true,
               "checkin_reminder_minutes": 90,
               "checkin_time": "21:00:00",
@@ -2008,6 +2077,175 @@
           "password"
         ],
         "title": "DeleteAccountIn",
+        "type": "object"
+      },
+      "DeloadEndReason": {
+        "description": "A deload was trained and its sets are still off: they come back.",
+        "examples": [
+          {
+            "atomic": false,
+            "exercise_id": 1,
+            "proposal_id": 9,
+            "rule": "deload_end"
+          }
+        ],
+        "properties": {
+          "atomic": {
+            "description": "Its changes can only be approved together: true for `low_adherence`",
+            "title": "Atomic",
+            "type": "boolean"
+          },
+          "exercise_id": {
+            "description": "The planned exercise it judged",
+            "title": "Exercise Id",
+            "type": "integer"
+          },
+          "proposal_id": {
+            "description": "The proposal that held the deload",
+            "title": "Proposal Id",
+            "type": "integer"
+          },
+          "rule": {
+            "const": "deload_end",
+            "title": "Rule",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule",
+          "atomic",
+          "exercise_id",
+          "proposal_id"
+        ],
+        "title": "DeloadEndReason",
+        "type": "object"
+      },
+      "DeloadReason": {
+        "description": "Two sessions that got harder (the e1RM fell at a high RPE), or that both had a working set\nbelow the planned minimum of reps.",
+        "examples": [
+          {
+            "atomic": false,
+            "average_rpe": 9.5,
+            "e1rm_kg": [
+              116.67,
+              113.33
+            ],
+            "exercise_id": 1,
+            "from_kg": 100.0,
+            "rep_min": 3,
+            "reps": [
+              [
+                5,
+                5,
+                5
+              ],
+              [
+                4,
+                4,
+                4
+              ]
+            ],
+            "rule": "deload",
+            "to_kg": 90.0,
+            "trigger": "rpe"
+          }
+        ],
+        "properties": {
+          "atomic": {
+            "description": "Its changes can only be approved together: true for `low_adherence`",
+            "title": "Atomic",
+            "type": "boolean"
+          },
+          "average_rpe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Over the two sessions' sets that carry one; null when none does",
+            "title": "Average Rpe"
+          },
+          "e1rm_kg": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The best e1RM of the two sessions, the earlier one first; null when one of them has none",
+            "title": "E1Rm Kg"
+          },
+          "exercise_id": {
+            "description": "The planned exercise it judged",
+            "title": "Exercise Id",
+            "type": "integer"
+          },
+          "from_kg": {
+            "description": "The weight of the later session",
+            "title": "From Kg",
+            "type": "number"
+          },
+          "rep_min": {
+            "description": "The planned minimum of reps",
+            "title": "Rep Min",
+            "type": "integer"
+          },
+          "reps": {
+            "description": "The reps of the working sets of the two sessions, the earlier one first",
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "title": "Reps",
+            "type": "array"
+          },
+          "rule": {
+            "const": "deload",
+            "title": "Rule",
+            "type": "string"
+          },
+          "to_kg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The lighter weight proposed; null when none above 0 is left",
+            "title": "To Kg"
+          },
+          "trigger": {
+            "description": "`rpe`: the e1RM fell while the average RPE was 9 or more; `missed_rep_min`: both sessions had a working set below the planned minimum of reps",
+            "enum": [
+              "rpe",
+              "missed_rep_min"
+            ],
+            "title": "Trigger",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule",
+          "atomic",
+          "exercise_id",
+          "trigger",
+          "rep_min",
+          "reps",
+          "from_kg"
+        ],
+        "title": "DeloadReason",
         "type": "object"
       },
       "EffortOut": {
@@ -3774,6 +4012,61 @@
         "title": "GoalStatus",
         "type": "string"
       },
+      "GoalVolumeCutReason": {
+        "description": "Strength fell fast while the user's goal is a lower weight.",
+        "examples": [
+          {
+            "atomic": false,
+            "goal_id": 7,
+            "rule": "goal_volume_cut",
+            "strength_change_pct": -5.9,
+            "target_kg": 75.0,
+            "trend_kg": 80.0
+          }
+        ],
+        "properties": {
+          "atomic": {
+            "description": "Its changes can only be approved together: true for `low_adherence`",
+            "title": "Atomic",
+            "type": "boolean"
+          },
+          "goal_id": {
+            "description": "The active `weight` goal",
+            "title": "Goal Id",
+            "type": "integer"
+          },
+          "rule": {
+            "const": "goal_volume_cut",
+            "title": "Rule",
+            "type": "string"
+          },
+          "strength_change_pct": {
+            "description": "The median change of the compound lifts' best e1RM from the first two of the last four weeks to the other two, in percent",
+            "title": "Strength Change Pct",
+            "type": "number"
+          },
+          "target_kg": {
+            "description": "The goal's target",
+            "title": "Target Kg",
+            "type": "number"
+          },
+          "trend_kg": {
+            "description": "The trend weight on the day of the review",
+            "title": "Trend Kg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "rule",
+          "atomic",
+          "goal_id",
+          "trend_kg",
+          "target_kg",
+          "strength_change_pct"
+        ],
+        "title": "GoalVolumeCutReason",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "examples": [
           {
@@ -5263,6 +5556,72 @@
         "title": "LoginIn",
         "type": "object"
       },
+      "LowAdherenceReason": {
+        "description": "Fewer than 60 % of the planned days trained in each of the last two weeks.",
+        "examples": [
+          {
+            "action": "fewer_days",
+            "atomic": true,
+            "days_per_week": 4,
+            "rule": "low_adherence",
+            "weeks": [
+              {
+                "done": 2,
+                "planned": 4,
+                "week_start": "2026-11-30"
+              },
+              {
+                "done": 1,
+                "planned": 4,
+                "week_start": "2026-12-07"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "action": {
+            "description": "`fewer_days`: the program made again with one day less; `shorter_sessions`: the same days with less in each",
+            "enum": [
+              "fewer_days",
+              "shorter_sessions"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "atomic": {
+            "description": "Its changes can only be approved together: true for `low_adherence`",
+            "title": "Atomic",
+            "type": "boolean"
+          },
+          "days_per_week": {
+            "description": "The program's days per week at the review",
+            "title": "Days Per Week",
+            "type": "integer"
+          },
+          "rule": {
+            "const": "low_adherence",
+            "title": "Rule",
+            "type": "string"
+          },
+          "weeks": {
+            "description": "The two weeks, the earlier one first",
+            "items": {
+              "$ref": "#/components/schemas/AdherenceWeek"
+            },
+            "title": "Weeks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "rule",
+          "atomic",
+          "weeks",
+          "action",
+          "days_per_week"
+        ],
+        "title": "LowAdherenceReason",
+        "type": "object"
+      },
       "MeOut": {
         "examples": [
           {
@@ -5845,6 +6204,85 @@
           "sugar_limit_g"
         ],
         "title": "NutritionOut",
+        "type": "object"
+      },
+      "OverperformanceReason": {
+        "description": "Two sessions in which every working set went at least two reps past the planned maximum.",
+        "examples": [
+          {
+            "atomic": false,
+            "exercise_id": 32,
+            "from_kg": 100.0,
+            "rep_max": 10,
+            "reps": [
+              [
+                12,
+                12,
+                12
+              ],
+              [
+                13,
+                12,
+                12
+              ]
+            ],
+            "rule": "overperformance",
+            "to_kg": 105.0
+          }
+        ],
+        "properties": {
+          "atomic": {
+            "description": "Its changes can only be approved together: true for `low_adherence`",
+            "title": "Atomic",
+            "type": "boolean"
+          },
+          "exercise_id": {
+            "description": "The planned exercise it judged",
+            "title": "Exercise Id",
+            "type": "integer"
+          },
+          "from_kg": {
+            "description": "The weight of the later session",
+            "title": "From Kg",
+            "type": "number"
+          },
+          "rep_max": {
+            "description": "The planned maximum of reps",
+            "title": "Rep Max",
+            "type": "integer"
+          },
+          "reps": {
+            "description": "The reps of the working sets of the two sessions, the earlier one first",
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "title": "Reps",
+            "type": "array"
+          },
+          "rule": {
+            "const": "overperformance",
+            "title": "Rule",
+            "type": "string"
+          },
+          "to_kg": {
+            "description": "The heavier weight proposed",
+            "title": "To Kg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "rule",
+          "atomic",
+          "exercise_id",
+          "rep_max",
+          "reps",
+          "from_kg",
+          "to_kg"
+        ],
+        "title": "OverperformanceReason",
         "type": "object"
       },
       "PasswordChangeIn": {
@@ -7490,7 +7928,7 @@
         "properties": {
           "change_source": {
             "$ref": "#/components/schemas/ChangeSource",
-            "description": "Who made it: `user` (created, edited or reverted the program). `engine` and `llm` are kept for approved proposals of the adaptive engine and of the assistant, which nothing makes yet"
+            "description": "Who made it: `user` (created, edited or reverted the program) or `engine` (a proposal of the weekly review, approved or applied as minor; `reason` then holds the ids of its rules, ADR 0045). `llm` is kept for approved proposals of the assistant, which nothing makes yet"
           },
           "created_at": {
             "format": "date-time",
@@ -7551,7 +7989,7 @@
               {
                 "change_source": "engine",
                 "created_at": "2026-12-06T19:00:00Z",
-                "reason": "Bench press stalled for three sessions",
+                "reason": "stalled_lift",
                 "version": 3
               }
             ],
@@ -7654,6 +8092,719 @@
           "after"
         ],
         "title": "ProgressionChanged",
+        "type": "object"
+      },
+      "ProposalKind": {
+        "description": "What a proposal changes.",
+        "enum": [
+          "program",
+          "nutrition"
+        ],
+        "title": "ProposalKind",
+        "type": "string"
+      },
+      "ProposalOut": {
+        "examples": [
+          {
+            "base_version": 4,
+            "changes": [
+              {
+                "applied": false,
+                "change": {
+                  "after": 4,
+                  "before": 5,
+                  "day_index": 0,
+                  "exercise_id": 20,
+                  "position": 0,
+                  "type": "sets_changed"
+                },
+                "index": 0,
+                "minor": false,
+                "reason": 0
+              },
+              {
+                "applied": false,
+                "change": {
+                  "after": {
+                    "rep_max": 8,
+                    "rep_min": 8
+                  },
+                  "before": {
+                    "rep_max": 5,
+                    "rep_min": 5
+                  },
+                  "day_index": 0,
+                  "exercise_id": 20,
+                  "position": 0,
+                  "type": "reps_changed"
+                },
+                "index": 1,
+                "minor": false,
+                "reason": 0
+              },
+              {
+                "applied": false,
+                "change": {
+                  "after": 72.5,
+                  "before": 60.0,
+                  "day_index": 0,
+                  "exercise_id": 20,
+                  "position": 0,
+                  "type": "weight_changed"
+                },
+                "index": 2,
+                "minor": false,
+                "reason": 0
+              }
+            ],
+            "created_at": "2026-12-13T17:37:05Z",
+            "exercises": [
+              {
+                "equipment": "barbell",
+                "id": 20,
+                "is_custom": false,
+                "movement_pattern": "horizontal_push",
+                "name": "Bench Press",
+                "primary_muscle": "chest",
+                "secondary_muscles": [
+                  "triceps",
+                  "shoulders"
+                ],
+                "slug": "bench-press"
+              }
+            ],
+            "id": 12,
+            "kind": "program",
+            "program_id": 3,
+            "reasons": [
+              {
+                "action": "reps",
+                "atomic": false,
+                "exercise_id": 20,
+                "reps": [
+                  [
+                    5,
+                    5,
+                    5,
+                    5,
+                    5
+                  ],
+                  [
+                    5,
+                    5,
+                    5,
+                    5,
+                    4
+                  ],
+                  [
+                    5,
+                    5,
+                    5,
+                    5,
+                    5
+                  ]
+                ],
+                "rule": "stalled_lift",
+                "to_kg": 72.5,
+                "weight_kg": 80.0
+              }
+            ],
+            "review_date": "2026-12-13",
+            "source": "rules",
+            "stale": false,
+            "status": "pending"
+          },
+          {
+            "applied_version": 4,
+            "base_version": 3,
+            "changes": [
+              {
+                "applied": true,
+                "change": {
+                  "after": 105.0,
+                  "before": 80.0,
+                  "day_index": 0,
+                  "exercise_id": 32,
+                  "position": 1,
+                  "type": "weight_changed"
+                },
+                "index": 0,
+                "minor": true,
+                "reason": 0
+              }
+            ],
+            "created_at": "2026-12-06T17:37:04Z",
+            "decided_at": "2026-12-06T18:02:40Z",
+            "exercises": [
+              {
+                "equipment": "barbell",
+                "id": 32,
+                "is_custom": false,
+                "movement_pattern": "horizontal_pull",
+                "name": "Barbell Row",
+                "primary_muscle": "back",
+                "secondary_muscles": [
+                  "biceps",
+                  "forearms"
+                ],
+                "slug": "barbell-row"
+              }
+            ],
+            "id": 11,
+            "kind": "program",
+            "program_id": 3,
+            "reasons": [
+              {
+                "atomic": false,
+                "exercise_id": 32,
+                "from_kg": 100.0,
+                "rep_max": 10,
+                "reps": [
+                  [
+                    12,
+                    12,
+                    12
+                  ],
+                  [
+                    13,
+                    12,
+                    12
+                  ]
+                ],
+                "rule": "overperformance",
+                "to_kg": 105.0
+              }
+            ],
+            "review_date": "2026-12-06",
+            "source": "rules",
+            "stale": false,
+            "status": "approved"
+          }
+        ],
+        "properties": {
+          "applied_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The program's version its approval wrote",
+            "title": "Applied Version"
+          },
+          "base_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The program's version the changes were computed against",
+            "title": "Base Version"
+          },
+          "changes": {
+            "description": "What it changes, in the order of a program's diff (ADR 0043)",
+            "items": {
+              "$ref": "#/components/schemas/ProposedChangeOut"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it left `pending`; null while it is",
+            "title": "Decided At"
+          },
+          "exercises": {
+            "description": "Every exercise the changes and the reasons name, by id, so they can be shown by name",
+            "items": {
+              "$ref": "#/components/schemas/ExerciseOut"
+            },
+            "title": "Exercises",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ProposalKind"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Your note on a rejection",
+            "title": "Note"
+          },
+          "program_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The program it changes; null for another `kind`",
+            "title": "Program Id"
+          },
+          "reasons": {
+            "description": "Why: a rule's id with the numbers it saw",
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "deload": "#/components/schemas/DeloadReason",
+                  "deload_end": "#/components/schemas/DeloadEndReason",
+                  "goal_volume_cut": "#/components/schemas/GoalVolumeCutReason",
+                  "low_adherence": "#/components/schemas/LowAdherenceReason",
+                  "overperformance": "#/components/schemas/OverperformanceReason",
+                  "stalled_lift": "#/components/schemas/StalledLiftReason",
+                  "template_switch": "#/components/schemas/TemplateSwitchReason",
+                  "volume_rebalance": "#/components/schemas/VolumeRebalanceReason"
+                },
+                "propertyName": "rule"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/StalledLiftReason"
+                },
+                {
+                  "$ref": "#/components/schemas/DeloadReason"
+                },
+                {
+                  "$ref": "#/components/schemas/DeloadEndReason"
+                },
+                {
+                  "$ref": "#/components/schemas/OverperformanceReason"
+                },
+                {
+                  "$ref": "#/components/schemas/LowAdherenceReason"
+                },
+                {
+                  "$ref": "#/components/schemas/GoalVolumeCutReason"
+                },
+                {
+                  "$ref": "#/components/schemas/TemplateSwitchReason"
+                },
+                {
+                  "$ref": "#/components/schemas/VolumeRebalanceReason"
+                }
+              ]
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "review_date": {
+            "description": "The Sunday whose review made it, in your time zone",
+            "format": "date",
+            "title": "Review Date",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ProposalSource"
+          },
+          "stale": {
+            "description": "Pending, but the program has changed since: it can only be rejected",
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ProposalStatus",
+            "description": "`pending`; `approved` or `rejected` by you; `expired`: still pending when a later week was reviewed; `applied`: minor changes applied without asking (`auto_apply_minor`)"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "source",
+          "status",
+          "review_date",
+          "created_at",
+          "stale",
+          "changes",
+          "reasons",
+          "exercises"
+        ],
+        "title": "ProposalOut",
+        "type": "object"
+      },
+      "ProposalPage": {
+        "description": "One page of the caller's proposals, newest first.",
+        "examples": [
+          {
+            "items": [
+              {
+                "base_version": 4,
+                "changes": [
+                  {
+                    "applied": false,
+                    "change": {
+                      "after": 4,
+                      "before": 5,
+                      "day_index": 0,
+                      "exercise_id": 20,
+                      "position": 0,
+                      "type": "sets_changed"
+                    },
+                    "index": 0,
+                    "minor": false,
+                    "reason": 0
+                  },
+                  {
+                    "applied": false,
+                    "change": {
+                      "after": {
+                        "rep_max": 8,
+                        "rep_min": 8
+                      },
+                      "before": {
+                        "rep_max": 5,
+                        "rep_min": 5
+                      },
+                      "day_index": 0,
+                      "exercise_id": 20,
+                      "position": 0,
+                      "type": "reps_changed"
+                    },
+                    "index": 1,
+                    "minor": false,
+                    "reason": 0
+                  },
+                  {
+                    "applied": false,
+                    "change": {
+                      "after": 72.5,
+                      "before": 60.0,
+                      "day_index": 0,
+                      "exercise_id": 20,
+                      "position": 0,
+                      "type": "weight_changed"
+                    },
+                    "index": 2,
+                    "minor": false,
+                    "reason": 0
+                  }
+                ],
+                "created_at": "2026-12-13T17:37:05Z",
+                "exercises": [
+                  {
+                    "equipment": "barbell",
+                    "id": 20,
+                    "is_custom": false,
+                    "movement_pattern": "horizontal_push",
+                    "name": "Bench Press",
+                    "primary_muscle": "chest",
+                    "secondary_muscles": [
+                      "triceps",
+                      "shoulders"
+                    ],
+                    "slug": "bench-press"
+                  }
+                ],
+                "id": 12,
+                "kind": "program",
+                "program_id": 3,
+                "reasons": [
+                  {
+                    "action": "reps",
+                    "atomic": false,
+                    "exercise_id": 20,
+                    "reps": [
+                      [
+                        5,
+                        5,
+                        5,
+                        5,
+                        5
+                      ],
+                      [
+                        5,
+                        5,
+                        5,
+                        5,
+                        4
+                      ],
+                      [
+                        5,
+                        5,
+                        5,
+                        5,
+                        5
+                      ]
+                    ],
+                    "rule": "stalled_lift",
+                    "to_kg": 72.5,
+                    "weight_kg": 80.0
+                  }
+                ],
+                "review_date": "2026-12-13",
+                "source": "rules",
+                "stale": false,
+                "status": "pending"
+              },
+              {
+                "applied_version": 4,
+                "base_version": 3,
+                "changes": [
+                  {
+                    "applied": true,
+                    "change": {
+                      "after": 105.0,
+                      "before": 80.0,
+                      "day_index": 0,
+                      "exercise_id": 32,
+                      "position": 1,
+                      "type": "weight_changed"
+                    },
+                    "index": 0,
+                    "minor": true,
+                    "reason": 0
+                  }
+                ],
+                "created_at": "2026-12-06T17:37:04Z",
+                "decided_at": "2026-12-06T18:02:40Z",
+                "exercises": [
+                  {
+                    "equipment": "barbell",
+                    "id": 32,
+                    "is_custom": false,
+                    "movement_pattern": "horizontal_pull",
+                    "name": "Barbell Row",
+                    "primary_muscle": "back",
+                    "secondary_muscles": [
+                      "biceps",
+                      "forearms"
+                    ],
+                    "slug": "barbell-row"
+                  }
+                ],
+                "id": 11,
+                "kind": "program",
+                "program_id": 3,
+                "reasons": [
+                  {
+                    "atomic": false,
+                    "exercise_id": 32,
+                    "from_kg": 100.0,
+                    "rep_max": 10,
+                    "reps": [
+                      [
+                        12,
+                        12,
+                        12
+                      ],
+                      [
+                        13,
+                        12,
+                        12
+                      ]
+                    ],
+                    "rule": "overperformance",
+                    "to_kg": 105.0
+                  }
+                ],
+                "review_date": "2026-12-06",
+                "source": "rules",
+                "stale": false,
+                "status": "approved"
+              }
+            ],
+            "next_before": 11
+          }
+        ],
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProposalOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass as `before` for the next page; null on the last page",
+            "title": "Next Before"
+          }
+        },
+        "required": [
+          "items",
+          "next_before"
+        ],
+        "title": "ProposalPage",
+        "type": "object"
+      },
+      "ProposalSource": {
+        "description": "What made a proposal.",
+        "enum": [
+          "rules",
+          "llm"
+        ],
+        "title": "ProposalSource",
+        "type": "string"
+      },
+      "ProposalStatus": {
+        "enum": [
+          "pending",
+          "approved",
+          "rejected",
+          "expired",
+          "applied"
+        ],
+        "title": "ProposalStatus",
+        "type": "string"
+      },
+      "ProposedChangeOut": {
+        "examples": [
+          {
+            "applied": false,
+            "change": {
+              "after": 4,
+              "before": 5,
+              "day_index": 0,
+              "exercise_id": 20,
+              "position": 0,
+              "type": "sets_changed"
+            },
+            "index": 0,
+            "minor": false,
+            "reason": 0
+          }
+        ],
+        "properties": {
+          "applied": {
+            "description": "It is in the version `applied_version`; false while nothing is applied, and for a change an approval left out",
+            "title": "Applied",
+            "type": "boolean"
+          },
+          "change": {
+            "description": "In the form of a program's diff (ADR 0043)",
+            "discriminator": {
+              "mapping": {
+                "day_added": "#/components/schemas/DayAdded",
+                "day_removed": "#/components/schemas/DayRemoved",
+                "day_renamed": "#/components/schemas/DayRenamed",
+                "day_rescheduled": "#/components/schemas/DayRescheduled",
+                "exercise_added": "#/components/schemas/ExerciseAdded",
+                "exercise_removed": "#/components/schemas/ExerciseRemoved",
+                "exercise_swapped": "#/components/schemas/ExerciseSwapped",
+                "exercises_reordered": "#/components/schemas/ExercisesReordered",
+                "goal_changed": "#/components/schemas/GoalChanged",
+                "program_renamed": "#/components/schemas/ProgramRenamed",
+                "progression_changed": "#/components/schemas/ProgressionChanged",
+                "reps_changed": "#/components/schemas/RepsChanged",
+                "rest_changed": "#/components/schemas/RestChanged",
+                "sets_changed": "#/components/schemas/SetsChanged",
+                "weeks_changed": "#/components/schemas/WeeksChanged",
+                "weight_changed": "#/components/schemas/WeightChanged"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProgramRenamed"
+              },
+              {
+                "$ref": "#/components/schemas/GoalChanged"
+              },
+              {
+                "$ref": "#/components/schemas/WeeksChanged"
+              },
+              {
+                "$ref": "#/components/schemas/DayAdded"
+              },
+              {
+                "$ref": "#/components/schemas/DayRemoved"
+              },
+              {
+                "$ref": "#/components/schemas/DayRenamed"
+              },
+              {
+                "$ref": "#/components/schemas/DayRescheduled"
+              },
+              {
+                "$ref": "#/components/schemas/ExerciseAdded"
+              },
+              {
+                "$ref": "#/components/schemas/ExerciseRemoved"
+              },
+              {
+                "$ref": "#/components/schemas/ExerciseSwapped"
+              },
+              {
+                "$ref": "#/components/schemas/ExercisesReordered"
+              },
+              {
+                "$ref": "#/components/schemas/SetsChanged"
+              },
+              {
+                "$ref": "#/components/schemas/RepsChanged"
+              },
+              {
+                "$ref": "#/components/schemas/RestChanged"
+              },
+              {
+                "$ref": "#/components/schemas/WeightChanged"
+              },
+              {
+                "$ref": "#/components/schemas/ProgressionChanged"
+              }
+            ],
+            "title": "Change"
+          },
+          "index": {
+            "description": "Its place in `changes`: what an approval names it by",
+            "title": "Index",
+            "type": "integer"
+          },
+          "minor": {
+            "description": "A rest, or a weight within 5 % of the working weight. With `auto_apply_minor` on, the review applies a reason whose changes are all minor",
+            "title": "Minor",
+            "type": "boolean"
+          },
+          "reason": {
+            "description": "The reason it belongs to: an index into `reasons`",
+            "title": "Reason",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "change",
+          "reason",
+          "minor",
+          "index",
+          "applied"
+        ],
+        "title": "ProposedChangeOut",
         "type": "object"
       },
       "PrsOut": {
@@ -8082,6 +9233,32 @@
           "mode"
         ],
         "title": "RegistrationOut",
+        "type": "object"
+      },
+      "RejectIn": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "note": "Not this week"
+          }
+        ],
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why, in your words; kept with the proposal",
+            "title": "Note"
+          }
+        },
+        "title": "RejectIn",
         "type": "object"
       },
       "RepRange": {
@@ -8891,6 +10068,7 @@
         "description": "Effective values; `custom` names the ones the user set (the rest follow the defaults).",
         "examples": [
           {
+            "auto_apply_minor": false,
             "checkin_enabled": true,
             "checkin_reminder_minutes": 90,
             "checkin_time": "21:00:00",
@@ -8912,6 +10090,11 @@
           }
         ],
         "properties": {
+          "auto_apply_minor": {
+            "description": "The weekly review of your program applies the changes of a reason without asking when every one of them is minor (a rest, or a weight within 5 % of the working weight); everything else waits for your approval (`/v1/proposals`, ADR 0045)",
+            "title": "Auto Apply Minor",
+            "type": "boolean"
+          },
           "checkin_enabled": {
             "title": "Checkin Enabled",
             "type": "boolean"
@@ -9034,6 +10217,17 @@
           {}
         ],
         "properties": {
+          "auto_apply_minor": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Apply Minor"
+          },
           "checkin_enabled": {
             "anyOf": [
               {
@@ -9431,6 +10625,106 @@
           "elevation_gain_m"
         ],
         "title": "SportTotalsOut",
+        "type": "object"
+      },
+      "StalledLiftReason": {
+        "description": "Three sessions at one weight, in which neither the best set nor the total reps grew.",
+        "examples": [
+          {
+            "action": "reps",
+            "atomic": false,
+            "exercise_id": 20,
+            "reps": [
+              [
+                5,
+                5,
+                5,
+                5,
+                5
+              ],
+              [
+                5,
+                5,
+                5,
+                5,
+                4
+              ],
+              [
+                5,
+                5,
+                5,
+                5,
+                5
+              ]
+            ],
+            "rule": "stalled_lift",
+            "to_kg": 72.5,
+            "weight_kg": 80.0
+          }
+        ],
+        "properties": {
+          "action": {
+            "description": "`reps`: another rep range, with the weight for it; `swap`: another exercise",
+            "enum": [
+              "reps",
+              "swap"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "atomic": {
+            "description": "Its changes can only be approved together: true for `low_adherence`",
+            "title": "Atomic",
+            "type": "boolean"
+          },
+          "exercise_id": {
+            "description": "The planned exercise it judged",
+            "title": "Exercise Id",
+            "type": "integer"
+          },
+          "reps": {
+            "description": "The reps of the working sets of the three sessions, oldest session first",
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "title": "Reps",
+            "type": "array"
+          },
+          "rule": {
+            "const": "stalled_lift",
+            "title": "Rule",
+            "type": "string"
+          },
+          "to_kg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The weight proposed for the new rep range; null for a swap, or when none above 0 is left",
+            "title": "To Kg"
+          },
+          "weight_kg": {
+            "description": "The weight of the three sessions",
+            "title": "Weight Kg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "rule",
+          "atomic",
+          "exercise_id",
+          "weight_kg",
+          "reps",
+          "action"
+        ],
+        "title": "StalledLiftReason",
         "type": "object"
       },
       "StatsSummary": {
@@ -10162,6 +11456,47 @@
         "title": "Template",
         "type": "string"
       },
+      "TemplateSwitchReason": {
+        "description": "A strength goal on a hypertrophy program.",
+        "examples": [
+          {
+            "atomic": false,
+            "exercise_id": 1,
+            "goal_id": 8,
+            "rule": "template_switch"
+          }
+        ],
+        "properties": {
+          "atomic": {
+            "description": "Its changes can only be approved together: true for `low_adherence`",
+            "title": "Atomic",
+            "type": "boolean"
+          },
+          "exercise_id": {
+            "description": "The goal's exercise",
+            "title": "Exercise Id",
+            "type": "integer"
+          },
+          "goal_id": {
+            "description": "The active `e1rm` goal",
+            "title": "Goal Id",
+            "type": "integer"
+          },
+          "rule": {
+            "const": "template_switch",
+            "title": "Rule",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule",
+          "atomic",
+          "goal_id",
+          "exercise_id"
+        ],
+        "title": "TemplateSwitchReason",
+        "type": "object"
+      },
       "TotalsOut": {
         "properties": {
           "count": {
@@ -10404,6 +11739,52 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "VolumeRebalanceReason": {
+        "description": "A muscle's planned weekly sets lie outside the bounds.",
+        "examples": [
+          {
+            "atomic": false,
+            "bound": 6,
+            "muscle": "chest",
+            "rule": "volume_rebalance",
+            "weekly_sets": 5
+          }
+        ],
+        "properties": {
+          "atomic": {
+            "description": "Its changes can only be approved together: true for `low_adherence`",
+            "title": "Atomic",
+            "type": "boolean"
+          },
+          "bound": {
+            "description": "The bound it is beyond: 6 sets (below) or 24 (above)",
+            "title": "Bound",
+            "type": "integer"
+          },
+          "muscle": {
+            "$ref": "#/components/schemas/Muscle"
+          },
+          "rule": {
+            "const": "volume_rebalance",
+            "title": "Rule",
+            "type": "string"
+          },
+          "weekly_sets": {
+            "description": "The planned sets per week with it as primary muscle",
+            "title": "Weekly Sets",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rule",
+          "atomic",
+          "muscle",
+          "weekly_sets",
+          "bound"
+        ],
+        "title": "VolumeRebalanceReason",
         "type": "object"
       },
       "WebhookStatusOut": {
@@ -16284,6 +17665,420 @@
         "summary": "Nutrition summary per day for a range",
         "tags": [
           "nutrition"
+        ]
+      }
+    },
+    "/v1/proposals": {
+      "get": {
+        "description": "Your proposals, newest first, keyset-paginated by id: pass `next_before` back as `before`. A proposal holds typed changes to a program (ADR 0043) and the reasons for them; nothing changes until you approve it, except minor changes while `auto_apply_minor` of `/v1/me/settings` is on (ADR 0045).",
+        "operationId": "list_proposals_v1_proposals_get",
+        "parameters": [
+          {
+            "description": "Only these; omitted: all",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ProposalStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only these; omitted: all",
+              "examples": [
+                "pending"
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "description": "Only this program's; omitted: all",
+            "in": "query",
+            "name": "program_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this program's; omitted: all",
+              "examples": [
+                3
+              ],
+              "title": "Program Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Proposals with a lower id: `next_before` of the page before",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Proposals with a lower id: `next_before` of the page before",
+              "examples": [
+                11
+              ],
+              "title": "Before"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "List proposals",
+        "tags": [
+          "proposals"
+        ]
+      }
+    },
+    "/v1/proposals/{proposal_id}": {
+      "get": {
+        "operationId": "get_proposal_v1_proposals__proposal_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "examples": [
+                12
+              ],
+              "title": "Proposal Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "proposal not found"
+                }
+              }
+            },
+            "description": "No such proposal of yours"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Get a proposal",
+        "tags": [
+          "proposals"
+        ]
+      }
+    },
+    "/v1/proposals/{proposal_id}/approve": {
+      "post": {
+        "description": "Applies every change, or the ones `changes` names, as one new version of the program with `change_source` `engine` and the rules' ids as its reason. The changes of a reason with `atomic` are applied together or not at all. A proposal is decided once, and not any more once the program has changed since it was made.",
+        "operationId": "approve_proposal_v1_proposals__proposal_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "examples": [
+                12
+              ],
+              "title": "Proposal Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "unknown exercise ids: [999]"
+                }
+              }
+            },
+            "description": "An exercise the changes plan does not exist any more"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "proposal not found"
+                }
+              }
+            },
+            "description": "No such proposal of yours"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "proposal_stale"
+                }
+              }
+            },
+            "description": "It was decided before (`proposal_decided`), or the program has changed since it was made (`proposal_stale`)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "incomplete_group"
+                }
+              }
+            },
+            "description": "`changes` names one it does not hold (`unknown_change`), a part of the changes that go together (`incomplete_group`) or a selection the program cannot take (`selection_not_applicable`); or the body is not valid, with the list of errors"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Approve a proposal",
+        "tags": [
+          "proposals"
+        ]
+      }
+    },
+    "/v1/proposals/{proposal_id}/reject": {
+      "post": {
+        "description": "Changes nothing in the program. The body, and the note in it, are optional.",
+        "operationId": "reject_proposal_v1_proposals__proposal_id__reject_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "examples": [
+                12
+              ],
+              "title": "Proposal Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "note": {
+                  "value": {
+                    "note": "Not this week"
+                  }
+                }
+              },
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RejectIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "proposal not found"
+                }
+              }
+            },
+            "description": "No such proposal of yours"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "proposal_decided"
+                }
+              }
+            },
+            "description": "It was decided before (`proposal_decided`)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Reject a proposal",
+        "tags": [
+          "proposals"
         ]
       }
     },
