@@ -1809,16 +1809,16 @@
             ],
             "activity_baseline": "light",
             "balance_complete": true,
-            "balance_kcal": -707.6,
-            "baseline_kcal": 2468.1,
-            "bmr_kcal": 1795.0,
+            "balance_kcal": -652.6,
+            "baseline_kcal": 2413.1,
+            "bmr_kcal": 1755.0,
             "carbs_g": 270.0,
             "date": "2026-10-14",
             "entry_count": 9,
             "exercise_complete": true,
             "exercise_kcal": 650.0,
             "exercise_unknown_count": 0,
-            "expenditure_kcal": 3118.1,
+            "expenditure_kcal": 3063.1,
             "fat_g": 80.4,
             "free_sugars_g": 18.0,
             "intake_kcal": 2410.5,
@@ -2367,6 +2367,130 @@
           "average_heartrate"
         ],
         "title": "EnduranceTotalsOut",
+        "type": "object"
+      },
+      "EnergyTargetReason": {
+        "description": "The calorie target toward the active weight goal, within the limits of ADR 0046.",
+        "examples": [
+          {
+            "aimed_kcal": 2082.2,
+            "atomic": false,
+            "bmr_kcal": 1755.0,
+            "goal_id": 7,
+            "goal_kg": 75.0,
+            "limits": [
+              "step"
+            ],
+            "mean_intake_kcal": 2290.0,
+            "planned_kg_per_week": -0.25,
+            "rule": "energy_target",
+            "tdee_kcal": 2522.2,
+            "trend_kg": 80.0,
+            "weight_kg": 80.0
+          }
+        ],
+        "properties": {
+          "aimed_kcal": {
+            "description": "What the goal asks for: the pace its date needs, a loss at most 0.75 % of the trend weight a week; without a date, or once it has passed, 0.5 % a week for a loss and 0.25 % for a gain, which is 150 kcal a day at least; `tdee_kcal` once the goal is reached",
+            "title": "Aimed Kcal",
+            "type": "number"
+          },
+          "atomic": {
+            "description": "Its changes can only be approved together: true for `low_adherence`",
+            "title": "Atomic",
+            "type": "boolean"
+          },
+          "bmr_kcal": {
+            "description": "The estimated BMR (Mifflin-St Jeor), in kcal a day",
+            "title": "Bmr Kcal",
+            "type": "number"
+          },
+          "goal_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The date to reach it; null when the goal has none",
+            "title": "Goal Date"
+          },
+          "goal_id": {
+            "description": "The active `weight` goal",
+            "title": "Goal Id",
+            "type": "integer"
+          },
+          "goal_kg": {
+            "description": "The goal's target",
+            "title": "Goal Kg",
+            "type": "number"
+          },
+          "limits": {
+            "description": "Each limit that moved the number between the goal's pace and the proposed target (ADR 0046); empty when none did. At least: `bmr` (`bmr_kcal`), `least_intake` (1200 kcal for female, 1500 for male), `deficit` (75 % of `tdee_kcal`), `weekly_loss` (a loss of 0.75 % of the trend weight a week), `no_deficit` (`tdee_kcal`, while the trend weight or the goal lies under the line of ADR 0046). At most: `surplus` (115 % of `tdee_kcal`), `step` (150 kcal from the present target, or from `mean_intake_kcal` without one)",
+            "items": {
+              "enum": [
+                "bmr",
+                "least_intake",
+                "deficit",
+                "weekly_loss",
+                "no_deficit",
+                "surplus",
+                "step"
+              ],
+              "type": "string"
+            },
+            "title": "Limits",
+            "type": "array"
+          },
+          "mean_intake_kcal": {
+            "description": "The mean intake of the logged days in that estimate's latest window",
+            "title": "Mean Intake Kcal",
+            "type": "number"
+          },
+          "planned_kg_per_week": {
+            "description": "What the proposed target means for the weight: its distance from `tdee_kcal` divided by 1100; negative for a loss",
+            "title": "Planned Kg Per Week",
+            "type": "number"
+          },
+          "rule": {
+            "const": "energy_target",
+            "title": "Rule",
+            "type": "string"
+          },
+          "tdee_kcal": {
+            "description": "The estimated daily expenditure, as `GET /v1/nutrition/tdee` gives it for the day before the review",
+            "title": "Tdee Kcal",
+            "type": "number"
+          },
+          "trend_kg": {
+            "description": "The trend weight on the day before the review, as `GET /v1/nutrition/tdee` gives it for that day",
+            "title": "Trend Kg",
+            "type": "number"
+          },
+          "weight_kg": {
+            "description": "The weight `bmr_kcal` is computed with: the higher of the trend weight and the latest weight",
+            "title": "Weight Kg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "rule",
+          "atomic",
+          "goal_id",
+          "goal_kg",
+          "trend_kg",
+          "weight_kg",
+          "bmr_kcal",
+          "tdee_kcal",
+          "mean_intake_kcal",
+          "aimed_kcal",
+          "planned_kg_per_week",
+          "limits"
+        ],
+        "title": "EnergyTargetReason",
         "type": "object"
       },
       "Equipment": {
@@ -5154,6 +5278,46 @@
         "title": "KcalSource",
         "type": "string"
       },
+      "KcalTargetChanged": {
+        "description": "The calorie target of the nutrition profile.",
+        "examples": [
+          {
+            "after": 2250,
+            "before": 2400,
+            "type": "kcal_target_changed"
+          }
+        ],
+        "properties": {
+          "after": {
+            "description": "The target it proposes, in kcal a day",
+            "title": "After",
+            "type": "integer"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The target it replaces, in kcal a day; null: none was set",
+            "title": "Before"
+          },
+          "type": {
+            "const": "kcal_target_changed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "after"
+        ],
+        "title": "KcalTargetChanged",
+        "type": "object"
+      },
       "LastPerformance": {
         "description": "Working sets of the most recent other workout that logged the exercise.",
         "properties": {
@@ -6977,7 +7141,7 @@
           {
             "activity_baseline": "light",
             "birth_year": 1991,
-            "bmr_kcal": 1795.0,
+            "bmr_kcal": 1755.0,
             "height_cm": 180,
             "kcal_target": 2600,
             "protein_target_g": 140,
@@ -8283,6 +8447,66 @@
             "source": "rules",
             "stale": false,
             "status": "approved"
+          },
+          {
+            "changes": [
+              {
+                "applied": false,
+                "change": {
+                  "after": 2250,
+                  "before": 2400,
+                  "type": "kcal_target_changed"
+                },
+                "index": 0,
+                "minor": false,
+                "reason": 0
+              },
+              {
+                "applied": false,
+                "change": {
+                  "after": 130,
+                  "before": 120,
+                  "type": "protein_target_changed"
+                },
+                "index": 1,
+                "minor": false,
+                "reason": 1
+              }
+            ],
+            "created_at": "2026-12-13T17:37:06Z",
+            "exercises": [],
+            "id": 13,
+            "kind": "nutrition",
+            "reasons": [
+              {
+                "aimed_kcal": 2082.2,
+                "atomic": false,
+                "bmr_kcal": 1755.0,
+                "goal_id": 7,
+                "goal_kg": 75.0,
+                "limits": [
+                  "step"
+                ],
+                "mean_intake_kcal": 2290.0,
+                "planned_kg_per_week": -0.25,
+                "rule": "energy_target",
+                "tdee_kcal": 2522.2,
+                "trend_kg": 80.0,
+                "weight_kg": 80.0
+              },
+              {
+                "atomic": false,
+                "high_g": 176.0,
+                "low_g": 128.0,
+                "rule": "protein_target",
+                "trend_kg": 80.0,
+                "weight_kg": 80.0
+              }
+            ],
+            "review_date": "2026-12-13",
+            "source": "rules",
+            "stale": false,
+            "status": "pending"
           }
         ],
         "properties": {
@@ -8295,7 +8519,7 @@
                 "type": "null"
               }
             ],
-            "description": "The program's version that its approval wrote, or the review itself when it applied the changes; null while nothing is applied",
+            "description": "The program's version that its approval wrote, or the review itself when it applied the changes; null while nothing is applied, and always for `nutrition`: its approval writes the targets into the nutrition profile, which has no versions",
             "title": "Applied Version"
           },
           "base_version": {
@@ -8311,7 +8535,7 @@
             "title": "Base Version"
           },
           "changes": {
-            "description": "What it changes, in the order of a program's diff (ADR 0043)",
+            "description": "What it changes: in the order of a program's diff (ADR 0043), or the calories before the protein",
             "items": {
               "$ref": "#/components/schemas/ProposedChangeOut"
             },
@@ -8382,9 +8606,11 @@
                 "mapping": {
                   "deload": "#/components/schemas/DeloadReason",
                   "deload_end": "#/components/schemas/DeloadEndReason",
+                  "energy_target": "#/components/schemas/EnergyTargetReason",
                   "goal_volume_cut": "#/components/schemas/GoalVolumeCutReason",
                   "low_adherence": "#/components/schemas/LowAdherenceReason",
                   "overperformance": "#/components/schemas/OverperformanceReason",
+                  "protein_target": "#/components/schemas/ProteinTargetReason",
                   "stalled_lift": "#/components/schemas/StalledLiftReason",
                   "template_switch": "#/components/schemas/TemplateSwitchReason",
                   "volume_rebalance": "#/components/schemas/VolumeRebalanceReason"
@@ -8415,6 +8641,12 @@
                 },
                 {
                   "$ref": "#/components/schemas/VolumeRebalanceReason"
+                },
+                {
+                  "$ref": "#/components/schemas/EnergyTargetReason"
+                },
+                {
+                  "$ref": "#/components/schemas/ProteinTargetReason"
                 }
               ]
             },
@@ -8431,7 +8663,7 @@
             "$ref": "#/components/schemas/ProposalSource"
           },
           "stale": {
-            "description": "Pending, but the program has changed since: it can only be rejected",
+            "description": "Pending, but what it was computed from has changed since, so it can only be rejected: the program; for `nutrition` a target it replaces, the weight goal, or the data of the nutrition profile that its reasons rest on",
             "title": "Stale",
             "type": "boolean"
           },
@@ -8460,6 +8692,66 @@
         "examples": [
           {
             "items": [
+              {
+                "changes": [
+                  {
+                    "applied": false,
+                    "change": {
+                      "after": 2250,
+                      "before": 2400,
+                      "type": "kcal_target_changed"
+                    },
+                    "index": 0,
+                    "minor": false,
+                    "reason": 0
+                  },
+                  {
+                    "applied": false,
+                    "change": {
+                      "after": 130,
+                      "before": 120,
+                      "type": "protein_target_changed"
+                    },
+                    "index": 1,
+                    "minor": false,
+                    "reason": 1
+                  }
+                ],
+                "created_at": "2026-12-13T17:37:06Z",
+                "exercises": [],
+                "id": 13,
+                "kind": "nutrition",
+                "reasons": [
+                  {
+                    "aimed_kcal": 2082.2,
+                    "atomic": false,
+                    "bmr_kcal": 1755.0,
+                    "goal_id": 7,
+                    "goal_kg": 75.0,
+                    "limits": [
+                      "step"
+                    ],
+                    "mean_intake_kcal": 2290.0,
+                    "planned_kg_per_week": -0.25,
+                    "rule": "energy_target",
+                    "tdee_kcal": 2522.2,
+                    "trend_kg": 80.0,
+                    "weight_kg": 80.0
+                  },
+                  {
+                    "atomic": false,
+                    "high_g": 176.0,
+                    "low_g": 128.0,
+                    "rule": "protein_target",
+                    "trend_kg": 80.0,
+                    "weight_kg": 80.0
+                  }
+                ],
+                "review_date": "2026-12-13",
+                "source": "rules",
+                "stale": false,
+                "status": "pending"
+              },
               {
                 "base_version": 4,
                 "changes": [
@@ -8706,12 +8998,12 @@
         ],
         "properties": {
           "applied": {
-            "description": "It is in the version `applied_version`; false while nothing is applied, and for a change an approval left out",
+            "description": "It went into the version `applied_version`, or for `nutrition` into the nutrition profile; false while nothing is applied, and for a change an approval left out",
             "title": "Applied",
             "type": "boolean"
           },
           "change": {
-            "description": "In the form of a program's diff (ADR 0043)",
+            "description": "For `kind` `program` in the form of a program's diff (ADR 0043); for `nutrition` a target of the nutrition profile, `kcal_target_changed` or `protein_target_changed` (ADR 0046)",
             "discriminator": {
               "mapping": {
                 "day_added": "#/components/schemas/DayAdded",
@@ -8723,8 +9015,10 @@
                 "exercise_swapped": "#/components/schemas/ExerciseSwapped",
                 "exercises_reordered": "#/components/schemas/ExercisesReordered",
                 "goal_changed": "#/components/schemas/GoalChanged",
+                "kcal_target_changed": "#/components/schemas/KcalTargetChanged",
                 "program_renamed": "#/components/schemas/ProgramRenamed",
                 "progression_changed": "#/components/schemas/ProgressionChanged",
+                "protein_target_changed": "#/components/schemas/ProteinTargetChanged",
                 "reps_changed": "#/components/schemas/RepsChanged",
                 "rest_changed": "#/components/schemas/RestChanged",
                 "sets_changed": "#/components/schemas/SetsChanged",
@@ -8781,6 +9075,12 @@
               },
               {
                 "$ref": "#/components/schemas/ProgressionChanged"
+              },
+              {
+                "$ref": "#/components/schemas/KcalTargetChanged"
+              },
+              {
+                "$ref": "#/components/schemas/ProteinTargetChanged"
               }
             ],
             "title": "Change"
@@ -8809,6 +9109,109 @@
           "applied"
         ],
         "title": "ProposedChangeOut",
+        "type": "object"
+      },
+      "ProteinTargetChanged": {
+        "description": "The protein target of the nutrition profile.",
+        "examples": [
+          {
+            "after": 130,
+            "before": 120,
+            "type": "protein_target_changed"
+          }
+        ],
+        "properties": {
+          "after": {
+            "description": "The target it proposes, in g a day",
+            "title": "After",
+            "type": "integer"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The target it replaces, in g a day; null: none was set",
+            "title": "Before"
+          },
+          "type": {
+            "const": "protein_target_changed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "after"
+        ],
+        "title": "ProteinTargetChanged",
+        "type": "object"
+      },
+      "ProteinTargetReason": {
+        "description": "The protein target lies below 1.6 g per kg, or there is none. A target above the range\nstays as it is.",
+        "examples": [
+          {
+            "atomic": false,
+            "high_g": 176.0,
+            "low_g": 128.0,
+            "rule": "protein_target",
+            "trend_kg": 80.0,
+            "weight_kg": 80.0
+          },
+          {
+            "atomic": false,
+            "high_g": 213.8,
+            "low_g": 155.5,
+            "rule": "protein_target",
+            "trend_kg": 104.0,
+            "weight_kg": 97.2
+          }
+        ],
+        "properties": {
+          "atomic": {
+            "description": "Its changes can only be approved together: true for `low_adherence`",
+            "title": "Atomic",
+            "type": "boolean"
+          },
+          "high_g": {
+            "description": "2.2 g per kg of `weight_kg`",
+            "title": "High G",
+            "type": "number"
+          },
+          "low_g": {
+            "description": "1.6 g per kg of `weight_kg`; the proposed target is this, rounded up to 5 g",
+            "title": "Low G",
+            "type": "number"
+          },
+          "rule": {
+            "const": "protein_target",
+            "title": "Rule",
+            "type": "string"
+          },
+          "trend_kg": {
+            "description": "The trend weight on the day before the review, as `GET /v1/nutrition/tdee` gives it for that day",
+            "title": "Trend Kg",
+            "type": "number"
+          },
+          "weight_kg": {
+            "description": "The weight the range is computed with: the trend weight, up to the weight at a BMI of 30 for the profile's height",
+            "title": "Weight Kg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "rule",
+          "atomic",
+          "trend_kg",
+          "weight_kg",
+          "low_g",
+          "high_g"
+        ],
+        "title": "ProteinTargetReason",
         "type": "object"
       },
       "PrsOut": {
@@ -8880,16 +9283,16 @@
                 ],
                 "activity_baseline": "light",
                 "balance_complete": true,
-                "balance_kcal": -707.6,
-                "baseline_kcal": 2468.1,
-                "bmr_kcal": 1795.0,
+                "balance_kcal": -652.6,
+                "baseline_kcal": 2413.1,
+                "bmr_kcal": 1755.0,
                 "carbs_g": 270.0,
                 "date": "2026-10-14",
                 "entry_count": 9,
                 "exercise_complete": true,
                 "exercise_kcal": 650.0,
                 "exercise_unknown_count": 0,
-                "expenditure_kcal": 3118.1,
+                "expenditure_kcal": 3063.1,
                 "fat_g": 80.4,
                 "free_sugars_g": 18.0,
                 "intake_kcal": 2410.5,
@@ -11454,6 +11857,294 @@
           "last_synced_at"
         ],
         "title": "SyncStatusOut",
+        "type": "object"
+      },
+      "TdeeGap": {
+        "description": "Why there is no estimate.",
+        "enum": [
+          "no_profile",
+          "no_body_weight",
+          "not_enough_logged_days",
+          "not_enough_weights",
+          "out_of_range"
+        ],
+        "title": "TdeeGap",
+        "type": "string"
+      },
+      "TdeeOut": {
+        "examples": [
+          {
+            "as_of": "2026-12-12",
+            "bmr_kcal": 1755.0,
+            "logged_day_kcal": 1404.0,
+            "status": "ok",
+            "tdee_kcal": 2522.2,
+            "trend_kg": 80.0,
+            "windows": [
+              {
+                "days": 21,
+                "first_day": "2026-11-22",
+                "last_day": "2026-12-12",
+                "logged_days": 19,
+                "mean_intake_kcal": 2290.0,
+                "partly_logged_days": 1,
+                "tdee_kcal": 2400.0,
+                "weight_change_kg_per_week": -0.1,
+                "weights": 10
+              },
+              {
+                "days": 21,
+                "first_day": "2026-11-15",
+                "last_day": "2026-12-05",
+                "logged_days": 19,
+                "mean_intake_kcal": 2330.0,
+                "partly_logged_days": 2,
+                "tdee_kcal": 2550.0,
+                "weight_change_kg_per_week": -0.2,
+                "weights": 10
+              },
+              {
+                "days": 21,
+                "first_day": "2026-11-08",
+                "last_day": "2026-11-28",
+                "logged_days": 20,
+                "mean_intake_kcal": 2345.0,
+                "partly_logged_days": 1,
+                "tdee_kcal": 2400.0,
+                "weight_change_kg_per_week": -0.05,
+                "weights": 10
+              },
+              {
+                "days": 14,
+                "first_day": "2026-11-08",
+                "last_day": "2026-11-21",
+                "logged_days": 13,
+                "mean_intake_kcal": 2480.0,
+                "partly_logged_days": 1,
+                "tdee_kcal": 2700.0,
+                "weight_change_kg_per_week": -0.2,
+                "weights": 7
+              }
+            ]
+          },
+          {
+            "as_of": "2026-12-12",
+            "gap": "no_profile",
+            "status": "insufficient_data",
+            "windows": []
+          }
+        ],
+        "properties": {
+          "as_of": {
+            "description": "The last day it counts: yesterday in your time zone, because today's log is still open",
+            "format": "date",
+            "title": "As Of",
+            "type": "string"
+          },
+          "bmr_kcal": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The estimated BMR (Mifflin-St Jeor) on `as_of`, from the trend weight",
+            "title": "Bmr Kcal"
+          },
+          "gap": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TdeeGap"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null with `ok`. `no_profile`: no nutrition profile; `no_body_weight`: no weight up to `as_of`; `not_enough_logged_days`, `not_enough_weights`: the latest window's `gap`; `out_of_range`: the smoothed number lies outside 1.2 to 2.5 times `bmr_kcal`"
+          },
+          "logged_day_kcal": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What a day's entries reach for the day to count as logged: 80 % of `bmr_kcal`",
+            "title": "Logged Day Kcal"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TdeeStatus"
+          },
+          "tdee_kcal": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The estimated daily expenditure, smoothed over the windows; null unless `ok`",
+            "title": "Tdee Kcal"
+          },
+          "trend_kg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The trend weight on `as_of`",
+            "title": "Trend Kg"
+          },
+          "windows": {
+            "description": "Up to four, the latest first, each ending a week before the one above it; empty without a profile or a weight",
+            "items": {
+              "$ref": "#/components/schemas/TdeeWindowOut"
+            },
+            "title": "Windows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "as_of",
+          "windows"
+        ],
+        "title": "TdeeOut",
+        "type": "object"
+      },
+      "TdeeStatus": {
+        "enum": [
+          "ok",
+          "insufficient_data"
+        ],
+        "title": "TdeeStatus",
+        "type": "string"
+      },
+      "TdeeWindowOut": {
+        "description": "14 to 21 days in a row. One with a `gap` has no intake, no weight change and no estimate. It\nis shown with 21 days when no length has enough logged days, and at the longest length that has\nthem when only weights are missing.",
+        "examples": [
+          {
+            "days": 21,
+            "first_day": "2026-11-22",
+            "last_day": "2026-12-12",
+            "logged_days": 19,
+            "mean_intake_kcal": 2290.0,
+            "partly_logged_days": 1,
+            "tdee_kcal": 2400.0,
+            "weight_change_kg_per_week": -0.1,
+            "weights": 10
+          },
+          {
+            "days": 21,
+            "first_day": "2026-11-22",
+            "gap": "not_enough_logged_days",
+            "last_day": "2026-12-12",
+            "logged_days": 16,
+            "partly_logged_days": 5,
+            "weights": 10
+          }
+        ],
+        "properties": {
+          "days": {
+            "description": "14 to 21: the longest that begins with a logged day and has enough logged days; 21 when no length has",
+            "title": "Days",
+            "type": "integer"
+          },
+          "first_day": {
+            "format": "date",
+            "title": "First Day",
+            "type": "string"
+          },
+          "gap": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_enough_logged_days",
+                  "not_enough_weights"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`not_enough_logged_days`: fewer than 80 % of the days; `not_enough_weights`: fewer than six, or fewer than twelve days from the first to the last; null for a window that has both",
+            "title": "Gap"
+          },
+          "last_day": {
+            "format": "date",
+            "title": "Last Day",
+            "type": "string"
+          },
+          "logged_days": {
+            "description": "Days whose entries reach `logged_day_kcal`",
+            "title": "Logged Days",
+            "type": "integer"
+          },
+          "mean_intake_kcal": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Over the logged days, in kcal a day",
+            "title": "Mean Intake Kcal"
+          },
+          "partly_logged_days": {
+            "description": "Days with entries below `logged_day_kcal`; the mean leaves them out",
+            "title": "Partly Logged Days",
+            "type": "integer"
+          },
+          "tdee_kcal": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`mean_intake_kcal` minus 1100 kcal a day per kg a week of the unrounded slope (7700 kcal per kg)",
+            "title": "Tdee Kcal"
+          },
+          "weight_change_kg_per_week": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The median of the slopes between every two daily weights, rounded to 0.01; negative for a loss",
+            "title": "Weight Change Kg Per Week"
+          },
+          "weights": {
+            "description": "Days with a weight",
+            "title": "Weights",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "first_day",
+          "last_day",
+          "days",
+          "logged_days",
+          "partly_logged_days",
+          "weights"
+        ],
+        "title": "TdeeWindowOut",
         "type": "object"
       },
       "Template": {
@@ -17679,9 +18370,59 @@
         ]
       }
     },
+    "/v1/nutrition/tdee": {
+      "get": {
+        "description": "Estimates a day's energy expenditure from the food log and the daily weights: the mean intake of the logged days minus the slope of the weight times 7700 kcal per kg. It reads local days up to yesterday, in up to four windows of 14 to 21 days that end a week apart, and smooths them from the oldest on, each new one counting one third (ADR 0046). Where the data gives no estimate, `status` is `insufficient_data` and `gap` says what is missing; nothing is guessed, and a missing profile is an answer too. The expenditure of `/v1/nutrition/summary` is another estimate, from the profile and the activities.",
+        "operationId": "get_tdee_v1_nutrition_tdee_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TdeeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Estimated daily expenditure",
+        "tags": [
+          "nutrition"
+        ]
+      }
+    },
     "/v1/proposals": {
       "get": {
-        "description": "Your proposals, newest first, keyset-paginated by id: pass `next_before` back as `before`. A proposal holds typed changes to a program (ADR 0043) and the reasons for them; nothing changes until you approve it, except minor changes while `auto_apply_minor` of `/v1/me/settings` is on (ADR 0045).",
+        "description": "Your proposals, newest first, keyset-paginated by id: pass `next_before` back as `before`. A proposal holds typed changes and the reasons for them: to a program (ADR 0043), or for `kind` `nutrition` to the calorie and protein targets of `/v1/nutrition/profile` (ADR 0046). Nothing changes until you approve it, except minor changes to a program while `auto_apply_minor` of `/v1/me/settings` is on (ADR 0045).",
         "operationId": "list_proposals_v1_proposals_get",
         "parameters": [
           {
@@ -17883,7 +18624,7 @@
     },
     "/v1/proposals/{proposal_id}/approve": {
       "post": {
-        "description": "Applies every change, or the ones `changes` names, as one new version of the program with `change_source` `engine` and the rules' ids as its reason. The changes of a reason with `atomic` are applied together or not at all. A proposal is decided once, and not any more once the program has changed since it was made.",
+        "description": "Applies every change, or the ones `changes` names, as one new version of the program with `change_source` `engine` and the rules' ids as its reason. The changes of a reason with `atomic` are applied together or not at all. For `kind` `nutrition` it writes the targets into the nutrition profile instead and changes nothing else there; `before` of each change keeps the target it replaced. A proposal is decided once, and can no longer be approved once it is `stale`.",
         "operationId": "approve_proposal_v1_proposals__proposal_id__approve_post",
         "parameters": [
           {
@@ -17958,7 +18699,7 @@
                 }
               }
             },
-            "description": "It was decided before (`proposal_decided`), or the program has changed since it was made (`proposal_stale`)"
+            "description": "It was decided before (`proposal_decided`), or what it was computed from has changed since it was made, as `stale` says (`proposal_stale`)"
           },
           "422": {
             "content": {

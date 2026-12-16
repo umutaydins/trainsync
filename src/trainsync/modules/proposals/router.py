@@ -76,9 +76,10 @@ def _log_decided(user_id: int, answer: ProposalOut) -> None:
     summary="List proposals",
     description=(
         "Your proposals, newest first, keyset-paginated by id: pass `next_before` back as "
-        "`before`. A proposal holds typed changes to a program (ADR 0043) and the reasons for "
-        "them; nothing changes until you approve it, except minor changes while "
-        "`auto_apply_minor` of `/v1/me/settings` is on (ADR 0045)."
+        "`before`. A proposal holds typed changes and the reasons for them: to a program "
+        "(ADR 0043), or for `kind` `nutrition` to the calorie and protein targets of "
+        "`/v1/nutrition/profile` (ADR 0046). Nothing changes until you approve it, except minor "
+        "changes to a program while `auto_apply_minor` of `/v1/me/settings` is on (ADR 0045)."
     ),
     response_model=ProposalPage,
 )
@@ -133,8 +134,10 @@ async def get_proposal(
     description=(
         "Applies every change, or the ones `changes` names, as one new version of the program "
         "with `change_source` `engine` and the rules' ids as its reason. The changes of a "
-        "reason with `atomic` are applied together or not at all. A proposal is decided once, "
-        "and not any more once the program has changed since it was made."
+        "reason with `atomic` are applied together or not at all. For `kind` `nutrition` it "
+        "writes the targets into the nutrition profile instead and changes nothing else there; "
+        "`before` of each change keeps the target it replaced. A proposal is decided once, and "
+        "can no longer be approved once it is `stale`."
     ),
     response_model=ProposalOut,
     responses={
@@ -143,8 +146,8 @@ async def get_proposal(
         ),
         404: NOT_FOUND,
         409: error(
-            "It was decided before (`proposal_decided`), or the program has changed since it was "
-            "made (`proposal_stale`)",
+            "It was decided before (`proposal_decided`), or what it was computed from has changed "
+            "since it was made, as `stale` says (`proposal_stale`)",
             STALE,
         ),
         422: error(

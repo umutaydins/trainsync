@@ -16,6 +16,7 @@ from trainsync.modules.nutrition.schemas.summary import (
     RangeSummary,
     RangeTotals,
 )
+from trainsync.modules.nutrition.schemas.tdee import TdeeOut, TdeeWindowOut
 
 __all__ = [
     "ActivityEnergyOut",
@@ -33,4 +34,6 @@ __all__ = [
     "RangeSummary",
     "RangeTotals",
     "RemoteStatus",
+    "TdeeOut",
+    "TdeeWindowOut",
 ]

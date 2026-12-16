@@ -35,8 +35,8 @@ DAY_EXAMPLE: dict[str, Any] = {
     "kcal_target": 2600,
     "protein_target_g": 140,
     "kcal_remaining": 189.5,
-    "bmr_kcal": 1795.0,
-    "baseline_kcal": 2468.1,
+    "bmr_kcal": 1755.0,
+    "baseline_kcal": 2413.1,
     "activity_baseline": "light",
     "weight_kg": 80.0,
     "weight_date": "2026-10-12",
@@ -45,8 +45,8 @@ DAY_EXAMPLE: dict[str, Any] = {
     "exercise_unknown_count": 0,
     "exercise_complete": True,
     "activities": [ACTIVITY_ENERGY_EXAMPLE],
-    "expenditure_kcal": 3118.1,
-    "balance_kcal": -707.6,
+    "expenditure_kcal": 3063.1,
+    "balance_kcal": -652.6,
     "balance_complete": True,
 }
 RANGE_EXAMPLE: dict[str, Any] = {

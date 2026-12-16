@@ -1,17 +1,18 @@
-"""Requests and answers of `/v1/proposals` (P9.5, ADR 0045)."""
+"""Requests and answers of `/v1/proposals` (P9.5, ADR 0045; nutrition proposals: ADR 0046)."""
 
 from collections.abc import Mapping
 from datetime import date, datetime
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
 from trainsync.modules.proposals.changes import (
     OVERPERFORMANCE_EXAMPLE,
     SETS_CHANGE_EXAMPLE,
     STALLED_LIFT_EXAMPLE,
-    ProposedChange,
+    Minor,
     Reason,
+    ReasonPlace,
     exercises_of_reasons,
     stored_changes,
     stored_reasons,
@@ -23,10 +24,24 @@ from trainsync.modules.proposals.models import (
     ProposalSource,
     ProposalStatus,
 )
-from trainsync.modules.training.program_diff import named_exercises
+from trainsync.modules.proposals.nutrition.changes import (
+    ENERGY_REASON_EXAMPLE,
+    KCAL_CHANGE_EXAMPLE,
+    PROTEIN_CHANGE_EXAMPLE,
+    PROTEIN_REASON_EXAMPLE,
+    NutritionReason,
+    TargetChange,
+)
+from trainsync.modules.training.program_diff import DiffEntry, named_exercises
 from trainsync.modules.training.schemas import EXERCISE_EXAMPLE, ExerciseOut
 
 MAX_SELECTED = 1000
+
+# What an answer shows, of a proposal of either kind. The code that works on one kind reads that
+# kind's own types.
+AnyChange = Annotated[DiffEntry | TargetChange, Field(discriminator="type")]
+AnyReason = Annotated[Reason | NutritionReason, Field(discriminator="rule")]
+_REASONS: TypeAdapter[list[AnyReason]] = TypeAdapter(list[AnyReason])
 
 CHANGE_EXAMPLE: dict[str, Any] = {
     "index": 0,
@@ -122,6 +137,35 @@ APPROVED_EXAMPLE: dict[str, Any] = {
         }
     ],
 }
+# Toward 75 kg: 2250 kcal instead of 2400 and 130 g of protein instead of 120. The numbers are
+# worked out in `nutrition/changes.py`.
+NUTRITION_EXAMPLE: dict[str, Any] = {
+    "id": 13,
+    "kind": "nutrition",
+    "source": "rules",
+    "status": "pending",
+    "review_date": "2026-12-13",
+    "created_at": "2026-12-13T17:37:06Z",
+    "stale": False,
+    "changes": [
+        {
+            "index": 0,
+            "change": KCAL_CHANGE_EXAMPLE,
+            "reason": 0,
+            "minor": False,
+            "applied": False,
+        },
+        {
+            "index": 1,
+            "change": PROTEIN_CHANGE_EXAMPLE,
+            "reason": 1,
+            "minor": False,
+            "applied": False,
+        },
+    ],
+    "reasons": [ENERGY_REASON_EXAMPLE, PROTEIN_REASON_EXAMPLE],
+    "exercises": [],
+}
 
 
 REJECT_EXAMPLE: dict[str, Any] = {"note": "Not this week"}
@@ -158,18 +202,27 @@ class RejectIn(BaseModel):
     )
 
 
-class ProposedChangeOut(ProposedChange):
+class ProposedChangeOut(BaseModel):
     model_config = ConfigDict(frozen=True, json_schema_extra={"examples": [CHANGE_EXAMPLE]})
 
+    change: AnyChange = Field(
+        description="For `kind` `program` in the form of a program's diff (ADR 0043); for "
+        "`nutrition` a target of the nutrition profile, `kcal_target_changed` or "
+        "`protein_target_changed` (ADR 0046)"
+    )
+    reason: ReasonPlace
+    minor: Minor
     index: int = Field(description="Its place in `changes`: what an approval names it by")
     applied: bool = Field(
-        description="It is in the version `applied_version`; false while nothing is applied, and "
-        "for a change an approval left out"
+        description="It went into the version `applied_version`, or for `nutrition` into the "
+        "nutrition profile; false while nothing is applied, and for a change an approval left out"
     )
 
 
 class ProposalOut(BaseModel):
-    model_config = ConfigDict(json_schema_extra={"examples": [PENDING_EXAMPLE, APPROVED_EXAMPLE]})
+    model_config = ConfigDict(
+        json_schema_extra={"examples": [PENDING_EXAMPLE, APPROVED_EXAMPLE, NUTRITION_EXAMPLE]}
+    )
 
     id: int
     kind: ProposalKind
@@ -193,16 +246,20 @@ class ProposalOut(BaseModel):
     applied_version: int | None = Field(
         default=None,
         description="The program's version that its approval wrote, or the review itself when it "
-        "applied the changes; null while nothing is applied",
+        "applied the changes; null while nothing is applied, and always for `nutrition`: its "
+        "approval writes the targets into the nutrition profile, which has no versions",
     )
     note: str | None = Field(default=None, description="Your note on a rejection")
     stale: bool = Field(
-        description="Pending, but the program has changed since: it can only be rejected"
+        description="Pending, but what it was computed from has changed since, so it can only be "
+        "rejected: the program; for `nutrition` a target it replaces, the weight goal, or the data "
+        "of the nutrition profile that its reasons rest on"
     )
     changes: list[ProposedChangeOut] = Field(
-        description="What it changes, in the order of a program's diff (ADR 0043)"
+        description="What it changes: in the order of a program's diff (ADR 0043), or the calories "
+        "before the protein"
     )
-    reasons: list[Reason] = Field(description="Why: a rule's id with the numbers it saw")
+    reasons: list[AnyReason] = Field(description="Why: a rule's id with the numbers it saw")
     exercises: list[ExerciseOut] = Field(
         description="Every exercise the changes and the reasons name, by id, so they can be shown "
         "by name"
@@ -214,7 +271,6 @@ class ProposalOut(BaseModel):
     ) -> "ProposalOut":
         """`versions` holds the current version of each program of the user's, `exercises` at
         least every exercise `exercises_named` gives for the row."""
-        changes = stored_changes(row.payload)
         applied = set(row.applied_changes or [])
         return cls(
             id=row.id,
@@ -232,18 +288,19 @@ class ProposalOut(BaseModel):
             and row.program_id is not None
             and versions.get(row.program_id) != row.base_version,
             changes=[
-                ProposedChangeOut(
-                    index=i, change=c.change, reason=c.reason, minor=c.minor, applied=i in applied
-                )
-                for i, c in enumerate(changes)
+                ProposedChangeOut.model_validate({**stored, "index": i, "applied": i in applied})
+                for i, stored in enumerate(row.payload)
             ],
-            reasons=stored_reasons(row.reasons),
+            reasons=_REASONS.validate_python(row.reasons),
             exercises=[exercises[i] for i in exercises_named(row) if i in exercises],
         )
 
 
 def exercises_named(row: Proposal) -> list[int]:
-    """The ids of every exercise the proposal's changes and reasons name, in order."""
+    """The ids of every exercise the proposal's changes and reasons name, in order; a nutrition
+    proposal names none."""
+    if row.kind == ProposalKind.NUTRITION:
+        return []
     in_changes = named_exercises([c.change for c in stored_changes(row.payload)])
     return sorted({*in_changes, *exercises_of_reasons(stored_reasons(row.reasons))})
 
@@ -253,7 +310,12 @@ class ProposalPage(BaseModel):
 
     model_config = ConfigDict(
         json_schema_extra={
-            "examples": [{"items": [PENDING_EXAMPLE, APPROVED_EXAMPLE], "next_before": 11}]
+            "examples": [
+                {
+                    "items": [NUTRITION_EXAMPLE, PENDING_EXAMPLE, APPROVED_EXAMPLE],
+                    "next_before": 11,
+                }
+            ]
         }
     )
 

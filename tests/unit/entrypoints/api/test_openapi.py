@@ -9,6 +9,7 @@ import pytest
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.api.app import create_app
 from trainsync.modules.hevy.schemas import HevyWebhookIn
+from trainsync.modules.nutrition.schemas import TdeeOut
 from trainsync.modules.proposals.schemas import ProposalPage
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -83,6 +84,7 @@ EXAMPLES_KEEP_REQUIRED = (
     "ApproveIn",
     "DeloadEndReason",
     "DeloadReason",
+    "EnergyTargetReason",
     "GoalVolumeCutReason",
     "HevyConnectionOut",
     "HevyExerciseLinkIn",
@@ -99,9 +101,11 @@ EXAMPLES_KEEP_REQUIRED = (
     "ProgramVersionPage",
     "ProposalOut",
     "ProposalPage",
+    "ProteinTargetReason",
     "RejectIn",
     "RevertIn",
     "StalledLiftReason",
+    "TdeeOut",
     "TemplateSwitchReason",
     "VolumeRebalanceReason",
     "WorkoutSummary",
@@ -146,14 +150,15 @@ def test_examples_keep_their_required_fields(spec: dict[str, Any]) -> None:
     # The nested models were checked through the examples that hold them.
     assert {"HevyImportOut", "HevyBudgetOut", "CircuitOut", "HevyLinkCounts"} <= seen
     assert {"ProgramDayOut", "PlannedExerciseOut", "ProgramVersionOut", "ExerciseOut"} <= seen
-    assert {"ProposedChangeOut", "AdherenceWeek"} <= seen
+    assert {"ProposedChangeOut", "AdherenceWeek", "TdeeWindowOut"} <= seen
 
 
 def test_every_kind_of_reason_is_in_the_list_above(spec: dict[str, Any]) -> None:
-    """P9.5: a new member of the union `ProposalOut.reasons` holds joins the list."""
+    """P9.5: a new member of the union `ProposalOut.reasons` holds joins the list. Eight rules of
+    the program review, two of nutrition (P9.6)."""
     reasons = spec["components"]["schemas"]["ProposalOut"]["properties"]["reasons"]["items"]
     names = {member["$ref"].rsplit("/", 1)[-1] for member in reasons["oneOf"]}
-    assert len(names) == 8
+    assert len(names) == 10
     assert names <= set(EXAMPLES_KEEP_REQUIRED)
 
 
@@ -163,6 +168,22 @@ def test_the_proposal_examples_are_answers_the_api_gives(spec: dict[str, Any]) -
     for example in spec["components"]["schemas"]["ProposalPage"]["examples"]:
         page = ProposalPage.model_validate(example)
         assert page.model_dump(mode="json", exclude_none=True) == example
+
+
+def test_the_tdee_examples_are_answers_the_api_gives(spec: dict[str, Any]) -> None:
+    """P9.6: read back through the models; and the estimate follows from its windows, the oldest
+    first, each window's number from its intake and its change of weight (ADR 0046)."""
+    examples = spec["components"]["schemas"]["TdeeOut"]["examples"]
+    for example in examples:
+        answer = TdeeOut.model_validate(example)
+        assert answer.model_dump(mode="json", exclude_none=True) == example
+    estimated = examples[0]
+    so_far = None
+    for w in reversed(estimated["windows"]):
+        number = w["mean_intake_kcal"] - w["weight_change_kg_per_week"] * 1100
+        assert number == pytest.approx(w["tdee_kcal"])
+        so_far = number if so_far is None else (2 * so_far + number) / 3
+    assert so_far == pytest.approx(estimated["tdee_kcal"], abs=0.05)
 
 
 def test_the_hevy_webhook_body_examples_are_bodies_the_route_takes(spec: dict[str, Any]) -> None:
@@ -288,6 +309,7 @@ def test_every_endpoint_is_documented(spec: dict[str, Any]) -> None:
         "PUT /v1/nutrition/profile",
         "GET /v1/nutrition/summary",
         "GET /v1/nutrition/summary/weekly",
+        "GET /v1/nutrition/tdee",
     }
 
 

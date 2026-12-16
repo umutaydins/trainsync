@@ -1,4 +1,5 @@
-"""What a proposal holds: its typed changes and the reasons for them (P9.5, ADR 0045).
+"""What a program proposal holds: its typed changes and the reasons for them (P9.5, ADR 0045).
+A nutrition proposal's are in `nutrition/changes.py`.
 
 A change is an entry of `training/program_diff.py` (ADR 0043). A proposal's list of changes is the
 diff between the program and its proposed content, in the diff's order; each names the reason it
@@ -56,6 +57,14 @@ Atomic = Annotated[
     bool, Field(description="Its changes can only be approved together: true for `low_adherence`")
 ]
 PlannedExercise = Annotated[int, Field(description="The planned exercise it judged")]
+ReasonPlace = Annotated[int, Field(description="The reason it belongs to: an index into `reasons`")]
+Minor = Annotated[
+    bool,
+    Field(
+        description="A rest, or a weight within 5 % of the working weight. With "
+        "`auto_apply_minor` on, the review applies a reason whose changes are all minor"
+    ),
+]
 # One session's working sets, in order.
 Reps = tuple[int, ...]
 
@@ -273,11 +282,8 @@ class ProposedChange(BaseModel):
     model_config = _example({"change": SETS_CHANGE_EXAMPLE, "reason": 0, "minor": False})
 
     change: DiffEntry = Field(description="In the form of a program's diff (ADR 0043)")
-    reason: int = Field(description="The reason it belongs to: an index into `reasons`")
-    minor: bool = Field(
-        description="A rest, or a weight within 5 % of the working weight. With "
-        "`auto_apply_minor` on, the review applies a reason whose changes are all minor"
-    )
+    reason: ReasonPlace
+    minor: Minor
 
 
 _CHANGES: TypeAdapter[list[ProposedChange]] = TypeAdapter(list[ProposedChange])
@@ -285,12 +291,12 @@ _REASONS: TypeAdapter[list[Reason]] = TypeAdapter(list[Reason])
 
 
 def stored_changes(payload: list[dict[str, Any]]) -> list[ProposedChange]:
-    """A proposal's changes, read back from `proposals.payload`."""
+    """A program proposal's changes, read back from `proposals.payload`."""
     return _CHANGES.validate_python(payload)
 
 
 def stored_reasons(reasons: list[dict[str, Any]]) -> list[Reason]:
-    """A proposal's reasons, read back from `proposals.reasons`."""
+    """A program proposal's reasons, read back from `proposals.reasons`."""
     return _REASONS.validate_python(reasons)
 
 

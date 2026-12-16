@@ -91,6 +91,11 @@ class Proposal(Base):
             "(applied_changes IS NULL OR cardinality(applied_changes) >= 1)",
             name="applied_changes",
         ),
+        # The review applies minor changes of a program alone: a target is the user's to approve
+        # (ADR 0046).
+        CheckConstraint(
+            "kind <> 'nutrition' OR status <> 'applied'", name="nutrition_never_applied"
+        ),
         CheckConstraint(
             "note IS NULL OR (status = 'rejected' AND "
             f"char_length(note) BETWEEN 1 AND {MAX_NOTE_LENGTH})",
@@ -108,6 +113,13 @@ class Proposal(Base):
             "program_id",
             unique=True,
             postgresql_where=text("status = 'pending'"),
+        ),
+        # At most one pending nutrition proposal per user.
+        Index(
+            "uq_proposals_pending_nutrition",
+            "user_id",
+            unique=True,
+            postgresql_where=text("status = 'pending' AND kind = 'nutrition'"),
         ),
     )
 

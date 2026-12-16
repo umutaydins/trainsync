@@ -92,14 +92,8 @@ async def latest_weight(
     return await weights.latest_daily(MeasurementKind.WEIGHT, zone, on_or_before=day)
 
 
-async def energy_days(
-    session: AsyncSession, user_id: int, zone: ZoneInfo, start: date, end: date
-) -> list[DayEnergy]:
-    """One `DayEnergy` per UTC day in `start`..`end` (inclusive), zero-filled. A day's weight is
-    the latest daily weight on or before it, read in the user's zone (`latest_weight`)."""
-    repo = NutritionRepository(session, user_id)
-    profile = await repo.profile()
-
+async def daily_intake(repo: NutritionRepository, start: date, end: date) -> dict[date, Intake]:
+    """The intake of each day in `start`..`end` (inclusive) that has entries."""
     entries: dict[date, list[IntakeEntry]] = defaultdict(list)
     for log, _ in await repo.log_entries(start, end):
         # The values snapshotted at log time, not the food's current ones.
@@ -115,6 +109,18 @@ async def energy_days(
                 log.nova_group,
             )
         )
+    return {day: intake(of_day) for day, of_day in entries.items()}
+
+
+async def energy_days(
+    session: AsyncSession, user_id: int, zone: ZoneInfo, start: date, end: date
+) -> list[DayEnergy]:
+    """One `DayEnergy` per UTC day in `start`..`end` (inclusive), zero-filled. A day's weight is
+    the latest daily weight on or before it, read in the user's zone (`latest_weight`)."""
+    repo = NutritionRepository(session, user_id)
+    profile = await repo.profile()
+
+    intakes = await daily_intake(repo, start, end)
 
     athlete_ids = await ReadRepository(session, user_id).active_athlete_ids()
     activity_filter = ActivityFilter(
@@ -132,7 +138,7 @@ async def energy_days(
     result = []
     for day in days(start, end):
         weight = weights.get(day, weight)
-        day_intake = intake(entries.get(day, []))
+        day_intake = intakes.get(day, intake([]))
         bmr = estimate_bmr(profile, weight, day)
         baseline = (
             baseline_kcal(bmr.bmr, ActivityBaseline(profile.activity_baseline))
