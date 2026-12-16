@@ -78,6 +78,11 @@ for a third party. The plan, a simulation of drafts beside the weekly rules, and
   simulation), never above the weight last lifted.
 - The number check does not see a right number in a wrong sentence, nor "half" or "twice". Clients show the typed
   reason beside the text.
+- How loose that is: with every number of 71 made-up good texts moved by a plausible step, the check let 9 % of the
+  wrong weights pass and 52 % of the wrong small counts (sets, reps, sessions off by 1 or 2), because a small number
+  nearly always stands somewhere in the request. It refused 3 of the 71 as they were; each costs the user a call.
+- The weight "before" a change that an explanation names is the one last lifted, not the program's stored start
+  weight, which can be months old.
 - The key is in the environment of the `api` service, the process the internet reaches.
 - Anthropic keeps inputs and outputs for up to 30 days, longer when they are flagged under its usage policy (its
   privacy page, read on the date above). The privacy page of the web says what is sent before the switch goes on
