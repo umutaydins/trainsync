@@ -32,9 +32,11 @@ from three files in `docs/research/`, named where they are used.
 - **Who gets no proposal, and no deficit.**
   - No proposal at all for a user who may be under 18, judged by the birth year
     (`energy-deficit-limits.md`).
-  - No target below the estimate while the trend weight or the weight goal lies below a BMI of 20, or 22
-    from the age of 70. These are the lines for a low BMI of the GLIM consensus. They are stricter than
-    underweight (18.5) and more permissive than the guidelines on weight loss, which start at 25.
+  - While the trend weight or the weight goal lies below a BMI of 20, or 22 from the age of 70, the app
+    only raises a calorie target the user already has, and never to less than the estimate. It proposes
+    no first target and no lower one. These are the lines for a low BMI of the GLIM consensus. They are
+    stricter than underweight (18.5) and more permissive than the guidelines on weight loss, which start
+    at 25.
   - No calories and no protein without an active weight goal, without an estimate, or with fewer than
     five logged days in the last seven.
 - **The limits, in this order.** Safety comes before the goal and before the step.
@@ -73,6 +75,10 @@ from three files in `docs/research/`, named where they are used.
 - No deficit below a BMI of 25, as the NHS app does: fully backed, but it leaves out most lean people who
   train. 18.5: the line of harm itself, with no distance to it.
 - The step before the limits: the API would propose targets below the BMR, week after week.
+- Under the line for a low BMI, the estimate as the floor and nothing more: it holds on paper only. A woman
+  at a BMI of 19 who logs three quarters, then everything, was told to eat 1595 kcal while she burned 2120,
+  and one who wanted to gain lost 0.5 % a week. An estimate for them only from 1.4 times the BMR on: the
+  real deficit was still 14 %.
 - Protein per kg of the whole weight at any BMI: 224 g for 140 kg, where the sources on obesity say that the
   actual weight overestimates the need. Lowering a target above 2.2 g/kg: lean people in a deficit have
   support for more.
@@ -84,6 +90,15 @@ from three files in `docs/research/`, named where they are used.
   reaches a real deficit of about 28 % (up to 34 % if they are very active) and loses about 1 % a week
   for some four weeks, until the estimate has caught up.** The log cannot show it, and no bound that was
   tried catches it without shutting out people who log well.
+- **The limits hold for the estimate, not for the person.** Of 1500 simulated people who log well, 7 in 100
+  had a real deficit above 25 % in their worst four weeks (25.6 % at the 95th percentile, 27.9 % at the
+  99th), and three were once given a target below their true BMR, by 85 kcal at most.
+- **Someone who becomes much more active during a loss is in a larger deficit until the estimate has caught
+  up, which takes about four weeks**: 25 % (29 % at the 95th percentile) from 1.55 to 1.9 times the BMR,
+  32 % (36 %) to 2.2 times. The same target kept without the app does worse (29 % and 38 %). The clients say
+  so beside the calories (P9.8).
+- Someone under the line for a low BMI who has no calorie target gets no calories proposed, also if they log
+  everything and want to gain. They can type a target, and the app then only raises it.
 - Someone who weighs once a week, or who hardly eats on two days of every week, gets no estimate.
 - An endurance athlete in heavy training can truly burn more than 2.5 times the BMR and gets none either.
 - The BMR is itself an estimate, off by more than 10 % for one person in five to one in three, and the
