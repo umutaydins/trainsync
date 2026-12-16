@@ -2391,7 +2391,7 @@
         ],
         "properties": {
           "aimed_kcal": {
-            "description": "What the goal asks for: the pace its date needs, a loss at most 0.75 % of the trend weight a week; without a date, or once it has passed, 0.5 % a week for a loss and 0.25 % for a gain, which is 150 kcal a day at least; `tdee_kcal` once the goal is reached",
+            "description": "What the goal asks for: the pace its date needs, a loss at most 0.75 % of the trend weight a week and a gain at most 115 % of `tdee_kcal` (`limits` names `weekly_loss` or `surplus` when the goal asked for more); without a date, or once it has passed, 0.5 % a week for a loss and 0.25 % for a gain, which is 150 kcal a day at least; `tdee_kcal` once the goal is reached",
             "title": "Aimed Kcal",
             "type": "number"
           },

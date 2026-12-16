@@ -79,6 +79,20 @@ class ProposalRepository:
         )
         return list(await self._session.scalars(stmt))
 
+    async def nutrition_since(self, first: date) -> list[Proposal]:
+        """The user's nutrition proposals of the reviews from this Sunday on, whatever became of
+        them, oldest first."""
+        stmt = (
+            select(Proposal)
+            .where(
+                Proposal.user_id == self._user_id,
+                Proposal.kind == ProposalKind.NUTRITION.value,
+                Proposal.review_date >= first,
+            )
+            .order_by(Proposal.id)
+        )
+        return list(await self._session.scalars(stmt))
+
     async def expire(self, before: date, now: datetime) -> int:
         """Expire every proposal of the user that still waits from a review before this Sunday,
         of any program; how many. It takes no program row (ADR 0045, "Locks")."""

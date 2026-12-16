@@ -14,10 +14,10 @@ so a target can be checked from its reason.
 from datetime import date
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from trainsync.modules.body.schemas import Number
-from trainsync.modules.proposals.changes import Atomic
+from trainsync.modules.proposals.changes import Atomic, Minor, ReasonPlace
 
 # One person: male, born 1991, 180 cm, a trend weight of 80.00 kg (the latest weight is lower), a
 # goal of 75 kg without a date, the estimate of `TDEE_EXAMPLE` (`nutrition/schemas/tdee.py`).
@@ -105,6 +105,18 @@ TargetChange = Annotated[
     KcalTargetChanged | ProteinTargetChanged,
     Field(discriminator="type"),
 ]
+ChangeType = Literal["kcal_target_changed", "protein_target_changed"]
+
+# The limits of ADR 0046 in the order a reason names them: the floors, the ceiling, the step.
+Limit = Literal[
+    "bmr",
+    "least_intake",
+    "deficit",
+    "weekly_loss",
+    "no_deficit",
+    "surplus",
+    "step",
+]
 
 
 class EnergyTargetReason(BaseModel):
@@ -137,25 +149,16 @@ class EnergyTargetReason(BaseModel):
     )
     aimed_kcal: Number = Field(
         description="What the goal asks for: the pace its date needs, a loss at most 0.75 % of the "
-        "trend weight a week; without a date, or once it has passed, 0.5 % a week for a loss and "
-        "0.25 % for a gain, which is 150 kcal a day at least; `tdee_kcal` once the goal is reached"
+        "trend weight a week and a gain at most 115 % of `tdee_kcal` (`limits` names `weekly_loss` "
+        "or `surplus` when the goal asked for more); without a date, or once it has passed, 0.5 % "
+        "a week for a loss and 0.25 % for a gain, which is 150 kcal a day at least; `tdee_kcal` "
+        "once the goal is reached"
     )
     planned_kg_per_week: Number = Field(
         description="What the proposed target means for the weight: its distance from `tdee_kcal` "
         "divided by 1100; negative for a loss"
     )
-    limits: tuple[
-        Literal[
-            "bmr",
-            "least_intake",
-            "deficit",
-            "weekly_loss",
-            "no_deficit",
-            "surplus",
-            "step",
-        ],
-        ...,
-    ] = Field(
+    limits: tuple[Limit, ...] = Field(
         description="Each limit that moved the number between the goal's pace and the proposed "
         "target (ADR 0046); empty when none did. At least: `bmr` (`bmr_kcal`), `least_intake` "
         "(1200 kcal for female, 1500 for male), `deficit` (75 % of `tdee_kcal`), `weekly_loss` (a "
@@ -192,3 +195,22 @@ NutritionReason = Annotated[
     EnergyTargetReason | ProteinTargetReason,
     Field(discriminator="rule"),
 ]
+
+
+class ProposedTarget(BaseModel):
+    """One change of a target as `proposals.payload` holds it, with its place in the list of
+    reasons."""
+
+    model_config = _examples({"change": KCAL_CHANGE_EXAMPLE, "reason": 0, "minor": False})
+
+    change: TargetChange
+    reason: ReasonPlace
+    minor: Minor
+
+
+_TARGETS: TypeAdapter[list[ProposedTarget]] = TypeAdapter(list[ProposedTarget])
+
+
+def stored_targets(payload: list[dict[str, Any]]) -> list[ProposedTarget]:
+    """A nutrition proposal's changes, read back from `proposals.payload`."""
+    return _TARGETS.validate_python(payload)
