@@ -33,7 +33,7 @@ STALLED_LIFT_EXAMPLE: dict[str, Any] = {
     "atomic": False,
     "exercise_id": 20,
     "weight_kg": 80.0,
-    "reps": [[5, 5, 5, 5, 5], [5, 5, 5, 5, 4], [5, 5, 5, 5, 5]],
+    "reps": [[5, 5, 5, 5, 5], [5, 5, 5, 5, 5], [5, 5, 5, 5, 4]],
     "action": "reps",
     "to_kg": 72.5,
 }
@@ -61,7 +61,8 @@ Reps = tuple[int, ...]
 
 
 class StalledLiftReason(BaseModel):
-    """Three sessions at one weight, in which neither the best set nor the total reps grew."""
+    """Three sessions with all the planned sets at one weight, in which neither the best set nor
+    the total reps grew."""
 
     model_config = _example(STALLED_LIFT_EXAMPLE)
 
@@ -70,7 +71,8 @@ class StalledLiftReason(BaseModel):
     exercise_id: PlannedExercise
     weight_kg: Kg = Field(description="The weight of the three sessions")
     reps: tuple[Reps, ...] = Field(
-        description="The reps of the working sets of the three sessions, oldest session first"
+        description="The reps of the working sets of the three sessions, which had all the planned "
+        "sets, oldest session first"
     )
     action: Literal["reps", "swap"] = Field(
         description="`reps`: another rep range, with the weight for it; `swap`: another exercise"

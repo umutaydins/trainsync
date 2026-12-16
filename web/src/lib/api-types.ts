@@ -6161,14 +6161,14 @@ export interface components {
          *               5,
          *               5,
          *               5,
-         *               4
+         *               5
          *             ],
          *             [
          *               5,
          *               5,
          *               5,
          *               5,
-         *               5
+         *               4
          *             ]
          *           ],
          *           "rule": "stalled_lift",
@@ -6406,14 +6406,14 @@ export interface components {
          *                   5,
          *                   5,
          *                   5,
-         *                   4
+         *                   5
          *                 ],
          *                 [
          *                   5,
          *                   5,
          *                   5,
          *                   5,
-         *                   5
+         *                   4
          *                 ]
          *               ],
          *               "rule": "stalled_lift",
@@ -7502,7 +7502,8 @@ export interface components {
         };
         /**
          * StalledLiftReason
-         * @description Three sessions at one weight, in which neither the best set nor the total reps grew.
+         * @description Three sessions with all the planned sets at one weight, in which neither the best set nor
+         *     the total reps grew.
          * @example {
          *       "action": "reps",
          *       "atomic": false,
@@ -7520,14 +7521,14 @@ export interface components {
          *           5,
          *           5,
          *           5,
-         *           4
+         *           5
          *         ],
          *         [
          *           5,
          *           5,
          *           5,
          *           5,
-         *           5
+         *           4
          *         ]
          *       ],
          *       "rule": "stalled_lift",
@@ -7554,7 +7555,7 @@ export interface components {
             exercise_id: number;
             /**
              * Reps
-             * @description The reps of the working sets of the three sessions, oldest session first
+             * @description The reps of the working sets of the three sessions, which had all the planned sets, oldest session first
              */
             reps: number[][];
             /**

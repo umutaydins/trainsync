@@ -20,7 +20,12 @@ from trainsync.modules.proposals.changes import (
     StalledLiftReason,
 )
 from trainsync.modules.proposals.rules.exposures import Exposure, at_place, judged
-from trainsync.modules.proposals.rules.past import end_answered, sets_off
+from trainsync.modules.proposals.rules.past import (
+    end_answered,
+    place_declined,
+    sets_off,
+    swapped_out,
+)
 from trainsync.modules.proposals.rules.values import (
     Firing,
     PastProposal,
@@ -113,10 +118,11 @@ def deload(review: Review, planned: Planned, _fired: Sequence[Firing]) -> Firing
 
 def stalled_lift(review: Review, planned: Planned, fired: Sequence[Firing]) -> Firing | None:
     """Another rep range with the weight for it, and one set less where more than three are
-    planned; where the range cannot go up, another exercise of the same kind."""
+    planned; where the range cannot go up, another exercise of the same kind. Not for three reviews
+    after the user's no to it here."""
     exercise = planned.exercise
     stalled = _stalled(exercise, _loaded(review, planned))
-    if not stalled:
+    if not stalled or place_declined(review, planned, StalledLiftReason):
         return None
     rep_max = exercise.rep_max + MORE_REPS
     action: Literal["reps", "swap"]
@@ -193,34 +199,38 @@ def _weight_for(rep_max: int, latest: Exposure) -> Decimal:
 
 def _variation(review: Review, planned: Planned, fired: Sequence[Firing]) -> int | None:
     """The first other exercise with the same movement pattern, equipment and primary muscle that
-    no day of the program plans, nor another swap of this review brings in: two days would swap
-    with each other again and again."""
+    no day of the program plans, no swap of the last three reviews took out and no other swap of
+    this one brings in: days would swap with each other again and again."""
     lift = review.lifts[planned.exercise.exercise_id]
     if lift.movement_pattern is None:
         return None
-    there = {p.exercise.exercise_id for p in review.planned} | {
+    planned_now = {p.exercise.exercise_id for p in review.planned}
+    brought_in = {
         change.after.exercise_id
         for firing in fired
         for change in firing.changes
         if isinstance(change, ExerciseSwapped)
     }
+    excluded = planned_now | brought_in | swapped_out(review)
     kind = (lift.movement_pattern, lift.equipment, lift.primary_muscle)
     others = (
         other.id
         for other in review.lifts.values()
         if (other.movement_pattern, other.equipment, other.primary_muscle) == kind
-        and other.id not in there
+        and other.id not in excluded
     )
     return min(others, default=None)
 
 
 def overperformance(review: Review, planned: Planned, _fired: Sequence[Firing]) -> Firing | None:
-    """Twice the progression's increment."""
+    """Twice the progression's increment; not for three reviews after the user's no to it here."""
     exercise = planned.exercise
     last = _loaded(review, planned)[-2:]
     if len(last) < 2 or not all(
         _reached(e, exercise.sets, exercise.rep_max + REPS_PAST) for e in last
     ):
+        return None
+    if place_declined(review, planned, OverperformanceReason):
         return None
     load, rules = last[-1].load, review.progression
     lower_body = review.lifts[exercise.exercise_id].primary_muscle in LOWER_BODY

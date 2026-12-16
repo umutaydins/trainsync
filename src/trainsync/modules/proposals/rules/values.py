@@ -119,7 +119,7 @@ class Review:
     versions: tuple[Version, ...]
     lifts: Mapping[int, Lift]  # at least every planned exercise and every one with a pattern
     sessions: tuple[Session, ...]  # of the 28 days that end on the Sunday, oldest first
-    checkins: Mapping[date, CheckinStatus]  # at least of the two weeks that end on it
+    checkins: Mapping[date, CheckinStatus]  # of the same 28 days
     past: tuple[PastProposal, ...]  # of the program's three reviews before this one
     progression: Rules
     weight_goal: WeightGoal | None = None

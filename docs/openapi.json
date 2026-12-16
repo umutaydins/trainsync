@@ -8198,14 +8198,14 @@
                     5,
                     5,
                     5,
-                    4
+                    5
                   ],
                   [
                     5,
                     5,
                     5,
                     5,
-                    5
+                    4
                   ]
                 ],
                 "rule": "stalled_lift",
@@ -8549,14 +8549,14 @@
                         5,
                         5,
                         5,
-                        4
+                        5
                       ],
                       [
                         5,
                         5,
                         5,
                         5,
-                        5
+                        4
                       ]
                     ],
                     "rule": "stalled_lift",
@@ -10632,7 +10632,7 @@
         "type": "object"
       },
       "StalledLiftReason": {
-        "description": "Three sessions at one weight, in which neither the best set nor the total reps grew.",
+        "description": "Three sessions with all the planned sets at one weight, in which neither the best set nor\nthe total reps grew.",
         "examples": [
           {
             "action": "reps",
@@ -10651,14 +10651,14 @@
                 5,
                 5,
                 5,
-                4
+                5
               ],
               [
                 5,
                 5,
                 5,
                 5,
-                5
+                4
               ]
             ],
             "rule": "stalled_lift",
@@ -10687,7 +10687,7 @@
             "type": "integer"
           },
           "reps": {
-            "description": "The reps of the working sets of the three sessions, oldest session first",
+            "description": "The reps of the working sets of the three sessions, which had all the planned sets, oldest session first",
             "items": {
               "items": {
                 "type": "integer"

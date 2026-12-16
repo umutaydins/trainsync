@@ -385,7 +385,7 @@ async def test_the_exercises_are_the_library_s_and_the_user_s_own(
     assert lifts[BENCH].movement_pattern is MovementPattern.HORIZONTAL_PUSH
 
 
-async def test_the_check_ins_are_the_user_s_of_the_two_weeks(
+async def test_the_check_ins_are_the_user_s_of_the_28_days(
     sessionmaker: Sessions, alice: Lifter, bob: Lifter
 ) -> None:
     await _add(
@@ -393,18 +393,49 @@ async def test_the_check_ins_are_the_user_s_of_the_two_weeks(
         *[
             DailyCheckin(user_id=alice.id, date=day, status=status.value)
             for day, status in (
-                (date(2026, 11, 29), CheckinStatus.DONE),
-                (date(2026, 11, 30), CheckinStatus.REST),
+                (MONDAY - timedelta(days=1), CheckinStatus.DONE),
+                (MONDAY, CheckinStatus.REST),
                 (SUNDAY, CheckinStatus.SKIPPED),
-                (date(2026, 12, 14), CheckinStatus.DONE),
+                (SUNDAY + timedelta(days=1), CheckinStatus.DONE),
             )
         ],
         DailyCheckin(user_id=bob.id, date=date(2026, 12, 5), status="done"),
     )
     assert (await _read(sessionmaker, alice)).checkins == {
-        date(2026, 11, 30): CheckinStatus.REST,
+        MONDAY: CheckinStatus.REST,
         SUNDAY: CheckinStatus.SKIPPED,
     }
+
+
+async def test_this_sunday_is_in_doubt_for_who_trained_on_one_in_the_28_days(
+    sessionmaker: Sessions, alice: Lifter, bob: Lifter
+) -> None:
+    """Three days a week and one trained in each of the two weeks: 2 of 3 in the second with this
+    Sunday. Alice trained on the first Sunday of the 28 days, Bob on the one before them (A37)."""
+    three = program([ex(SQUAT, 3, 5, 8, 60)], [ex(BENCH, 5, 5, 5, 60)], [ex(SQUAT, 3, 8, 12, 50)])
+    november = datetime(2026, 11, 1, 12, tzinfo=UTC)
+    for who, sunday in ((alice, date(2026, 11, 22)), (bob, date(2026, 11, 15))):
+        async with sessionmaker.begin() as session:
+            await ProgramRepository(session, who.id).change(
+                who.program, three, source=ChangeSource.USER
+            )
+        await _dated(sessionmaker, who.program, november, november + timedelta(days=1))
+        await _add(
+            sessionmaker,
+            *[
+                DailyCheckin(user_id=who.id, date=day, status=status)
+                for day, status in (
+                    (sunday, "done"),
+                    (date(2026, 12, 1), "done"),
+                    (date(2026, 12, 8), "done"),
+                    (date(2026, 12, 9), "skipped"),
+                )
+            ],
+        )
+
+    for who, fires in ((alice, False), (bob, True)):
+        rules = [firing.reason.rule for firing in evaluate(await _read(sessionmaker, who))]
+        assert ("low_adherence" in rules) is fires
 
 
 def _goal(who: Lifter, kind: GoalKind, target: int, exercise: int | None, *, active: bool) -> Goal:

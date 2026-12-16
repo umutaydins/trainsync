@@ -2,9 +2,9 @@
 come from the database. Every read is a method of the repository that owns the table and is the
 user's (ADR 0035). Nothing is locked: `base_version` says which content was read.
 
-The sessions are those of the 28 local days that end on the review's Sunday, bounded by the
-instants of the local midnights (ADR 0038): a workout late on Sunday evening is in, also where it is
-Monday in UTC.
+The sessions and the check-ins are those of the 28 local days that end on the review's Sunday, the
+sessions bounded by the instants of the local midnights (ADR 0038): a workout late on Sunday evening
+is in, also where it is Monday in UTC.
 """
 
 from datetime import date, timedelta
@@ -45,8 +45,7 @@ from trainsync.modules.training.repository import (
     WorkoutRepository,
 )
 
-SESSION_DAYS = 28
-CHECKIN_DAYS = 14
+REVIEW_DAYS = 28
 # The reviews whose proposals still matter: the three before this one.
 FIRST_PAST, LAST_PAST = timedelta(weeks=3), timedelta(weeks=1)
 
@@ -61,13 +60,11 @@ async def read_review(
     tree = None if active is None else await programs.tree(active.id)
     if tree is None:
         return None
-    window = Window(review_date - timedelta(days=SESSION_DAYS - 1), review_date)
+    window = Window(review_date - timedelta(days=REVIEW_DAYS - 1), review_date)
     start, _ = window.bounds(zone)
     content = snapshot_of(tree.program, tree.days)
     versions = await programs.versions_since(tree.program.id, start)
-    checkins = await CheckinRepository(session, user_id).between(
-        review_date - timedelta(days=CHECKIN_DAYS - 1), review_date
-    )
+    checkins = await CheckinRepository(session, user_id).between(window.start, window.end)
     past = await ProposalRepository(session, user_id).of_reviews(
         tree.program.id, review_date - FIRST_PAST, review_date - LAST_PAST
     )

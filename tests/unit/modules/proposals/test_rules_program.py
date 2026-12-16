@@ -58,7 +58,7 @@ from trainsync.modules.training.program_snapshot import ProgramSnapshot
 
 D = Decimal
 DONE, PARTIAL, SKIPPED = CheckinStatus.DONE, CheckinStatus.PARTIAL, CheckinStatus.SKIPPED
-SICK = CheckinStatus.SICK_OR_INJURED
+REST, SICK = CheckinStatus.REST, CheckinStatus.SICK_OR_INJURED
 STRENGTH, HYPERTROPHY = ProgramGoal.STRENGTH, ProgramGoal.HYPERTROPHY
 MINE, MINE_TOO = 100, 101  # custom exercises without a movement pattern
 CUSTOM = {MINE: custom(MINE, Muscle.CHEST), MINE_TOO: custom(MINE_TOO, Muscle.BICEPS)}
@@ -188,9 +188,10 @@ def test_low_adherence_makes_the_program_again_with_a_day_less() -> None:
 
 
 def test_fewer_days_are_one_group_for_one_reason() -> None:
-    """The first week has two trained days of four, the second one; Sunday counts as trained in the
-    condition (2 of 4) and is not shown as a day done."""
-    made = four()
+    """The first week has two trained days of four, the second one; for this user, who trained on a
+    Sunday in November, today counts as trained in the condition (2 of 4) and is not shown as a day
+    done."""
+    made = four({**TWO_THEN_ONE, nov(22): DONE})
     changes, reasons = build(made.content, evaluate(made))
     assert reasons == [
         LowAdherenceReason(
@@ -257,12 +258,6 @@ WORKED_OUT = [session(on, sets(8, 12, 10, 10, 10)) for on in (dec(2), dec(4))]
         pytest.param(
             checked(first=(DONE, SKIPPED), second=(DONE, DONE, DONE)), {}, id="one good week since"
         ),
-        # Two days in the second week and Sunday, which has no check-in at 20:00 yet: 3 of 4.
-        pytest.param(
-            checked(first=(DONE, SKIPPED), second=(DONE, DONE, SKIPPED)),
-            {},
-            id="sunday is not over",
-        ),
         # One check-in and two logged workouts on days without one: 3 of 4.
         pytest.param(
             checked(first=(DONE,), second=(DONE, SKIPPED)),
@@ -293,6 +288,32 @@ def test_adherence_stays_silent(
     checkins: Mapping[date, CheckinStatus], fields: dict[str, Any]
 ) -> None:
     assert "low_adherence" not in rules(four(checkins, **fields))
+
+
+@pytest.mark.parametrize(
+    ("checkins", "sessions", "fires"),
+    [
+        pytest.param({nov(22): DONE}, (), False, id="done three weeks ago"),
+        pytest.param({nov(29): PARTIAL}, (), False, id="partial two weeks ago"),
+        pytest.param({dec(6): DONE}, (), False, id="done last sunday"),
+        pytest.param({}, (nov(29),), False, id="a workout on a sunday"),
+        pytest.param({nov(29): SKIPPED}, (nov(29),), False, id="a workout on one checked skipped"),
+        pytest.param({}, (), True, id="no earlier sunday"),
+        pytest.param({nov(22): SKIPPED, nov(29): REST, dec(6): SICK}, (), True, id="others only"),
+        pytest.param({nov(28): DONE}, (nov(27),), True, id="a friday and a saturday"),
+    ],
+)
+def test_this_sunday_is_in_doubt_for_who_trains_on_sundays(
+    checkins: Mapping[date, CheckinStatus], sessions: Sequence[date], fires: bool
+) -> None:
+    """Four days a week: none or one trained in the first week, two in the second, which are 3 of 4
+    with this Sunday. It has no check-in at 20:00 yet, and counts as trained for a user who trained
+    on one of the three before it (A37)."""
+    two_weeks = checked(first=(SKIPPED,), second=(DONE, DONE, SKIPPED))
+    made = four(
+        {**two_weeks, **checkins}, sessions=[session(on, sets(8, 12, 10)) for on in sessions]
+    )
+    assert ("low_adherence" in rules(made)) is fires
 
 
 @pytest.mark.parametrize(
@@ -331,12 +352,13 @@ def test_exactly_sixty_percent_is_enough(third: CheckinStatus | None, fires: boo
 
 
 def test_a_check_in_says_more_than_a_workout() -> None:
-    """A workout fills only a day without a check-in, and so does Sunday's benefit of the doubt."""
+    """A workout fills only a day without a check-in, and so does Sunday's benefit of the doubt,
+    which this user has since the 22nd."""
     said_no = checked(
         first=(DONE, None, SKIPPED, None, SKIPPED),
         second=(DONE, DONE, None, None, None, None, SKIPPED),
     )
-    made = four(said_no, sessions=WORKED_OUT)
+    made = four({**said_no, nov(22): DONE}, sessions=WORKED_OUT)
     [reason] = reasons_of(made)
     assert isinstance(reason, LowAdherenceReason)
     assert [week.done for week in reason.weeks] == [1, 2]
@@ -715,18 +737,21 @@ EXPIRED, APPROVED, REJECTED = (
 
 
 @pytest.mark.parametrize("status", [EXPIRED, APPROVED, REJECTED])
-def test_a_set_a_volume_cut_took_is_not_given_back(status: ProposalStatus) -> None:
-    """Whatever became of the cut: what it saw was the strength falling (A29)."""
-    assert proposed(review(CHEST_FIVE, past=(answered(CUT, status),))) == []
+@pytest.mark.parametrize("reason", [CUT, LOW], ids=["a volume cut", "a low adherence"])
+def test_no_set_is_added_after(reason: Reason, status: ProposalStatus) -> None:
+    """Whatever became of it: the strength was falling (A29), or the user trained fewer days than
+    the program has (A38)."""
+    assert proposed(review(CHEST_FIVE, past=(answered(reason, status),))) == []
 
 
 def test_another_earlier_proposal_leaves_the_balance_alone() -> None:
     assert proposed(review(CHEST_FIVE, past=(answered(SWITCH, REJECTED),))) == MORE_FLY
 
 
-def test_a_volume_cut_keeps_nothing_above_the_bound() -> None:
-    """Chest: 10 + 10 + 5 = 25 sets, one too many also after a cut."""
-    made = review(chest(10, (INCLINE, 10), (FLY, 5)), past=(answered(CUT, APPROVED),))
+@pytest.mark.parametrize("reason", [CUT, LOW], ids=["a volume cut", "a low adherence"])
+def test_a_set_above_the_bound_still_goes_after(reason: Reason) -> None:
+    """Chest: 10 + 10 + 5 = 25 sets, one too many also then."""
+    made = review(chest(10, (INCLINE, 10), (FLY, 5)), past=(answered(reason, APPROVED),))
     assert proposed(made) == [("volume_rebalance", "sets_changed", 1, 1, 5, 4)]
 
 

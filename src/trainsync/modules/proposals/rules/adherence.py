@@ -12,7 +12,7 @@ from datetime import date, timedelta
 from decimal import ROUND_CEILING, Decimal
 
 from trainsync.modules.checkin.models import CheckinStatus
-from trainsync.modules.checkin.streaks import adherence
+from trainsync.modules.checkin.streaks import TRAINED, adherence
 from trainsync.modules.proposals.changes import AdherenceWeek, LowAdherenceReason
 from trainsync.modules.proposals.rules.values import Firing, Lift, Review, Version, toward
 from trainsync.modules.training.engine_weights import places
@@ -54,11 +54,12 @@ def low_adherence(review: Review) -> Firing | None:
         or not _same_days_since(review.versions, first)
     ):
         return None
-    # A day with a workout and no check-in was trained. So may this Sunday still be: the review
-    # runs before the check-in. The reason shows the days without that benefit of the doubt.
+    # A day with a workout and no check-in was trained. So may this Sunday still be, for a user who
+    # trains on Sundays: the review runs before the check-in. The reason shows the days without
+    # that benefit of the doubt.
     worked_out = {s.day: CheckinStatus.DONE for s in review.sessions}
     trained = {**worked_out, **review.checkins}
-    in_doubt = {sunday: CheckinStatus.DONE, **trained}
+    in_doubt = {sunday: CheckinStatus.DONE, **trained} if _trains_on_sundays(review) else trained
     judged = adherence(in_doubt, first, sunday, days).weeks
     if not all(week.done < LOW_SHARE * week.planned for week in judged):
         return None
@@ -75,6 +76,14 @@ def low_adherence(review: Review) -> Firing | None:
     )
     target = _with_fewer_days(review) if fewer_days else _with_shorter_days(review)
     return toward(review, reason, target)
+
+
+def _trains_on_sundays(review: Review) -> bool:
+    """A check-in or a workout says so for one of the three Sundays before this one."""
+    earlier = {review.review_date - n * WEEK for n in (1, 2, 3)}
+    return any(review.checkins.get(day) in TRAINED for day in earlier) or any(
+        s.day in earlier for s in review.sessions
+    )
 
 
 def _same_days_since(versions: Sequence[Version], monday: date) -> bool:

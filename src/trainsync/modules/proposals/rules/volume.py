@@ -4,7 +4,7 @@ one less, on an accessory (P9.5, ADR 0045). Pure.
 A week trains each day of the program once, and a set counts for the exercise's primary muscle. The
 change is one set per muscle and review, so a muscle far off its bound takes several. The rule
 looks at the program alone, which says the same every Sunday, so what the last three reviews said
-holds it back: the user's no, a volume cut, and a deload that is not over.
+holds it back: the user's no, a volume cut, a low adherence, and a deload that is not over.
 """
 
 from collections import Counter
@@ -57,12 +57,14 @@ def volume_rebalance(review: Review, fired: Sequence[Firing]) -> list[Firing]:
 
 
 def _held_back(review: Review, muscle: Muscle, weekly_sets: int) -> bool:
-    """By the user's no to a change of the muscle. A set more also by a volume cut, whatever became
-    of it, and by a deload at one of the muscle's places: `deload_end` gives that set back."""
+    """By the user's no to a change of the muscle. A set more also by a volume cut and by a low
+    adherence, whatever became of them, and by a deload at one of the muscle's places: `deload_end`
+    gives that set back."""
     if balance_declined(review, muscle):
         return True
     return weekly_sets < MIN_WEEKLY_SETS and (
         review.answered("goal_volume_cut")
+        or review.answered("low_adherence")
         or any(sets_off(review, p) for p in review.planned if _muscle(review, p) is muscle)
     )
 

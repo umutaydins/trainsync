@@ -6,7 +6,7 @@ higher precedence that took the exercise first would show here. An e1RM is Epley
 `weight x (1 + reps / 30)`.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import date
 from decimal import Decimal
 from typing import Any
@@ -36,13 +36,14 @@ from trainsync.modules.proposals.changes import (
     DeloadReason,
     OverperformanceReason,
     ProposedChange,
+    Reason,
     StalledLiftReason,
     VolumeRebalanceReason,
 )
 from trainsync.modules.proposals.models import ProposalStatus
 from trainsync.modules.proposals.rules.values import PastProposal, Session
 from trainsync.modules.training.models import Muscle, ProgramGoal
-from trainsync.modules.training.program_diff import SetsChanged, WeightChanged
+from trainsync.modules.training.program_diff import ExerciseSwapped, SetsChanged, WeightChanged
 from trainsync.modules.training.program_snapshot import ProgramSnapshot, SnapshotExercise
 from trainsync.modules.training.progression import Rules
 
@@ -971,6 +972,172 @@ def test_one_session_short_is_no_overperformance(
 ) -> None:
     sessions = [session(MON, sets(BENCH, 60, *first)), session(THU, sets(BENCH, 60, *second))]
     assert proposed(review(program([ex(BENCH, 3, 8, 10, 50)]), sessions)) == []
+
+
+# ---------------------------------------------------------------- after the user's answer
+
+
+def asked(
+    rule: str,
+    *places: Place,
+    status: ProposalStatus = REJECTED,
+    applied: frozenset[int] = frozenset(),
+) -> PastProposal:
+    """An earlier proposal with a firing of the rule at each place, two changes for each, and the
+    user's answer: `applied` holds the changes they took."""
+    reasons: dict[str, Callable[[int], Reason]] = {
+        "stalled_lift": lambda exercise_id: StalledLiftReason(
+            rule="stalled_lift",
+            atomic=False,
+            exercise_id=exercise_id,
+            weight_kg=D(60),
+            reps=((9, 8, 8),) * 3,
+            action="reps",
+        ),
+        "overperformance": lambda exercise_id: OverperformanceReason(
+            rule="overperformance",
+            atomic=False,
+            exercise_id=exercise_id,
+            rep_max=10,
+            reps=((12, 12, 12),) * 2,
+            from_kg=D(60),
+            to_kg=D(65),
+        ),
+        "deload": lambda exercise_id: DeloadReason(
+            rule="deload",
+            atomic=False,
+            exercise_id=exercise_id,
+            trigger="missed_rep_min",
+            rep_min=8,
+            reps=((8, 7, 7),) * 2,
+            from_kg=D(60),
+        ),
+    }
+    return PastProposal(
+        id=9,
+        status=status,
+        decided_at=None if status is ProposalStatus.EXPIRED else at(dec(6), 21),
+        changes=tuple(
+            ProposedChange(change=change, reason=number, minor=False)
+            for number, (exercise_id, day) in enumerate(places)
+            for change in (
+                _fewer((exercise_id, day), 4, 3),
+                WeightChanged(
+                    type="weight_changed",
+                    day_index=day,
+                    position=0,
+                    exercise_id=exercise_id,
+                    before=D(50),
+                    after=D(60),
+                ),
+            )
+        ),
+        reasons=tuple(reasons[rule](exercise_id) for exercise_id, _ in places),
+        applied=applied,
+    )
+
+
+PRESS_DAY, NEXT_DAY, OTHER_LIFT = (BENCH, 0), (BENCH, 1), (INCLINE, 0)
+LIFTED = {"stalled_lift": [(9, 8, 8)] * 3, "overperformance": [(12, 12, 12)] * 3}
+
+
+@pytest.mark.parametrize("rule", list(LIFTED))
+@pytest.mark.parametrize(
+    ("answer", "fires"),
+    [
+        pytest.param({}, False, id="rejected"),
+        # Changes 0 and 1 are the next day's, 2 and 3 this place's.
+        pytest.param(
+            {"first": NEXT_DAY, "status": APPROVED, "applied": frozenset({0, 1})},
+            False,
+            id="approved without it",
+        ),
+        pytest.param(
+            {"first": NEXT_DAY, "status": APPROVED, "applied": frozenset({3})},
+            True,
+            id="approved in part",
+        ),
+        pytest.param({"status": ProposalStatus.EXPIRED}, True, id="expired"),
+        pytest.param({"place": NEXT_DAY}, True, id="rejected for the other day"),
+        pytest.param({"place": OTHER_LIFT}, True, id="rejected for another exercise"),
+        pytest.param({"rule": "deload"}, True, id="another rule rejected"),
+    ],
+)
+def test_a_place_the_user_declined_is_left_alone(
+    rule: str, answer: dict[str, Any], fires: bool
+) -> None:
+    """Bench press 3 x 8-10 on two days, the first stalled at 60 kg or past its range: after a no
+    the rule leaves that exercise on that day alone for three reviews (A40)."""
+    given = {"rule": rule, "place": PRESS_DAY, **answer}
+    places = (given.pop("first"),) if "first" in given else ()
+    past = asked(given.pop("rule"), *places, given.pop("place"), **given)
+    week = program([ex(BENCH, 3, 8, 10, 60)], [ex(BENCH, 3, 8, 10, 60)])
+    sessions = three(BENCH, *[(60, reps) for reps in LIFTED[rule]])
+    assert {row[0] for row in proposed(review(week, sessions, past=(past,)))} == (
+        {rule} if fires else set()
+    )
+
+
+def swapped(
+    out: int, brought: int, day: int, status: ProposalStatus, *applied: int
+) -> PastProposal:
+    """An earlier proposal with a swap of a day's first exercise, and beside it, as change 1, the
+    bigger step of another lift; `applied`: which of the two the user took."""
+    swap = ExerciseSwapped(
+        type="exercise_swapped",
+        day_index=day,
+        position=0,
+        before=ex(out, 3, 10, 15, 10),
+        after=ex(brought, 3, 10, 15),
+    )
+    stall = StalledLiftReason(
+        rule="stalled_lift",
+        atomic=False,
+        exercise_id=out,
+        weight_kg=D(12),
+        reps=((12, 11, 10),) * 3,
+        action="swap",
+    )
+    other = asked("overperformance", (PULL_UP, 0))
+    return PastProposal(
+        id=9,
+        status=status,
+        decided_at=None if status is ProposalStatus.EXPIRED else at(dec(6), 21),
+        changes=(
+            ProposedChange(change=swap, reason=0, minor=False),
+            ProposedChange(change=other.changes[0].change, reason=1, minor=False),
+        ),
+        reasons=(stall, *other.reasons),
+        applied=frozenset(applied),
+    )
+
+
+@pytest.mark.parametrize(
+    ("past", "fires"),
+    [
+        pytest.param(swapped(HAMMER, CURL, 0, APPROVED, 0, 1), False, id="taken, this day"),
+        pytest.param(swapped(HAMMER, BARBELL_CURL, 1, APPROVED, 0), False, id="taken, another day"),
+        pytest.param(swapped(HAMMER, CURL, 0, REJECTED), True, id="rejected"),
+        pytest.param(swapped(HAMMER, CURL, 0, APPROVED, 1), True, id="approved without it"),
+        pytest.param(swapped(BARBELL_CURL, HAMMER, 1, APPROVED, 0), True, id="it was brought in"),
+    ],
+)
+def test_an_exercise_a_swap_took_out_is_no_variation(past: PastProposal, fires: bool) -> None:
+    """The hammer curl is the dumbbell curl's only variation. Where a swap of the last three reviews
+    took it out of the program, it does not come back by another one (A39)."""
+    rows = arms(ex(CURL, 3, 10, 15, 10), past=(past,))
+    assert rows == ([("stalled_lift", "exercise_swapped", 0, 0, CURL, HAMMER)] if fires else [])
+
+
+def test_a_swap_the_user_declined_is_left_alone() -> None:
+    no = swapped(CURL, HAMMER, 0, REJECTED)
+    assert arms(ex(CURL, 3, 10, 15, 10), past=(no,)) == []
+
+
+def test_a_rejected_deload_comes_back() -> None:
+    """It takes two new hard sessions, and the user should hear of them (A40)."""
+    made = review(squat(), two((5, 5, 4), (5, 5, 4)), past=(asked("deload", HERE),))
+    assert proposed(made) == DELOADED
 
 
 # ---------------------------------------------------------------- two places, one review
