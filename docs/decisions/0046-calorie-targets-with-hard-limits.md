@@ -22,7 +22,7 @@ from three files in `docs/research/`, named where they are used.
   - The slope is the median of the slopes between every two daily weights, not the change of the trend
     weight: the trend lags by nine weighings, and that lag made the spec's estimate too low.
   - A day counts as logged when its entries reach 80 % of the BMR, and 80 % of the window's days must.
-    The window holds six weights or more over at least twelve days.
+    The window holds six weights or more, the first and the last at least twelve days apart.
   - Four windows a week apart are smoothed, each new one counting one third. The estimate is computed
     from the history at every call and never stored, so it never depends on when it was asked for.
   - Outside 1.2 to 2.5 times the BMR there is no estimate (`energy-expenditure-range.md`). 1.2 marks what
