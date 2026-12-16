@@ -97,7 +97,7 @@ class ChangeSource(StrEnum):
     """Who made a program version (P9.4, ADR 0043)."""
 
     USER = "user"  # the user: create, edit, revert
-    ENGINE = "engine"  # an approved proposal of the adaptive engine (P9.5)
+    ENGINE = "engine"  # a proposal of the weekly review, approved or applied as minor (P9.5)
     LLM = "llm"  # an approved proposal of the LLM layer (P9.7)
 
 

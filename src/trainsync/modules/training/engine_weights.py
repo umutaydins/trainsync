@@ -1,5 +1,5 @@
-"""The start weights that are the next session's weight: those an approved proposal changed, until
-a session has used them (P9.5, ADR 0045). Pure.
+"""The start weights that are the next session's weight: those a proposal changed, approved or
+applied by itself, until a session has used them (P9.5, ADR 0045). Pure.
 
 A planned exercise's start weight counts only before its first session (ADR 0018). One that a
 version of the adaptive engine or the LLM layer changed is the suggestion for that place of the

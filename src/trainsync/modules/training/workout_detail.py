@@ -132,8 +132,8 @@ async def _engine_weights(
     exercise_ids: Sequence[int],
     exclude_workout_id: int | None,
 ) -> dict[Place, Decimal]:
-    """The day's places that wait for a weight an approved proposal set (ADR 0045), of these
-    exercises. One query when the program has no such version."""
+    """The day's places that wait for a weight a proposal set (ADR 0045), of these exercises. One
+    query when the program has no such version."""
     programs = ProgramRepository(session, user_id)
     changed = await programs.changed_by(program_day_id, PROPOSING) if exercise_ids else None
     if changed is None:

@@ -10,7 +10,7 @@ weight as a JSON number. The models set no limit, so one tightened later never m
 proposal unreadable.
 """
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import date
 from typing import Annotated, Any, Literal
 
@@ -292,6 +292,12 @@ def stored_changes(payload: list[dict[str, Any]]) -> list[ProposedChange]:
 def stored_reasons(reasons: list[dict[str, Any]]) -> list[Reason]:
     """A proposal's reasons, read back from `proposals.reasons`."""
     return _REASONS.validate_python(reasons)
+
+
+def version_reason(reasons: Iterable[Reason]) -> str:
+    """The reason of the version that applies these firings (ADR 0045): their rules, each once, in
+    order."""
+    return ", ".join(dict.fromkeys(reason.rule for reason in reasons))
 
 
 def exercises_of_reasons(reasons: Sequence[Reason]) -> set[int]:

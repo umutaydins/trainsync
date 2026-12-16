@@ -1,9 +1,9 @@
 """A user's proposals (P9.5, ADR 0045; ADR 0035: every read and write is the user's)."""
 
 from collections.abc import Sequence
-from datetime import date
+from datetime import date, datetime
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from trainsync.modules.proposals.changes import ProposedChange, Reason
@@ -79,9 +79,23 @@ class ProposalRepository:
         )
         return list(await self._session.scalars(stmt))
 
+    async def expire(self, before: date, now: datetime) -> int:
+        """Expire every proposal of the user that still waits from a review before this Sunday,
+        of any program; how many. It takes no program row (ADR 0045, "Locks")."""
+        expired = await self._session.execute(
+            update(Proposal)
+            .where(
+                Proposal.user_id == self._user_id,
+                Proposal.status == ProposalStatus.PENDING.value,
+                Proposal.review_date < before,
+            )
+            .values(status=ProposalStatus.EXPIRED.value, decided_at=now)
+            .returning(Proposal.id)
+        )
+        return len(expired.all())
+
     async def add(
         self,
-        *,
         program_id: int,
         base_version: int,
         review_date: date,
@@ -89,7 +103,34 @@ class ProposalRepository:
         reasons: Sequence[Reason],
     ) -> Proposal:
         """A pending proposal of the weekly review for the user's program."""
-        row = Proposal(
+        return await self._added(self._row(program_id, base_version, review_date, changes, reasons))
+
+    async def add_applied(
+        self,
+        program_id: int,
+        base_version: int,
+        review_date: date,
+        changes: Sequence[ProposedChange],
+        reasons: Sequence[Reason],
+        *,
+        version: int,
+        now: datetime,
+    ) -> Proposal:
+        """Changes the review made itself, all of them in that version: nobody decides on them."""
+        row = self._row(program_id, base_version, review_date, changes, reasons)
+        row.status, row.decided_at = ProposalStatus.APPLIED.value, now
+        row.applied_version, row.applied_changes = version, list(range(len(changes)))
+        return await self._added(row)
+
+    def _row(
+        self,
+        program_id: int,
+        base_version: int,
+        review_date: date,
+        changes: Sequence[ProposedChange],
+        reasons: Sequence[Reason],
+    ) -> Proposal:
+        return Proposal(
             user_id=self._user_id,
             kind=ProposalKind.PROGRAM.value,
             program_id=program_id,
@@ -100,6 +141,8 @@ class ProposalRepository:
             reasons=[reason.model_dump(mode="json") for reason in reasons],
             review_date=review_date,
         )
+
+    async def _added(self, row: Proposal) -> Proposal:
         self._session.add(row)
         await self._session.flush()
         return row

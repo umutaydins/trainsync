@@ -4,18 +4,26 @@ Two users throughout (ADR 0035), far apart: Alice lives in Los Angeles (UTC-8 in
 Tokyo (UTC+9). The review is of Sunday 13 December 2026, its 28 days start on Monday 16 November.
 """
 
-import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from tests.support.accounts import create_user
+from tests.support.lifters import (
+    BENCH,
+    SQUAT,
+    Lifter,
+    Sessions,
+    add_lifter,
+    add_program,
+    add_rows,
+    content_of,
+    date_versions,
+    train,
+)
 from tests.support.proposals import SUNDAY
 from tests.support.reviews import ID, ex, program
 from trainsync.modules.body.keys import day_entry_values
@@ -41,137 +49,27 @@ from trainsync.modules.training.models import (
     MovementPattern,
     Muscle,
     Program,
-    ProgramDay,
-    ProgramExercise,
     ProgramVersion,
-    Workout,
-    WorkoutSet,
     WorkoutSource,
 )
 from trainsync.modules.training.program_diff import SetsChanged
-from trainsync.modules.training.program_snapshot import ProgramSnapshot, snapshot_of
 from trainsync.modules.training.progression import Rules
 from trainsync.modules.training.repository import ProgramRepository
 
 LOS_ANGELES, TOKYO = ZoneInfo("America/Los_Angeles"), ZoneInfo("Asia/Tokyo")
-SQUAT, BENCH = ID["back-squat"], ID["bench-press"]
 D = Decimal
 RULES = Rules(increment_kg=D("1.25"))
 MONDAY = date(2026, 11, 16)  # the first of the 28 days
 
-Sessions = async_sessionmaker[AsyncSession]
-
-
-@dataclass(frozen=True)
-class Lifter:
-    """A user with an active program of two days, and the rows of it."""
-
-    id: int
-    zone: ZoneInfo
-    program: int
-    days: list[int]
-
-
-async def _program(
-    session: AsyncSession, user_id: int, content: ProgramSnapshot, *, active: bool = True
-) -> tuple[int, list[int]]:
-    """A program with this content, as the routes make one; its id and its days'."""
-    row = Program(
-        name=content.name,
-        goal=content.goal.value,
-        days_per_week=len(content.days),
-        weeks=content.weeks,
-        active=active,
-    )
-    days = [
-        (
-            ProgramDay(day_index=index, name=day.name),
-            [ProgramExercise(**e.model_dump()) for e in day.exercises],
-        )
-        for index, day in enumerate(content.days)
-    ]
-    await ProgramRepository(session, user_id).add(row, days)
-    return row.id, [day.id for day, _ in days]
-
-
-async def _lifter(sessionmaker: Sessions, email: str, zone: ZoneInfo, kg: float) -> Lifter:
-    """An older program first, then the active one: a squat day and a bench press day."""
-    user = await create_user(sessionmaker, email, timezone=zone.key)
-    async with sessionmaker.begin() as session:
-        await _program(session, user.id, program([ex(SQUAT, 1, 1, 1)]), active=False)
-        content = program([ex(SQUAT, 3, 5, 8, kg)], [ex(BENCH, 5, 5, 5, kg)])
-        made, days = await _program(session, user.id, content)
-    await _dated(sessionmaker, made, datetime(2026, 11, 1, 12, tzinfo=UTC))
-    return Lifter(user.id, zone, made, days)
-
-
-async def _dated(sessionmaker: Sessions, program_id: int, *times: datetime) -> None:
-    """Versions 1, 2, … of the program written at these times."""
-    async with sessionmaker.begin() as session:
-        for number, at in enumerate(times, start=1):
-            await session.execute(
-                update(ProgramVersion)
-                .where(ProgramVersion.program_id == program_id, ProgramVersion.version == number)
-                .values(created_at=at)
-            )
-
 
 @pytest.fixture
 async def alice(sessionmaker: Sessions) -> Lifter:
-    return await _lifter(sessionmaker, "alice@example.com", LOS_ANGELES, 60)
+    return await add_lifter(sessionmaker, "alice@example.com", LOS_ANGELES, 60)
 
 
 @pytest.fixture
 async def bob(sessionmaker: Sessions) -> Lifter:
-    return await _lifter(sessionmaker, "bob@example.com", TOKYO, 50)
-
-
-async def _trained(
-    sessionmaker: Sessions,
-    who: Lifter,
-    at: datetime,
-    exercise_id: int,
-    kg: float,
-    *reps: int,
-    day_id: int | None = None,
-    rpe: float | None = None,
-    warmup: bool = False,
-    source: WorkoutSource = WorkoutSource.APP,
-    ended: bool = True,
-) -> int:
-    """A workout with sets of one exercise, or with none; its id."""
-    async with sessionmaker.begin() as session:
-        workout = Workout(
-            user_id=who.id,
-            client_id=uuid.uuid4(),
-            started_at=at,
-            ended_at=at + timedelta(hours=1) if ended else None,
-            program_day_id=day_id,
-            source=source.value,
-        )
-        session.add(workout)
-        await session.flush()
-        session.add_all(
-            WorkoutSet(
-                user_id=who.id,
-                client_id=uuid.uuid4(),
-                workout_id=workout.id,
-                exercise_id=exercise_id,
-                set_index=index,
-                reps=count,
-                weight_kg=D(str(kg)),
-                rpe=None if rpe is None else D(str(rpe)),
-                is_warmup=warmup,
-                completed_at=at,
-            )
-            for index, count in enumerate(reps)
-        )
-        return workout.id
-
-
-async def _add(sessionmaker: Sessions, *rows: object) -> None:
-    async with sessionmaker.begin() as session:
-        session.add_all(rows)
+    return await add_lifter(sessionmaker, "bob@example.com", TOKYO, 50)
 
 
 async def _read(sessionmaker: Sessions, who: Lifter, sunday: date = SUNDAY) -> Review:
@@ -223,8 +121,8 @@ async def test_the_sessions_are_those_of_the_user_s_28_local_days(
     starts = datetime.combine(MONDAY, time(), who.zone).astimezone(UTC)
     ends = datetime.combine(SUNDAY + timedelta(days=1), time(), who.zone).astimezone(UTC)
     for kg, at in ((1, starts - minute), (2, starts), (3, ends - minute), (4, ends)):
-        await _trained(sessionmaker, who, at, SQUAT, kg, 5)
-    await _trained(sessionmaker, other, starts + timedelta(days=9), SQUAT, 9, 5)
+        await train(sessionmaker, who, at, SQUAT, kg, 5)
+    await train(sessionmaker, other, starts + timedelta(days=9), SQUAT, 9, 5)
     assert (starts.date(), (ends - minute).date()) == (
         (MONDAY, date(2026, 12, 14)) if name == "alice" else (date(2026, 11, 15), SUNDAY)
     )
@@ -238,7 +136,7 @@ async def test_what_a_session_says(sessionmaker: Sessions, alice: Lifter) -> Non
     """Its day of the active program, by place; none for a free workout and for another program's
     day. A Hevy workout counts as any other, a workout without a set is none."""
     async with sessionmaker.begin() as session:
-        _, [elsewhere] = await _program(
+        _, [elsewhere] = await add_program(
             session, alice.id, program([ex(SQUAT, 1, 1, 1)]), active=False
         )
     first = datetime(2026, 12, 1, 18, tzinfo=UTC)
@@ -251,11 +149,9 @@ async def test_what_a_session_says(sessionmaker: Sessions, alice: Lifter) -> Non
     ]
     for number, (day_id, source) in enumerate(logged):
         at = first + timedelta(days=number)
-        await _trained(
-            sessionmaker, alice, at, BENCH, 80, 6, 5, day_id=day_id, rpe=8.5, source=source
-        )
-    await _trained(sessionmaker, alice, first + timedelta(days=5), BENCH, 80)
-    await _trained(sessionmaker, alice, first + timedelta(days=6), BENCH, 40, 3, warmup=True)
+        await train(sessionmaker, alice, at, BENCH, 80, 6, 5, day_id=day_id, rpe=8.5, source=source)
+    await train(sessionmaker, alice, first + timedelta(days=5), BENCH, 80)
+    await train(sessionmaker, alice, first + timedelta(days=6), BENCH, 40, 3, warmup=True)
 
     made = await _read(sessionmaker, alice)
     assert [s.day_index for s in made.sessions] == [0, 1, None, None, None]
@@ -277,8 +173,8 @@ async def test_a_workout_without_an_end_is_under_way_on_the_sunday_alone(
         tuesday, sunday = (
             datetime.combine(day, time(19, 30), who.zone) for day in (date(2026, 12, 8), SUNDAY)
         )
-        await _trained(sessionmaker, who, tuesday, SQUAT, 80, 5, 5, 4, ended=False)
-        await _trained(sessionmaker, who, sunday, SQUAT, 80, 4, ended=ended)
+        await train(sessionmaker, who, tuesday, SQUAT, 80, 5, 5, 4, ended=False)
+        await train(sessionmaker, who, sunday, SQUAT, 80, 4, ended=ended)
 
     for who, ended, rules in ((alice, False, []), (bob, True, ["deload"])):
         made = await _read(sessionmaker, who)
@@ -298,8 +194,8 @@ async def test_a_workout_under_way_makes_the_sunday_a_trained_day(
             await ProgramRepository(session, who.id).change(
                 who.program, three, source=ChangeSource.USER
             )
-        await _dated(sessionmaker, who.program, november, november + timedelta(days=1))
-        await _add(
+        await date_versions(sessionmaker, who.program, november, november + timedelta(days=1))
+        await add_rows(
             sessionmaker,
             *[
                 DailyCheckin(user_id=who.id, date=day, status="skipped")
@@ -307,7 +203,7 @@ async def test_a_workout_under_way_makes_the_sunday_a_trained_day(
             ],
         )
     evening = datetime.combine(SUNDAY, time(19, 30), alice.zone)
-    await _trained(sessionmaker, alice, evening, SQUAT, 60, 5, ended=False)
+    await train(sessionmaker, alice, evening, SQUAT, 60, 5, ended=False)
 
     for who, done in ((alice, [0, 1]), (bob, [0, 0])):
         [firing] = evaluate(await _read(sessionmaker, who))
@@ -331,7 +227,7 @@ async def test_the_versions_start_with_the_one_in_force(
         datetime(2026, 11, 8, 12, tzinfo=UTC),
         datetime(2026, 12, 1, 4, tzinfo=UTC),
     ]
-    await _dated(sessionmaker, alice.program, *written)
+    await date_versions(sessionmaker, alice.program, *written)
 
     made = await _read(sessionmaker, alice)
     assert made.base_version == 4
@@ -367,7 +263,7 @@ async def test_the_exercises_are_the_library_s_and_the_user_s_own(
         own(alice, "a-walk", None),
     )
     foreign = own(bob, "b-curl", MovementPattern.BICEPS)
-    await _add(sessionmaker, with_pattern, planned, idle, foreign)
+    await add_rows(sessionmaker, with_pattern, planned, idle, foreign)
     async with sessionmaker.begin() as session:
         content = program([ex(planned.id, 3, 5, 8)], [ex(BENCH, 5, 5, 5)])
         await ProgramRepository(session, alice.id).change(
@@ -388,7 +284,7 @@ async def test_the_exercises_are_the_library_s_and_the_user_s_own(
 async def test_the_check_ins_are_the_user_s_of_the_28_days(
     sessionmaker: Sessions, alice: Lifter, bob: Lifter
 ) -> None:
-    await _add(
+    await add_rows(
         sessionmaker,
         *[
             DailyCheckin(user_id=alice.id, date=day, status=status.value)
@@ -419,8 +315,8 @@ async def test_this_sunday_is_in_doubt_for_who_trained_on_one_in_the_28_days(
             await ProgramRepository(session, who.id).change(
                 who.program, three, source=ChangeSource.USER
             )
-        await _dated(sessionmaker, who.program, november, november + timedelta(days=1))
-        await _add(
+        await date_versions(sessionmaker, who.program, november, november + timedelta(days=1))
+        await add_rows(
             sessionmaker,
             *[
                 DailyCheckin(user_id=who.id, date=day, status=status)
@@ -463,8 +359,8 @@ async def test_the_goals_are_the_active_ones_and_the_trend_is_sunday_s(
         _goal(alice, GoalKind.E1RM, 120, BENCH, active=True),
     ]
     for row in rows:  # one flush each, so their ids have this order
-        await _add(sessionmaker, row)
-    await _add(
+        await add_rows(sessionmaker, row)
+    await add_rows(
         sessionmaker,
         _weighed(alice, date(2026, 12, 1), 80),
         _weighed(alice, SUNDAY, 81.11),
@@ -540,17 +436,10 @@ async def test_another_user_s_proposals_are_none_of_the_program(
 # ---------------------------------------------------------------- from the rows to a version
 
 
-async def _content(sessionmaker: Sessions, who: Lifter) -> tuple[int, ProgramSnapshot]:
-    async with sessionmaker() as session:
-        tree = await ProgramRepository(session, who.id).tree(who.program)
-    assert tree is not None
-    return tree.program.current_version, snapshot_of(tree.program, tree.days)
-
-
 async def _review_and_approve(
     sessionmaker: Sessions, who: Lifter, sunday: date, at: datetime
 ) -> Sequence[str]:
-    """What the weekly review will do, then the user's approval of all of it: the rules that fired.
+    """What the weekly review proposes, then the user's approval of all of it: the rules that fired.
     The version is dated at the approval, as the fixture's sessions are."""
     made = await _read(sessionmaker, who, sunday)
     changes, reasons = build(made.content, evaluate(made))
@@ -583,18 +472,18 @@ async def test_a_stalled_lift_from_its_rows_to_the_approved_version(
     for who, kg in ((alice, 80), (bob, 70)):
         for day, last in ((date(2026, 12, 7), 5), (date(2026, 12, 9), 5), (date(2026, 12, 11), 4)):
             at = datetime.combine(day, time(19), who.zone)
-            await _trained(sessionmaker, who, at, BENCH, kg, 5, 5, 5, 5, last, day_id=who.days[1])
-    bob_before = await _content(sessionmaker, bob)
+            await train(sessionmaker, who, at, BENCH, kg, 5, 5, 5, 5, last, day_id=who.days[1])
+    bob_before = await content_of(sessionmaker, bob)
 
     evening = datetime.combine(SUNDAY, time(21), LOS_ANGELES)
     assert await _review_and_approve(sessionmaker, alice, SUNDAY, evening) == ["stalled_lift"]
-    assert await _content(sessionmaker, alice) == (
+    assert await content_of(sessionmaker, alice) == (
         2,
         program([ex(SQUAT, 3, 5, 8, 60)], [ex(BENCH, 4, 8, 8, 72.5)]),
     )
     next_sunday = SUNDAY + timedelta(weeks=1)
     assert await _review_and_approve(sessionmaker, alice, next_sunday, evening) == []
-    assert await _content(sessionmaker, bob) == bob_before
+    assert await content_of(sessionmaker, bob) == bob_before
 
 
 async def test_a_regeneration_from_its_rows_to_the_approved_version(
@@ -608,8 +497,8 @@ async def test_a_regeneration_from_its_rows_to_the_approved_version(
             alice.program, three, source=ChangeSource.USER
         )
     earlier = datetime(2026, 11, 1, 12, tzinfo=UTC)
-    await _dated(sessionmaker, alice.program, earlier, earlier + timedelta(days=1))
-    await _add(
+    await date_versions(sessionmaker, alice.program, earlier, earlier + timedelta(days=1))
+    await add_rows(
         sessionmaker,
         *[
             DailyCheckin(user_id=alice.id, date=day, status="skipped")
@@ -622,7 +511,7 @@ async def test_a_regeneration_from_its_rows_to_the_approved_version(
 
     evening = datetime.combine(SUNDAY, time(21), LOS_ANGELES)
     assert await _review_and_approve(sessionmaker, alice, SUNDAY, evening) == ["low_adherence"]
-    version, content = await _content(sessionmaker, alice)
+    version, content = await content_of(sessionmaker, alice)
     assert (version, [day.name for day in content.days]) == (3, ["Full Body A", "Full Body B"])
     assert [e.start_weight_kg for e in content.days[0].exercises if e.exercise_id == SQUAT] == [60]
-    assert (await _content(sessionmaker, bob))[0] == 1
+    assert (await content_of(sessionmaker, bob))[0] == 1

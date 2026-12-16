@@ -6,8 +6,8 @@
 - otherwise keep the weight and add reps.
 Warm-up sets are ignored. A weight of 0 (bodyweight) never changes: progress there is reps.
 
-A weight that an approved proposal set for the next session comes before all of this, once
-(ADR 0045; `engine_weights.py` says for how long).
+A weight that an approved or applied proposal set for the next session comes before all of this,
+once (ADR 0045; `engine_weights.py` says for how long).
 """
 
 from collections.abc import Sequence

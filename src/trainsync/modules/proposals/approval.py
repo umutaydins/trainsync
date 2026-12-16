@@ -21,6 +21,7 @@ from trainsync.modules.proposals.changes import (
     Reason,
     stored_changes,
     stored_reasons,
+    version_reason,
 )
 from trainsync.modules.proposals.models import Proposal, ProposalStatus
 from trainsync.modules.proposals.repository import ProposalRepository
@@ -75,6 +76,7 @@ async def approve(
         raise _refused(proposal, status.HTTP_409_CONFLICT, STALE)
     changes, reasons = stored_changes(proposal.payload), stored_reasons(proposal.reasons)
     chosen = _chosen(proposal, changes, reasons, selected)
+    applied = {changes[i].reason for i in chosen}
     content = _content(
         proposal, snapshot_of(tree.program, tree.days), [changes[i].change for i in chosen]
     )
@@ -83,7 +85,7 @@ async def approve(
         tree.program.id,
         content,
         source=ChangeSource.ENGINE,
-        reason=_rules(reasons, {changes[i].reason for i in chosen}),
+        reason=version_reason(r for number, r in enumerate(reasons) if number in applied),
     )
     if written is None:  # pragma: no cover - the row is locked above
         raise not_found()
@@ -157,8 +159,3 @@ def _content(
     if content is None or diff(base, content) != changes:
         raise _refused(proposal, status.HTTP_422_UNPROCESSABLE_CONTENT, NOT_APPLICABLE)
     return content
-
-
-def _rules(reasons: Sequence[Reason], numbers: set[int]) -> str:
-    """The version's reason (ADR 0045): the rules of the applied changes, each once, in order."""
-    return ", ".join(dict.fromkeys(r.rule for i, r in enumerate(reasons) if i in numbers))

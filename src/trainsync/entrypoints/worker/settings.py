@@ -3,7 +3,8 @@
 Shared resources (DB engine, Redis, the one httpx client, TokenManager, StravaClient) are created
 in `startup` and closed in `shutdown`; jobs reach them through the typed `WorkerContext`. The Hevy
 jobs reach theirs through `HevyDeps` (ADR 0040), and so does the Hevy webhook handler, which
-`process_webhook_event` finds in `WorkerContext.webhook_handlers` (P9.15).
+`process_webhook_event` finds in `WorkerContext.webhook_handlers` (P9.15); the weekly review
+reaches its own through `ProposalDeps` (ADR 0045).
 """
 
 import os
@@ -69,6 +70,12 @@ from trainsync.modules.notifications.tasks import (
     NotifyDeps,
     build_notifier,
     notify_new_activity_job,
+)
+from trainsync.modules.proposals.tasks import (
+    PROPOSALS_CTX_KEY,
+    ProposalDeps,
+    program_reviews_cron,
+    review_program_job,
 )
 from trainsync.modules.strava.token_repository import SqlTokenStore
 from trainsync.modules.strava.tokens import RedisRefreshLock, TokenManager
@@ -147,6 +154,7 @@ async def startup(ctx: dict[str, Any]) -> None:
         routine_note=partial(routine_note, settings.bot_lang),
     )
     ctx[HEVY_CTX_KEY] = hevy_deps
+    ctx[PROPOSALS_CTX_KEY] = ProposalDeps(sessionmaker, settings, clock, ArqJobQueue(redis))
     ctx[CTX_KEY] = WorkerContext(
         settings=settings,
         engine=engine,
@@ -227,6 +235,7 @@ class WorkerSettings:
         hevy_match_activities_job,
         hevy_sync_body_job,
         hevy_push_routines_job,
+        review_program_job,
         *COACH_JOBS,
     ]
     cron_jobs: ClassVar[list[Any]] = [
@@ -240,6 +249,7 @@ class WorkerSettings:
         hevy_sync_cron,
         hevy_body_cron,
         hevy_routines_cron,
+        program_reviews_cron,
     ]
     on_startup = startup
     on_shutdown = shutdown
