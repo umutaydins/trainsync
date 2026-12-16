@@ -316,7 +316,8 @@ async def test_user_b_gets_404_on_every_one_of_user_a_s_ids(
         targets = replace(owned, proposal_id=owned.nutrition_proposal_id)
         walk = [(owned, *route) for route in routes]
         walk += [(targets, *route) for route in routes if "{proposal_id}" in route[1]]
-        assert len(walk) == len(routes) + 3
+        # P9.7: one of the four, the explanation, is off here and answers 404 to everybody.
+        assert len(walk) == len(routes) + 4
         for ids, method, template in walk:
             values = _path_values(ids, method, template)
             path = template.format(**values)

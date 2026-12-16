@@ -10,6 +10,7 @@ from trainsync.core.settings import Settings
 from trainsync.entrypoints.api.app import create_app
 from trainsync.modules.hevy.schemas import HevyWebhookIn
 from trainsync.modules.nutrition.schemas import TdeeOut
+from trainsync.modules.proposals.llm.schemas import DraftIn, DraftOut, ExplanationOut
 from trainsync.modules.proposals.schemas import ProposalPage
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -84,7 +85,10 @@ EXAMPLES_KEEP_REQUIRED = (
     "ApproveIn",
     "DeloadEndReason",
     "DeloadReason",
+    "DraftIn",
+    "DraftOut",
     "EnergyTargetReason",
+    "ExplanationOut",
     "GoalVolumeCutReason",
     "HevyConnectionOut",
     "HevyExerciseLinkIn",
@@ -94,6 +98,8 @@ EXAMPLES_KEEP_REQUIRED = (
     "HevySyncOut",
     "HevyWebhookAck",
     "HevyWebhookSecretOut",
+    "LeftOutChange",
+    "LlmDraftReason",
     "LowAdherenceReason",
     "OverperformanceReason",
     "ProgramDiffOut",
@@ -155,10 +161,10 @@ def test_examples_keep_their_required_fields(spec: dict[str, Any]) -> None:
 
 def test_every_kind_of_reason_is_in_the_list_above(spec: dict[str, Any]) -> None:
     """P9.5: a new member of the union `ProposalOut.reasons` holds joins the list. Eight rules of
-    the program review, two of nutrition (P9.6)."""
+    the program review, two of nutrition (P9.6), one of a draft (P9.7)."""
     reasons = spec["components"]["schemas"]["ProposalOut"]["properties"]["reasons"]["items"]
     names = {member["$ref"].rsplit("/", 1)[-1] for member in reasons["oneOf"]}
-    assert len(names) == 10
+    assert len(names) == 11
     assert names <= set(EXAMPLES_KEEP_REQUIRED)
 
 
@@ -168,6 +174,16 @@ def test_the_proposal_examples_are_answers_the_api_gives(spec: dict[str, Any]) -
     for example in spec["components"]["schemas"]["ProposalPage"]["examples"]:
         page = ProposalPage.model_validate(example)
         assert page.model_dump(mode="json", exclude_none=True) == example
+
+
+def test_the_draft_examples_are_answers_the_api_gives(spec: dict[str, Any]) -> None:
+    """P9.7: read back like the proposals above; the proposal in it holds a union too."""
+    for name, model in (("DraftOut", DraftOut), ("ExplanationOut", ExplanationOut)):
+        [example] = spec["components"]["schemas"][name]["examples"]
+        answer = model.model_validate(example)
+        assert answer.model_dump(mode="json", exclude_none=True) == example
+    [wish] = spec["components"]["schemas"]["DraftIn"]["examples"]
+    assert DraftIn.model_validate(wish).model_dump() == wish
 
 
 def test_the_tdee_examples_are_answers_the_api_gives(spec: dict[str, Any]) -> None:
@@ -270,6 +286,8 @@ def test_every_endpoint_is_documented(spec: dict[str, Any]) -> None:
         "GET /v1/proposals/{proposal_id}",
         "POST /v1/proposals/{proposal_id}/approve",
         "POST /v1/proposals/{proposal_id}/reject",
+        "POST /v1/proposals/draft",  # P9.7
+        "POST /v1/proposals/{proposal_id}/explanation",
         "GET /v1/training/exercises",
         "POST /v1/training/exercises",
         "PATCH /v1/training/exercises/{exercise_id}",

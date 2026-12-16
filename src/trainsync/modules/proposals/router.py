@@ -108,6 +108,7 @@ def _log_decided(user_id: int, answer: ProposalOut) -> None:
 async def list_proposals(
     principal: CurrentUser,
     sessionmaker: SessionmakerDep,
+    settings: SettingsDep,
     clock: ClockDep,
     status_is: Annotated[
         ProposalStatus | None,
@@ -131,7 +132,9 @@ async def list_proposals(
             limit, before, status=status_is, program_id=program_id
         )
         items = await _answers(session, principal, rows, clock())
-    return ProposalPage(items=items, next_before=next_before)
+    return ProposalPage(
+        items=items, next_before=next_before, llm_enabled=settings.proposals_llm_active
+    )
 
 
 @router.get(
@@ -159,7 +162,8 @@ async def get_proposal(
     summary="Approve a proposal",
     description=(
         "Applies every change, or the ones `changes` names, as one new version of the program "
-        "with `change_source` `engine` and the rules' ids as its reason. The changes of a "
+        "with `change_source` `engine`, or `llm` for a proposal with `source` `llm`, and the "
+        "`rule` of each reason that went in as its reason. The changes of a "
         "reason with `atomic` are applied together or not at all. For `kind` `nutrition` it "
         "writes the targets into the nutrition profile instead and changes nothing else there; "
         "`before` of each change keeps the target it replaced. A proposal is decided once, and "

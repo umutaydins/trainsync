@@ -391,6 +391,19 @@ class Settings(BaseSettings):
     # weight within 5 % of the working weight). Everything else waits for the user's approval.
     auto_apply_minor: bool = False
 
+    # ---- Drafts and explanations of proposals by a language model (P9.7, ADR 0047)
+    # A switch of its own beside ANTHROPIC_API_KEY: the key alone, which may be there for the bot's
+    # questions, turns nothing on. The model is ASSISTANT_MODEL.
+    proposals_llm_enabled: bool = False
+    # Drafts and the model's explanations together, per user per local day (the owner pays for the
+    # key; exempt).
+    proposals_llm_daily_limit: int = Field(default=10, ge=0, le=1000)
+
+    @property
+    def proposals_llm_active(self) -> bool:
+        """`/v1/proposals` drafts and explains: a key is set, and the switch is on."""
+        return self.proposals_llm_enabled and bool(self.anthropic_api_key.get_secret_value())
+
     @field_validator("coach_messages_enabled", "stats_digest_enabled", mode="before")
     @classmethod
     def _empty_coach_bool_as_none(cls, value: object) -> object:

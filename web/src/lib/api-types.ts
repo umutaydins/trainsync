@@ -1020,6 +1020,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/proposals/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask for changes to the active program
+         * @description Sends what you wrote in `request` to Anthropic, an AI provider, with the plan of your active program: its goal and weekdays, and each exercise with its muscle, equipment, sets, reps and rest. Your body weight, your food, the weights you lifted, your name and the names you gave are not sent. The model answers with changes to sets, rep ranges, rests or exercises. The rules judge each one: what stands becomes one pending proposal with `source` `llm`, what does not is named in `left_out`. Nothing changes until you approve it (ADR 0047). It can take up to 25 seconds.
+         */
+        post: operations["draft_changes_v1_proposals_draft_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/proposals/{proposal_id}": {
         parameters: {
             query?: never;
@@ -1048,9 +1068,29 @@ export interface paths {
         put?: never;
         /**
          * Approve a proposal
-         * @description Applies every change, or the ones `changes` names, as one new version of the program with `change_source` `engine` and the rules' ids as its reason. The changes of a reason with `atomic` are applied together or not at all. For `kind` `nutrition` it writes the targets into the nutrition profile instead and changes nothing else there; `before` of each change keeps the target it replaced. A proposal is decided once, and can no longer be approved once it is `stale`.
+         * @description Applies every change, or the ones `changes` names, as one new version of the program with `change_source` `engine`, or `llm` for a proposal with `source` `llm`, and the `rule` of each reason that went in as its reason. The changes of a reason with `atomic` are applied together or not at all. For `kind` `nutrition` it writes the targets into the nutrition profile instead and changes nothing else there; `before` of each change keeps the target it replaced. A proposal is decided once, and can no longer be approved once it is `stale`.
          */
         post: operations["approve_proposal_v1_proposals__proposal_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/proposals/{proposal_id}/explanation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Explain a proposal
+         * @description A short text in your language on why the proposal changes what it does, for a proposal of any `status`. For `kind` `program` it sends the exercises and the numbers of the changes and their reasons to Anthropic, an AI provider, the weights you lifted among them; the names you gave and your body weight are not sent. Every number of the text is one of those sent, or the text is not shown. For `kind` `nutrition` it is a fixed text from the reasons, and nothing is sent. The text is not stored: each call makes it anew (ADR 0047).
+         */
+        post: operations["explain_proposal_v1_proposals__proposal_id__explanation_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2860,7 +2900,7 @@ export interface components {
         DeloadEndReason: {
             /**
              * Atomic
-             * @description Its changes can only be approved together: true for `low_adherence`
+             * @description Its changes can only be approved together: true for `low_adherence` and `llm_draft`
              */
             atomic: boolean;
             /**
@@ -2913,7 +2953,7 @@ export interface components {
         DeloadReason: {
             /**
              * Atomic
-             * @description Its changes can only be approved together: true for `low_adherence`
+             * @description Its changes can only be approved together: true for `low_adherence` and `llm_draft`
              */
             atomic: boolean;
             /**
@@ -2962,6 +3002,94 @@ export interface components {
              * @enum {string}
              */
             trigger: "rpe" | "missed_rep_min";
+        };
+        /**
+         * DraftIn
+         * @example {
+         *       "request": "Thursday has to be shorter, and I would like more for my back."
+         *     }
+         */
+        DraftIn: {
+            /**
+             * Request
+             * @description What you want changed, in your own words. This text is sent to Anthropic, an AI provider
+             */
+            request: string;
+        };
+        /**
+         * DraftOut
+         * @example {
+         *       "left_out": [
+         *         {
+         *           "code": "weekly_sets_below",
+         *           "day_index": 2,
+         *           "exercise_name": "Bench Press",
+         *           "position": 0,
+         *           "type": "sets"
+         *         }
+         *       ],
+         *       "proposal": {
+         *         "base_version": 4,
+         *         "changes": [
+         *           {
+         *             "applied": false,
+         *             "change": {
+         *               "after": 4,
+         *               "before": 3,
+         *               "day_index": 1,
+         *               "exercise_id": 32,
+         *               "position": 1,
+         *               "type": "sets_changed"
+         *             },
+         *             "index": 0,
+         *             "minor": false,
+         *             "reason": 0
+         *           }
+         *         ],
+         *         "created_at": "2026-12-16T18:20:11Z",
+         *         "exercises": [
+         *           {
+         *             "equipment": "barbell",
+         *             "id": 32,
+         *             "is_custom": false,
+         *             "movement_pattern": "horizontal_pull",
+         *             "name": "Barbell Row",
+         *             "primary_muscle": "back",
+         *             "secondary_muscles": [
+         *               "biceps",
+         *               "forearms"
+         *             ],
+         *             "slug": "barbell-row"
+         *           }
+         *         ],
+         *         "id": 14,
+         *         "kind": "program",
+         *         "program_id": 3,
+         *         "reasons": [
+         *           {
+         *             "atomic": true,
+         *             "exercise_id": 32,
+         *             "muscle": "back",
+         *             "rule": "llm_draft",
+         *             "weekly_sets_after": 13,
+         *             "weekly_sets_before": 12
+         *           }
+         *         ],
+         *         "review_date": "2026-12-16",
+         *         "source": "llm",
+         *         "stale": false,
+         *         "status": "pending"
+         *       }
+         *     }
+         */
+        DraftOut: {
+            /**
+             * Left Out
+             * @description The changes the model asked for that the rules took out, in its order. Only this answer names them
+             */
+            left_out: components["schemas"]["LeftOutChange"][];
+            /** @description The new pending proposal with every change that stood; null when none did, and then nothing was stored */
+            proposal?: components["schemas"]["ProposalOut"] | null;
         };
         /** EffortOut */
         EffortOut: {
@@ -3036,7 +3164,7 @@ export interface components {
             aimed_kcal: number;
             /**
              * Atomic
-             * @description Its changes can only be approved together: true for `low_adherence`
+             * @description Its changes can only be approved together: true for `low_adherence` and `llm_draft`
              */
             atomic: boolean;
             /**
@@ -3409,6 +3537,30 @@ export interface components {
              * @enum {string}
              */
             type: "exercises_reordered";
+        };
+        /**
+         * ExplanationOut
+         * @example {
+         *       "lang": "en",
+         *       "source": "llm",
+         *       "text": "Bench Press stayed at 80 kg for 3 sessions without more reps. The proposal goes to 4 sets of 8 at 72.5 kg, so that the next sessions can add reps again."
+         *     }
+         */
+        ExplanationOut: {
+            /**
+             * Lang
+             * @description The language of `text`: the `lang` of `/v1/me/settings`
+             * @enum {string}
+             */
+            lang: "en" | "tr";
+            /**
+             * Source
+             * @description Who wrote `text`: `llm`, the language model; `rules`, a fixed text with the numbers of the proposal's reasons, as for every proposal of `kind` `nutrition`
+             * @enum {string}
+             */
+            source: "llm" | "rules";
+            /** Text */
+            text: string;
         };
         /**
          * FoodGroup
@@ -3951,7 +4103,7 @@ export interface components {
         GoalVolumeCutReason: {
             /**
              * Atomic
-             * @description Its changes can only be approved together: true for `low_adherence`
+             * @description Its changes can only be approved together: true for `low_adherence` and `llm_draft`
              */
             atomic: boolean;
             /**
@@ -4656,6 +4808,45 @@ export interface components {
             measured_at: string;
         };
         /**
+         * LeftOutChange
+         * @description A change the model asked for that is not in the proposal. It holds no words of the model.
+         * @example {
+         *       "code": "weekly_sets_below",
+         *       "day_index": 2,
+         *       "exercise_name": "Bench Press",
+         *       "position": 0,
+         *       "type": "sets"
+         *     }
+         */
+        LeftOutChange: {
+            /**
+             * Code
+             * @description Why (ADR 0047). `unreadable`: none of the four kinds; `unknown_place`: the program has no such day or place; `planned_twice`: the day plans the exercise twice; `changed_already`: the draft changes the same there already, or a swap would stand beside another change; `draft_full`: the draft changes 8 places already; `no_change`: the program has that value; `sets_out_of_range`: not 1 to 5 sets; `weekly_sets_above`: the muscle would have more than 24 planned sets a week; `weekly_sets_below`: a cut would leave it under 6; `weekly_rise`: more than 2 sets a week above what was planned for the muscle seven days ago; `held_back`: more sets while the rules of the weekly review hold them back; `reps_out_of_range`: the range starts under 3 reps, ends above the highest for the goal and the exercise, is wider than 5, or is the wrong way round; `no_recent_session`: a higher range without a session of the last 28 days to take its weight from; `rest_out_of_range`: not 60 to 180 seconds in steps of 15; `exercise_not_offered`: not a built-in exercise for the same muscle and in the same role, with equipment the program uses or none, that no day plans; also for a swap of an exercise of your own, which has no role
+             * @enum {string}
+             */
+            code: "unreadable" | "unknown_place" | "planned_twice" | "changed_already" | "draft_full" | "no_change" | "sets_out_of_range" | "weekly_sets_above" | "weekly_sets_below" | "weekly_rise" | "held_back" | "reps_out_of_range" | "no_recent_session" | "rest_out_of_range" | "exercise_not_offered";
+            /**
+             * Day Index
+             * @description The day's place in the program, from 0; null for `unreadable` and `unknown_place`
+             */
+            day_index?: number | null;
+            /**
+             * Exercise Name
+             * @description The exercise planned there; null where `day_index` is
+             */
+            exercise_name?: string | null;
+            /**
+             * Position
+             * @description The exercise's place in the day, from 0; null where `day_index` is
+             */
+            position?: number | null;
+            /**
+             * Type
+             * @description What it changes: the `sets`, the `reps` (the range), the `rest`, or the exercise (`swap`); null for `unreadable`
+             */
+            type?: ("sets" | "reps" | "rest" | "swap") | null;
+        };
+        /**
          * LinkCode
          * @example {
          *       "bot_url": "https://t.me/trainsync_bot?start=K7Q2M9XD",
@@ -4714,6 +4905,53 @@ export interface components {
             linked: boolean;
             /** Linked At */
             linked_at?: string | null;
+        };
+        /**
+         * LlmDraftReason
+         * @description A place of the program that a draft you asked for changes (`source` `llm`, ADR 0047). It
+         *     holds no words of the model.
+         * @example {
+         *       "atomic": true,
+         *       "exercise_id": 32,
+         *       "muscle": "back",
+         *       "rule": "llm_draft",
+         *       "weekly_sets_after": 13,
+         *       "weekly_sets_before": 12
+         *     }
+         */
+        LlmDraftReason: {
+            /**
+             * Atomic
+             * @description Its changes can only be approved together: true for `low_adherence` and `llm_draft`
+             */
+            atomic: boolean;
+            /**
+             * Exercise Id
+             * @description The exercise planned there, also when the draft puts another one in its place
+             */
+            exercise_id: number;
+            /**
+             * From Kg
+             * @description The weight last lifted there, when the draft brings a new start weight for a higher rep range; null otherwise
+             */
+            from_kg?: number | null;
+            /** @description Its primary muscle */
+            muscle: components["schemas"]["Muscle"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            rule: "llm_draft";
+            /**
+             * Weekly Sets After
+             * @description The same with every change of the draft
+             */
+            weekly_sets_after: number;
+            /**
+             * Weekly Sets Before
+             * @description The planned sets per week with it as primary muscle when the draft was made
+             */
+            weekly_sets_before: number;
         };
         /**
          * LogIn
@@ -4861,7 +5099,7 @@ export interface components {
             action: "fewer_days" | "shorter_sessions";
             /**
              * Atomic
-             * @description Its changes can only be approved together: true for `low_adherence`
+             * @description Its changes can only be approved together: true for `low_adherence` and `llm_draft`
              */
             atomic: boolean;
             /**
@@ -5203,7 +5441,7 @@ export interface components {
         OverperformanceReason: {
             /**
              * Atomic
-             * @description Its changes can only be approved together: true for `low_adherence`
+             * @description Its changes can only be approved together: true for `low_adherence` and `llm_draft`
              */
             atomic: boolean;
             /**
@@ -6094,7 +6332,7 @@ export interface components {
          *     }
          */
         ProgramVersionOut: {
-            /** @description Who made it: `user` (created, edited or reverted the program) or `engine` (a proposal of the weekly review, approved or applied as minor; `reason` then holds the ids of its rules, ADR 0045). `llm` is kept for approved proposals of the assistant, which nothing makes yet */
+            /** @description Who made it: `user` (created, edited or reverted the program), `engine` (a proposal of the weekly review, approved or applied as minor; `reason` then holds the ids of its rules, ADR 0045) or `llm` (a draft of the language model that you asked for and approved; `reason` is then `llm_draft`, ADR 0047) */
             change_source: components["schemas"]["ChangeSource"];
             /**
              * Created At
@@ -6487,13 +6725,13 @@ export interface components {
             program_id?: number | null;
             /**
              * Reasons
-             * @description Why: a rule's id with the numbers it saw
+             * @description Why: a rule's id with the numbers it saw; for `source` `llm` one `llm_draft` for each place of the program the draft changes
              */
-            reasons: (components["schemas"]["StalledLiftReason"] | components["schemas"]["DeloadReason"] | components["schemas"]["DeloadEndReason"] | components["schemas"]["OverperformanceReason"] | components["schemas"]["LowAdherenceReason"] | components["schemas"]["GoalVolumeCutReason"] | components["schemas"]["TemplateSwitchReason"] | components["schemas"]["VolumeRebalanceReason"] | components["schemas"]["EnergyTargetReason"] | components["schemas"]["ProteinTargetReason"])[];
+            reasons: (components["schemas"]["StalledLiftReason"] | components["schemas"]["DeloadReason"] | components["schemas"]["DeloadEndReason"] | components["schemas"]["OverperformanceReason"] | components["schemas"]["LowAdherenceReason"] | components["schemas"]["GoalVolumeCutReason"] | components["schemas"]["TemplateSwitchReason"] | components["schemas"]["VolumeRebalanceReason"] | components["schemas"]["LlmDraftReason"] | components["schemas"]["EnergyTargetReason"] | components["schemas"]["ProteinTargetReason"])[];
             /**
              * Review Date
              * Format: date
-             * @description The Sunday whose review made it, in your time zone
+             * @description The Sunday whose review made it, for `source` `llm` the day you asked for it; in your time zone
              */
             review_date: string;
             source: components["schemas"]["ProposalSource"];
@@ -6502,7 +6740,7 @@ export interface components {
              * @description Pending, but what it was computed from has changed since, so it can only be rejected: the program; for `nutrition` a target it replaces, the weight goal, or the data of the nutrition profile that its reasons rest on; also, for `nutrition`, once eight days have passed since `review_date`
              */
             stale: boolean;
-            /** @description `pending`; `approved` or `rejected` by you; `expired`: still pending when a later week was reviewed; `applied`: minor changes applied without asking (`auto_apply_minor`) */
+            /** @description `pending`; `approved` or `rejected` by you; `expired`: still pending when a later Sunday was reviewed, or for `source` `llm` when a weekly review proposed or applied changes to its program; `applied`: minor changes applied without asking (`auto_apply_minor`), never for `source` `llm` */
             status: components["schemas"]["ProposalStatus"];
         };
         /**
@@ -6746,12 +6984,18 @@ export interface components {
          *           "status": "approved"
          *         }
          *       ],
+         *       "llm_enabled": false,
          *       "next_before": 11
          *     }
          */
         ProposalPage: {
             /** Items */
             items: components["schemas"]["ProposalOut"][];
+            /**
+             * Llm Enabled
+             * @description Whether this server answers `POST /v1/proposals/draft` and `POST /v1/proposals/{proposal_id}/explanation`; while false both answer `llm_disabled`
+             */
+            llm_enabled?: boolean;
             /**
              * Next Before
              * @description Pass as `before` for the next page; null on the last page
@@ -6804,7 +7048,7 @@ export interface components {
             index: number;
             /**
              * Minor
-             * @description A rest, or a weight within 5 % of the working weight. With `auto_apply_minor` on, the review applies a reason whose changes are all minor
+             * @description A rest, or a weight within 5 % of the working weight. With `auto_apply_minor` on, the review applies a reason whose changes are all minor. Always false for `source` `llm`: a draft is applied only by you
              */
             minor: boolean;
             /**
@@ -6863,7 +7107,7 @@ export interface components {
         ProteinTargetReason: {
             /**
              * Atomic
-             * @description Its changes can only be approved together: true for `low_adherence`
+             * @description Its changes can only be approved together: true for `low_adherence` and `llm_draft`
              */
             atomic: boolean;
             /**
@@ -7877,7 +8121,7 @@ export interface components {
             action: "reps" | "swap";
             /**
              * Atomic
-             * @description Its changes can only be approved together: true for `low_adherence`
+             * @description Its changes can only be approved together: true for `low_adherence` and `llm_draft`
              */
             atomic: boolean;
             /**
@@ -8608,7 +8852,7 @@ export interface components {
         TemplateSwitchReason: {
             /**
              * Atomic
-             * @description Its changes can only be approved together: true for `low_adherence`
+             * @description Its changes can only be approved together: true for `low_adherence` and `llm_draft`
              */
             atomic: boolean;
             /**
@@ -8787,7 +9031,7 @@ export interface components {
         VolumeRebalanceReason: {
             /**
              * Atomic
-             * @description Its changes can only be approved together: true for `low_adherence`
+             * @description Its changes can only be approved together: true for `low_adherence` and `llm_draft`
              */
             atomic: boolean;
             /**
@@ -13348,6 +13592,114 @@ export interface operations {
             };
         };
     };
+    draft_changes_v1_proposals_draft_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftOut"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Drafts are off on this server (`llm_disabled`, whatever the fields of the body hold), or you have no active program (`no active program`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "llm_disabled"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description A proposal for the program waits for you (`proposal_pending`): approve or reject it first; or the program changed while the model answered (`program_changed`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "proposal_pending"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description `request` speaks of pain or illness (`mentions_pain`) or of distress (`mentions_distress`), and was not sent; or the body is not valid, with the list of errors */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "mentions_pain"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Your drafts and explanations of today, in your time zone, are used up (`llm_daily_limit`) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "llm_daily_limit"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description The AI provider did not answer (`llm_unavailable`), not within 25 seconds (`llm_timeout`), or with nothing that can be used (`llm_no_answer`). Nothing was stored */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "llm_unavailable"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
     get_proposal_v1_proposals__proposal_id__get: {
         parameters: {
             query?: never;
@@ -13496,6 +13848,93 @@ export interface operations {
                     /**
                      * @example {
                      *       "detail": "incomplete_group"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    explain_proposal_v1_proposals__proposal_id__explanation_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExplanationOut"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Explanations are off on this server (`llm_disabled`), or no such proposal of yours (`proposal not found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "llm_disabled"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Your drafts and explanations of today, in your time zone, are used up (`llm_daily_limit`) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "llm_daily_limit"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description The AI provider did not answer (`llm_unavailable`), not within 25 seconds (`llm_timeout`), or with a text that cannot be shown (`llm_no_answer`); never for `kind` `nutrition` */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "llm_no_answer"
                      *     }
                      */
                     "application/json": unknown;

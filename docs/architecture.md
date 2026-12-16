@@ -1548,10 +1548,12 @@ part.
   A log that leaves food out makes the estimate and the target too low. Who logs everything once such
   a target is approved can be in a larger deficit than the 25 % until the estimate has caught up,
   about four weeks later; under the line of point 3 even a raise can then mean less food than before.
-  Who becomes much more active during a loss is in a larger deficit for about as long. And the app
-  does not know about a pregnancy, breastfeeding, an eating disorder, a kidney disease or another
-  illness: the one guard is that nothing is proposed without a weight goal the user set. The texts
-  that tell a user so come with the first client that shows a proposal (P9.8, P9.9).
+  Who becomes much more active during a loss is in a larger deficit for about as long. An approved
+  lower target outlives the estimate: who stops weighing or logging, or ends the goal, gets no
+  further proposal, so the target for a loss stays as it is, also past the goal. And the app does not
+  know about a pregnancy, breastfeeding, an eating disorder, a kidney disease or another illness: the
+  one guard is that nothing is proposed without a weight goal the user set. The texts that tell a
+  user so come with the first client that shows a proposal (P9.8, P9.9).
 - **What a proposal holds** (`changes.py`): `kcal_target_changed` and `protein_target_changed`, each
   with `before` (null: no target was set) and `after`, and each with a reason of its own,
   `energy_target` or `protein_target`, whose numbers give the target again: the goal, the weights, the

@@ -113,7 +113,13 @@ services:
 
   api:
     <<: *app
-    environment: *app-env
+    environment:
+      <<: *app-env
+      # Drafts by a language model (P9.7, ADR 0047): off unless the switch is true and a key is set.
+      PROPOSALS_LLM_ENABLED: ${PROPOSALS_LLM_ENABLED:-false}
+      PROPOSALS_LLM_DAILY_LIMIT: ${PROPOSALS_LLM_DAILY_LIMIT:-10}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ASSISTANT_MODEL: ${ASSISTANT_MODEL:-claude-sonnet-5-5}
     mem_limit: 512m
     depends_on:
       postgres: { condition: service_healthy }

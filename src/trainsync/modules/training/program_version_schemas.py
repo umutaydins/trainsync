@@ -90,10 +90,10 @@ class ProgramVersionOut(BaseModel):
     version: int = Field(description="Its number: 1 for the program as created, then one up")
     change_source: ChangeSource = Field(
         description=(
-            "Who made it: `user` (created, edited or reverted the program) or `engine` (a "
+            "Who made it: `user` (created, edited or reverted the program), `engine` (a "
             "proposal of the weekly review, approved or applied as minor; `reason` then holds "
-            "the ids of its rules, ADR 0045). `llm` is kept for approved proposals of the "
-            "assistant, which nothing makes yet"
+            "the ids of its rules, ADR 0045) or `llm` (a draft of the language model that you "
+            "asked for and approved; `reason` is then `llm_draft`, ADR 0047)"
         )
     )
     reason: str | None = Field(default=None, description="Why, as given with the change")

@@ -95,6 +95,15 @@ PENDING_EXAMPLE: dict[str, Any] = {
     "reasons": [STALLED_LIFT_EXAMPLE],
     "exercises": [EXERCISE_EXAMPLE],
 }
+ROW_EXAMPLE: dict[str, Any] = {
+    **EXERCISE_EXAMPLE,
+    "id": 32,
+    "slug": "barbell-row",
+    "name": "Barbell Row",
+    "primary_muscle": "back",
+    "secondary_muscles": ["biceps", "forearms"],
+    "movement_pattern": "horizontal_pull",
+}
 # Barbell row, 12 reps and more on a maximum of 10, twice: 105 kg instead of 100, as version 4.
 APPROVED_EXAMPLE: dict[str, Any] = {
     "id": 11,
@@ -125,17 +134,7 @@ APPROVED_EXAMPLE: dict[str, Any] = {
         }
     ],
     "reasons": [OVERPERFORMANCE_EXAMPLE],
-    "exercises": [
-        {
-            **EXERCISE_EXAMPLE,
-            "id": 32,
-            "slug": "barbell-row",
-            "name": "Barbell Row",
-            "primary_muscle": "back",
-            "secondary_muscles": ["biceps", "forearms"],
-            "movement_pattern": "horizontal_pull",
-        }
-    ],
+    "exercises": [ROW_EXAMPLE],
 }
 # Toward 75 kg: 2250 kcal instead of 2400 and 130 g of protein instead of 120. The numbers are
 # worked out in `nutrition/changes.py`.
@@ -235,10 +234,14 @@ class ProposalOut(BaseModel):
     source: ProposalSource
     status: ProposalStatus = Field(
         description="`pending`; `approved` or `rejected` by you; `expired`: still pending when a "
-        "later week was reviewed; `applied`: minor changes applied without asking "
-        "(`auto_apply_minor`)"
+        "later Sunday was reviewed, or for `source` `llm` when a weekly review proposed or applied "
+        "changes to its program; `applied`: minor changes applied without asking "
+        "(`auto_apply_minor`), never for `source` `llm`"
     )
-    review_date: date = Field(description="The Sunday whose review made it, in your time zone")
+    review_date: date = Field(
+        description="The Sunday whose review made it, for `source` `llm` the day you asked for "
+        "it; in your time zone"
+    )
     created_at: datetime
     decided_at: datetime | None = Field(
         default=None, description="When it left `pending`; null while it is"
@@ -260,7 +263,10 @@ class ProposalOut(BaseModel):
         description="What it changes: in the order of a program's diff (ADR 0043), or the calories "
         "before the protein"
     )
-    reasons: list[AnyReason] = Field(description="Why: a rule's id with the numbers it saw")
+    reasons: list[AnyReason] = Field(
+        description="Why: a rule's id with the numbers it saw; for `source` `llm` one `llm_draft` "
+        "for each place of the program the draft changes"
+    )
     exercises: list[ExerciseOut] = Field(
         description="Every exercise the changes and the reasons name, by id, so they can be shown "
         "by name"
@@ -312,6 +318,7 @@ class ProposalPage(BaseModel):
                 {
                     "items": [NUTRITION_EXAMPLE, PENDING_EXAMPLE, APPROVED_EXAMPLE],
                     "next_before": 11,
+                    "llm_enabled": False,
                 }
             ]
         }
@@ -320,4 +327,11 @@ class ProposalPage(BaseModel):
     items: list[ProposalOut]
     next_before: int | None = Field(
         description="Pass as `before` for the next page; null on the last page"
+    )
+    # A factory, not a default: a default makes the field required in the web's types, and older
+    # web code does not have it.
+    llm_enabled: bool = Field(
+        default_factory=bool,
+        description="Whether this server answers `POST /v1/proposals/draft` and "
+        "`POST /v1/proposals/{proposal_id}/explanation`; while false both answer `llm_disabled`",
     )

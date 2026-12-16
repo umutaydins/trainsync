@@ -27,6 +27,7 @@ from trainsync.entrypoints.api.middleware import (
     MetricsMiddleware,
     RequestIdMiddleware,
 )
+from trainsync.integrations.anthropic.structured import LanguageModel, build_client
 from trainsync.integrations.hevy.client import build_hevy_client
 from trainsync.integrations.openfoodfacts.client import OpenFoodFactsClient
 from trainsync.integrations.strava.breaker_status import RedisBreakerPublisher, process_name
@@ -41,6 +42,7 @@ from trainsync.modules.hevy import router as hevy
 from trainsync.modules.hevy import webhook_router as hevy_webhooks
 from trainsync.modules.nutrition import router as nutrition
 from trainsync.modules.proposals import router as proposals
+from trainsync.modules.proposals.llm import router as proposals_llm
 from trainsync.modules.stats import goal_router as goals
 from trainsync.modules.stats import router as stats
 from trainsync.modules.strava import router as auth
@@ -83,6 +85,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # Hevy (ADR 0040): `PUT /v1/me/hevy` checks a key. Built whether Hevy is on or off;
             # building calls nothing.
             app.state.hevy = build_hevy_client(http, settings, redis, process_name("api"))
+            # Drafts and explanations (ADR 0047): no client, and so no key in one, while off.
+            app.state.llm = None
+            if settings.proposals_llm_active:
+                anthropic = build_client(settings)
+                stack.push_async_callback(anthropic.close)
+                app.state.llm = LanguageModel(anthropic, settings.assistant_model)
+                log.info("proposals_llm_enabled", model=settings.assistant_model)
             log.info("app_startup", env=settings.env, demo_mode=settings.demo_mode)
             warn_dev_secrets(settings, log)
             yield
@@ -120,6 +129,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(body.router)
     app.include_router(goals.router)
     app.include_router(proposals.router)
+    # Registered whether the feature is on or off; its routes answer 404 while it is off (ADR 0047).
+    app.include_router(proposals_llm.router)
     _document_validation_errors(app)
 
     @app.get("/metrics", include_in_schema=False)

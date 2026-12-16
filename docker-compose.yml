@@ -106,6 +106,11 @@ services:
       PROGRESSION_LOWER_BODY_INCREMENT_KG: ${PROGRESSION_LOWER_BODY_INCREMENT_KG:-5}
       # Food lookups (P6.4, ADR 0019); `make web-e2e` sets false so the stack never reaches the internet.
       OPENFOODFACTS_ENABLED: ${OPENFOODFACTS_ENABLED:-true}
+      # Drafts by a language model (P9.7, ADR 0047): off unless the switch is true and a key is set.
+      PROPOSALS_LLM_ENABLED: ${PROPOSALS_LLM_ENABLED:-false}
+      PROPOSALS_LLM_DAILY_LIMIT: ${PROPOSALS_LLM_DAILY_LIMIT:-10}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ASSISTANT_MODEL: ${ASSISTANT_MODEL:-claude-sonnet-5-5}
     ports: ["${API_HOST_PORT:-8000}:8000"]
     depends_on:
       migrate: { condition: service_completed_successfully }

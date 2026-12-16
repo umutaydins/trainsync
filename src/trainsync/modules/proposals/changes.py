@@ -4,7 +4,8 @@ A nutrition proposal's are in `nutrition/changes.py`.
 A change is an entry of `training/program_diff.py` (ADR 0043). A proposal's list of changes is the
 diff between the program and its proposed content, in the diff's order; each names the reason it
 belongs to by its place in the list of reasons. A reason is a rule's id, `rule`, with the numbers
-the rule saw, never a sentence: clients write the words in the user's language.
+the rule saw, never a sentence: clients write the words in the user's language. A draft by the model
+(P9.7, ADR 0047) has one reason per place it changes, `llm_draft`.
 
 `proposals.payload` and `proposals.reasons` hold `model_dump(mode="json")` of these models, a
 weight as a JSON number. The models set no limit, so one tightened later never makes a stored
@@ -47,6 +48,15 @@ OVERPERFORMANCE_EXAMPLE: dict[str, Any] = {
     "from_kg": 100.0,
     "to_kg": 105.0,
 }
+# Barbell row, 3 sets to 4: a back that is planned 12 sets a week gets 13.
+LLM_DRAFT_EXAMPLE: dict[str, Any] = {
+    "rule": "llm_draft",
+    "atomic": True,
+    "exercise_id": 32,
+    "muscle": "back",
+    "weekly_sets_before": 12,
+    "weekly_sets_after": 13,
+}
 
 
 def _example(example: dict[str, Any]) -> ConfigDict:
@@ -54,7 +64,11 @@ def _example(example: dict[str, Any]) -> ConfigDict:
 
 
 Atomic = Annotated[
-    bool, Field(description="Its changes can only be approved together: true for `low_adherence`")
+    bool,
+    Field(
+        description="Its changes can only be approved together: true for `low_adherence` and "
+        "`llm_draft`"
+    ),
 ]
 PlannedExercise = Annotated[int, Field(description="The planned exercise it judged")]
 ReasonPlace = Annotated[int, Field(description="The reason it belongs to: an index into `reasons`")]
@@ -62,7 +76,8 @@ Minor = Annotated[
     bool,
     Field(
         description="A rest, or a weight within 5 % of the working weight. With "
-        "`auto_apply_minor` on, the review applies a reason whose changes are all minor"
+        "`auto_apply_minor` on, the review applies a reason whose changes are all minor. Always "
+        "false for `source` `llm`: a draft is applied only by you"
     ),
 ]
 # One session's working sets, in order.
@@ -263,6 +278,29 @@ class VolumeRebalanceReason(BaseModel):
     bound: int = Field(description="The bound it is beyond: 6 sets (below) or 24 (above)")
 
 
+class LlmDraftReason(BaseModel):
+    """A place of the program that a draft you asked for changes (`source` `llm`, ADR 0047). It
+    holds no words of the model."""
+
+    model_config = _example(LLM_DRAFT_EXAMPLE)
+
+    rule: Literal["llm_draft"]
+    atomic: Atomic
+    exercise_id: int = Field(
+        description="The exercise planned there, also when the draft puts another one in its place"
+    )
+    muscle: Muscle = Field(description="Its primary muscle")
+    weekly_sets_before: int = Field(
+        description="The planned sets per week with it as primary muscle when the draft was made"
+    )
+    weekly_sets_after: int = Field(description="The same with every change of the draft")
+    from_kg: Kg | None = Field(
+        default=None,
+        description="The weight last lifted there, when the draft brings a new start weight for a "
+        "higher rep range; null otherwise",
+    )
+
+
 Reason = Annotated[
     StalledLiftReason
     | DeloadReason
@@ -271,7 +309,8 @@ Reason = Annotated[
     | LowAdherenceReason
     | GoalVolumeCutReason
     | TemplateSwitchReason
-    | VolumeRebalanceReason,
+    | VolumeRebalanceReason
+    | LlmDraftReason,
     Field(discriminator="rule"),
 ]
 
