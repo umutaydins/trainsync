@@ -1350,9 +1350,10 @@ is called and no LLM takes part.
   and keeps those whose local time (`users.timezone`) is Sunday 20:00 or later. Each gets a job of
   their own, `review_program(user_id, review_date)` with that local Sunday and the job id
   `proposals-review:{user_id}`, so a slow or failing review holds up no other user; a run after
-  midnight still reviews that Sunday. An evening has four such hours per user (20:37 to 23:37, in a
-  half-hour zone 20:07 to 23:07). A zone `zoneinfo` cannot load is left out with a `warning`
-  `program_review_zone_unknown`. Line `program_reviews_scheduled` (`hour` in UTC, `users` queued).
+  midnight still reviews that Sunday. An evening has four such runs per user between 20:00 and
+  midnight, in every zone, also one at a half or a quarter hour. A zone `zoneinfo` cannot load is
+  left out with a `warning` `program_review_zone_unknown`. Line `program_reviews_scheduled` (`hour`
+  in UTC, `users` queued).
 - **The run** (`run_review`; the job has no kept result, so a later hour can queue it again):
   1. In a transaction of its own every pending proposal of the user from an earlier Sunday
      becomes `expired`, whatever its program. A deleted account ends the run before that
@@ -1382,14 +1383,20 @@ is called and no LLM takes part.
   `pending_changes`, `applied_changes`, `applied_version`, `expired`: ids, rule ids and counts,
   never a weight, a change or a note.
 - **The rules** (`rules/`; the order is `rules/__init__.py`'s). A session of an exercise is a
-  workout of either source with at least one working set of it. A workout of the review's Sunday
-  without an end is still under way: it only makes its day a trained one (`low_adherence`); an
-  earlier one without an end counts in full. A place is an exercise on a day of the program. Its
-  own sessions are those that followed that day, or any workout when no other day plans the
-  exercise; a day that plans an exercise twice gives neither place any. `deload`, `stalled_lift`
-  and `overperformance` read only exercises with progression `double` and a load, and only the
-  sessions since the place's rep range and start weight last changed, so an approved change is
-  not proposed again from the same sessions.
+  workout of either source with at least one working set of it that has a rep. A working set logged
+  with 0 reps is a set of that session, below any minimum, as the progression counts it (P9.6); a
+  workout with such sets alone is no session here, though the progression counts it as a miss. The
+  best set of a session has the most reps at the heaviest weight that has one. A workout of the
+  review's Sunday without an end is still under way: it only makes its day a trained one
+  (`low_adherence`); an earlier one without an end counts in full. A place is an exercise on a day
+  of the program. Its own sessions are those that followed that day, or any workout when no other
+  day plans the exercise; a day that plans an exercise twice gives neither place any. `deload`,
+  `stalled_lift` and `overperformance` read only exercises with progression `double` and a load, and
+  only the sessions since the place's rep range and start weight last changed, so an approved weight
+  or rep range is not proposed again from the same sessions. An approval of only the set of a deload
+  or a stall changes neither: the next review asks for one set less again from the same sessions,
+  beside the weight or the rep range the user left out, until a deload is at one set and a stall at
+  three.
 
   | Rule | Fires when | Proposes | Held back by |
   |---|---|---|---|
@@ -1514,7 +1521,7 @@ is called and no LLM takes part.
 | The routine push switched off, or switched off during a run (P9.17) | nothing is sent: the job checks the switch at its read and again in the transaction before every write, so a switch turned off after the folder was made sends no routine; the rows of days outside the active program still go; the mapping stays, so a workout from a routine sent before keeps getting its day; the `off` line counts what the run removed and made before it stopped | no fault test; integration: `test_with_push_off_nothing_is_ever_sent` (activation, edit, revert, finish, a Hevy apply and the cron with the push off, and the switch turned off after the folder) and `test_the_off_line_holds_what_the_run_did` (the rows removed, and the folder made before the switch went off) in [`tests/integration/modules/hevy/test_hevy_routine_push.py`](../tests/integration/modules/hevy/test_hevy_routine_push.py) |
 | A weekly review run twice for one Sunday: a later hour of the evening, or a job queued again (P9.5) | a program with a proposal of that Sunday, whatever became of it, was reviewed (`already_reviewed`, nothing written); the partial unique index (one pending proposal per program) is the backstop. A run that found nothing leaves no mark, so the next hour reviews again, with what was logged in between | no fault test; integration: `test_a_second_run_proposes_nothing_more` and `test_a_program_with_a_proposal_of_this_sunday_was_reviewed` (every status) in [`tests/integration/modules/proposals/test_program_review.py`](../tests/integration/modules/proposals/test_program_review.py) |
 | A program edited, deleted or switched during its weekly review (P9.5) | the write locks the program row and compares it with what was read: nothing is proposed or applied over a version the review has not seen; the job goes again after 5 s by arq `Retry` (at most 3 tries) and reads anew; once the tries run out, the next hour of the evening queues it again | no fault test; integration: `test_a_program_that_moves_during_the_run_is_reviewed_again` (edited, deleted, another one activated) in [`tests/integration/modules/proposals/test_program_review.py`](../tests/integration/modules/proposals/test_program_review.py), `test_a_review_beside_a_hand_edit_runs_again` in [`tests/integration/modules/proposals/test_proposal_locks.py`](../tests/integration/modules/proposals/test_proposal_locks.py) |
-| A weekly review that fails on an unexpected error, such as a database that is down (P9.5) | arq ends the job and does not try it again; nothing of its write transaction stays, what it expired stays expired. No result is kept, so the next hour's run queues it again: that run is the retry. After the last hour of the evening (23:37 local, 23:07 in a half-hour zone) that Sunday has no review; the next one reads its own 28 days | no fault test, and none of a failing review: `test_the_burst_worker_runs_the_review` (the same job id can be queued again after a run) in [`tests/integration/modules/proposals/test_program_review.py`](../tests/integration/modules/proposals/test_program_review.py); who is due at which hour: `test_each_user_s_review_is_queued_on_their_sunday_evening` in [`tests/integration/modules/proposals/test_review_schedule.py`](../tests/integration/modules/proposals/test_review_schedule.py) |
+| A weekly review that fails on an unexpected error, such as a database that is down (P9.5) | arq ends the job and does not try it again; nothing of its write transaction stays, what it expired stays expired. No result is kept, so the next hour's run queues it again: that run is the retry. After the last of the four runs between 20:00 and midnight, the user's time, that Sunday has no review; the next one reads its own 28 days | no fault test, and none of a failing review: `test_the_burst_worker_runs_the_review` (the same job id can be queued again after a run) in [`tests/integration/modules/proposals/test_program_review.py`](../tests/integration/modules/proposals/test_program_review.py); who is due at which hour: `test_each_user_s_review_is_queued_on_their_sunday_evening` in [`tests/integration/modules/proposals/test_review_schedule.py`](../tests/integration/modules/proposals/test_review_schedule.py) |
 | An account deleted after its weekly review was queued, or while it runs (P9.5) | the run looks at the account before it expires anything and again in its write transaction: `no_user`, nothing written | no fault test; integration: `test_a_deleted_account_gets_no_review` and `test_an_account_deleted_during_the_run_gets_no_proposal` in [`tests/integration/modules/proposals/test_program_review.py`](../tests/integration/modules/proposals/test_program_review.py) |
 | A proposal approved after its program changed, or beside a hand edit of it (P9.5) | the approval compares the program's version with the proposal's under the program row lock, which every program writer takes: `409 proposal_stale`, nothing written, never rebased; an approval that meets an edit in progress waits for it and then answers the same. The next review expires the proposal | no fault test; integration: `test_a_stale_proposal_can_only_be_rejected` in [`tests/integration/modules/proposals/test_proposals_api.py`](../tests/integration/modules/proposals/test_proposals_api.py); `test_an_approval_beside_a_hand_edit_finds_the_program_changed`, `test_an_approval_beside_a_hevy_writer_takes_its_turn` and `test_an_approval_locks_the_program_then_the_proposal_then_writes` (the recorded statements) in [`tests/integration/modules/proposals/test_proposal_locks.py`](../tests/integration/modules/proposals/test_proposal_locks.py) |
 | A proposal approved or rejected twice: a second tap, two approvals at once (P9.5) | the second reads the status under the row locks and answers `409 proposal_decided`; one version is written | no fault test; integration: `test_a_proposal_is_decided_once` and `test_two_approvals_at_once_apply_once` in [`tests/integration/modules/proposals/test_proposals_api.py`](../tests/integration/modules/proposals/test_proposals_api.py) |

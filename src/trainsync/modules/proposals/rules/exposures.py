@@ -1,31 +1,37 @@
 """The sessions of an exercise, as the rules judge them (P9.5, ADR 0045). Pure.
 
-An exposure is a workout with at least one working set of the exercise: no warm-up, one rep or
-more. One still under way is none (`Review.finished`). The rules that answer one planned exercise
-look at the exposures of its own place in the program, and only at those since its rep range and
-start weight last changed: sets of 5 are no misses of a range of 8, a heavy and a light day of one
-lift are two histories, and an approved proposal, which changes the one or the other, is not made
-again from the same sessions.
+An exposure is a workout with at least one working set of the exercise that has a rep; no warm-up
+is one. Its working sets of 0 reps are sets of it too, as the progression counts them (P9.6). A
+workout still under way is none (`Review.finished`). The rules that answer one planned exercise look
+at the exposures of its own place in the program, and only at those since its rep range and start
+weight last changed: sets of 5 are no misses of a range of 8, a heavy and a light day of one lift
+are two histories, and an approved weight or rep range is not proposed again from the same sessions.
 """
 
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
+from typing import NamedTuple
 
 from trainsync.modules.proposals.rules.values import LoggedSet, Planned, Review, Session, Version
 from trainsync.modules.training.math import E1RM_MAX_REPS, best_e1rm
+
+
+class BestSet(NamedTuple):
+    weight_kg: Decimal
+    reps: int
 
 
 @dataclass(frozen=True, slots=True)
 class Exposure:
     started_at: datetime
     day: date
-    sets: tuple[LoggedSet, ...]  # the working sets of one exercise, at least one
+    sets: tuple[LoggedSet, ...]  # the working sets of one exercise, at least one with a rep
 
     @property
     def load(self) -> Decimal:
-        """The top weight."""
+        """The top weight, also when no rep was done with it."""
         return max(s.weight_kg for s in self.sets)
 
     @property
@@ -33,27 +39,24 @@ class Exposure:
         return tuple(s.reps for s in self.sets)
 
     @property
-    def top_reps(self) -> int:
-        """The reps of the best set: the most at the top weight."""
-        return max(s.reps for s in self.sets if s.weight_kg == self.load)
+    def best(self) -> BestSet:
+        """The most reps at the heaviest weight that has one: the top weight, or a lighter one when
+        every set at the top weight was missed."""
+        return max(BestSet(s.weight_kg, s.reps) for s in self.sets if s.reps >= 1)
 
     @property
     def e1rm(self) -> Decimal | None:
-        """The best e1RM of the sets. None when a set at the top weight went past the 12 reps an
-        e1RM is computed for: what is left would read as a worse session than it was."""
-        return None if self.top_reps > E1RM_MAX_REPS else best_e1rm(self.sets)
+        """The best e1RM of the sets. None when the best set went past the 12 reps an e1RM is
+        computed for: what is left would read as a worse session than it was."""
+        return None if self.best.reps > E1RM_MAX_REPS else best_e1rm(self.sets)
 
 
 def of_exercise(sessions: Sequence[Session], exercise_id: int) -> list[Exposure]:
     """Every exposure of the exercise, wherever it was trained, in the order of the sessions."""
     found = []
     for session in sessions:
-        worked = tuple(
-            s
-            for s in session.sets
-            if s.exercise_id == exercise_id and not s.is_warmup and s.reps >= 1
-        )
-        if worked:
+        worked = tuple(s for s in session.sets if s.exercise_id == exercise_id and not s.is_warmup)
+        if any(s.reps >= 1 for s in worked):
             found.append(Exposure(session.started_at, session.day, worked))
     return found
 

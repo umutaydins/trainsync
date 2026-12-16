@@ -1,5 +1,6 @@
 """P9.5, ADR 0045: the four rules that judge one planned exercise by its own sessions: `deload_end`,
 `deload`, `stalled_lift` and `overperformance`. Pure; the review is of Sunday 13 December 2026.
+Sets of 0 reps: P9.6, scope item 6.
 
 Each case runs the whole of `evaluate`, so what it expects is what a user would be shown: a rule of
 higher precedence that took the exercise first would show here. An e1RM is Epley's,
@@ -9,6 +10,7 @@ higher precedence that took the exercise first would show here. An e1RM is Epley
 from collections.abc import Callable, Sequence
 from datetime import date
 from decimal import Decimal
+from random import Random
 from typing import Any
 
 import pytest
@@ -45,7 +47,7 @@ from trainsync.modules.proposals.rules.values import PastProposal, Session
 from trainsync.modules.training.models import Muscle, ProgramGoal
 from trainsync.modules.training.program_diff import ExerciseSwapped, SetsChanged, WeightChanged
 from trainsync.modules.training.program_snapshot import ProgramSnapshot, SnapshotExercise
-from trainsync.modules.training.progression import Rules
+from trainsync.modules.training.progression import Action, Rules, Suggestion, suggest
 
 D = Decimal
 SQUAT, FRONT_SQUAT, LEG_PRESS = ID["back-squat"], ID["front-squat"], ID["leg-press"]
@@ -154,7 +156,6 @@ def test_a_regression_needs_both_halves(
             ],
             id="warm-ups",
         ),
-        pytest.param(two((5, 5, 0), (5, 5, 0)), id="sets without a rep"),
     ],
 )
 def test_one_miss_is_no_deload(sessions: list[Session]) -> None:
@@ -314,6 +315,110 @@ def test_a_workout_under_way_is_not_judged(on: date, ended: bool, fires: bool) -
         session(on, sets(SQUAT, 100, 4), ended=ended),
     ]
     assert proposed(review(squat(), sessions)) == (DELOADED if fires else [])
+
+
+# ---------------------------------------------------------------- sets of 0 reps
+
+
+def suggested(sessions: Sequence[Session]) -> Suggestion:
+    """The weight suggestion for the next session of 3 x 8-10 (ADR 0018)."""
+    return suggest([s.sets for s in reversed(sessions)], 8, 10, planned_sets=3)
+
+
+def test_a_set_of_0_reps_is_a_miss_as_in_the_weight_suggestion() -> None:
+    """3 x 8-10 at 60 kg, twice 12, 12, 12 and a set without a rep: 60 x 0.9 = 54.00, rounded down
+    to 53.75, in the review and in the suggestion. The twelves alone took the bigger step to 65."""
+    failed = [session(on, sets(BENCH, 60, 12, 12, 12, 0)) for on in (MON, THU)]
+    made = review(program([ex(BENCH, 3, 8, 10, 50)]), failed)
+    assert proposed(made) == [
+        ("deload", "sets_changed", 0, 0, 3, 2),
+        ("deload", "weight_changed", 0, 0, D(50), D("53.75")),
+    ]
+    [reason] = reasons_of(made)
+    assert isinstance(reason, DeloadReason)
+    assert (reason.trigger, reason.reps) == ("missed_rep_min", ((12, 12, 12, 0),) * 2)
+    assert suggested(failed) == Suggestion(Action.DELOAD, D("53.75"), D(60))
+
+
+def test_two_sessions_with_a_set_of_0_reps_deload() -> None:
+    """5, 5, 0 twice in 3 x 5-8: without the sets of 0 no session missed the minimum."""
+    assert proposed(review(squat(), two((5, 5, 0), (5, 5, 0)))) == DELOADED
+
+
+@pytest.mark.parametrize(
+    "sessions",
+    [
+        pytest.param(two((0, 0, 0), (0, 0, 0)), id="two of them"),
+        pytest.param(two((5, 5, 4), (0, 0, 0)), id="one after a miss"),
+    ],
+)
+def test_a_session_of_sets_of_0_reps_alone_is_none(sessions: list[Session]) -> None:
+    assert proposed(review(squat(), sessions)) == []
+
+
+@pytest.mark.parametrize(
+    ("planned", "before", "last", "after", "kg"),
+    [
+        # 75 x (1 + 5/30) = 87.50, for 11 reps 87.5 / (1 + 11/30) = 64.02 → 63.75.
+        pytest.param((5, 8), (5, 5, 5), (5, 5), (8, 11), "63.75", id="from the 75 kg"),
+        # 75 x (1 + 9/30) = 97.50, for 8 reps 97.5 / (1 + 8/30) = 76.97 → 76.25: above 75.
+        pytest.param((3, 5), (4, 4, 4), (9, 3), (6, 8), "75", id="never above the 75 kg"),
+    ],
+)
+def test_a_stall_whose_last_top_weight_was_missed_gets_a_weight(
+    planned: tuple[int, int],
+    before: Sequence[int],
+    last: Sequence[int],
+    after: tuple[int, int],
+    kg: str,
+) -> None:
+    """80 kg for three sets in two sessions, then 80 for 0 reps and two sets at 75: a third session
+    with three sets and no gain. The weight for the new range comes from the best set with a rep."""
+    sessions = [
+        session(MON, sets(BENCH, 80, *before)),
+        session(THU, sets(BENCH, 80, *before)),
+        session(SAT, sets(BENCH, 80, 0), sets(BENCH, 75, *last)),
+    ]
+    made = review(program([ex(BENCH, 3, *planned, 60)]), sessions)
+    assert proposed(made) == [
+        ("stalled_lift", "reps_changed", 0, 0, planned, after),
+        ("stalled_lift", "weight_changed", 0, 0, D(60), D(kg)),
+    ]
+    [reason] = reasons_of(made)
+    assert isinstance(reason, StalledLiftReason)
+    assert (reason.weight_kg, reason.reps) == (D(80), (before, before, (0, *last)))
+
+
+def test_a_missed_heavier_set_hides_no_set_past_twelve_reps() -> None:
+    """60 kg for 12, 12, 12 (84.00), then 62.5 kg for 0 and 60 for 14 and 11, all at RPE 9.5: the
+    best set is the 14, so the session has no e1RM. The 11 alone would read as 82.00, a regression
+    (A11 of P9.5)."""
+    rated = [
+        session(MON, sets(BENCH, 60, 12, 12, 12, rpe=(9.5, 9.5, 9.5))),
+        session(THU, sets(BENCH, 62.5, 0, rpe=(9.5,)), sets(BENCH, 60, 14, 11, rpe=(9.5, 9.5))),
+    ]
+    assert proposed(review(program([ex(BENCH, 3, 10, 12, 50)]), rated)) == []
+
+
+def test_the_bigger_step_never_stands_beside_a_suggested_deload() -> None:
+    """Random sessions of 3 x 8-10, each with a set that has a rep: a session of sets of 0 alone is
+    none to the review and a miss to the suggestion, so there the two can still differ."""
+    random = Random(96)
+    plan = program([ex(BENCH, 3, 8, 10, 50)])
+    bigger_steps = deloads = 0
+    for _ in range(3000):
+        sessions = []
+        for on in (MON, TUE, THU)[: random.choice((2, 3))]:
+            reps = random.choices((0, 7, 9, 12, 13), (3, 1, 1, 8, 8), k=random.choice((3, 4)))
+            if any(reps):
+                kilos = random.choices((60, 62.5), k=len(reps))
+                lifted = [sets(BENCH, kg, n) for kg, n in zip(kilos, reps, strict=True)]
+                sessions.append(session(on, *lifted))
+        stepped = "overperformance" in {r.rule for r in reasons_of(review(plan, sessions))}
+        deloaded_too = suggested(sessions).action is Action.DELOAD
+        assert not (stepped and deloaded_too), [s.sets for s in sessions]
+        bigger_steps, deloads = bigger_steps + stepped, deloads + deloaded_too
+    assert min(bigger_steps, deloads) >= 300, (bigger_steps, deloads)
 
 
 # ---------------------------------------------------------------- deload_end

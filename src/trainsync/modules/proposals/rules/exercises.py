@@ -163,9 +163,7 @@ def _stalled(exercise: SnapshotExercise, exposures: Sequence[Exposure]) -> list[
         return []
     first, *later = exposures[full[0] :]
     if any(
-        e.load != first.load
-        or e.top_reps > first.top_reps
-        or sum(e.reps[:count]) > sum(first.reps[:count])
+        e.load != first.load or e.best > first.best or sum(e.reps[:count]) > sum(first.reps[:count])
         for e in later
     ):
         return []
@@ -192,9 +190,10 @@ def _highest_range(review: Review, planned: Planned) -> int:
 def _weight_for(rep_max: int, latest: Exposure) -> Decimal:
     """What the best set's e1RM gives for `rep_max` reps, in steps that plates make and never
     above the weight it was lifted with. Past 12 reps the e1RM is taken at 12."""
-    best = e1rm(latest.load, min(latest.top_reps, E1RM_MAX_REPS)) or Decimal(0)
+    weight_kg, reps = latest.best
+    best = e1rm(weight_kg, min(reps, E1RM_MAX_REPS)) or Decimal(0)
     predicted = best / (1 + Decimal(rep_max) / 30)
-    return _floor(min(predicted, latest.load), PLATE_STEP)
+    return _floor(min(predicted, weight_kg), PLATE_STEP)
 
 
 def _variation(review: Review, planned: Planned, fired: Sequence[Firing]) -> int | None:
