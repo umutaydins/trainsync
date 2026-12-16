@@ -28,8 +28,8 @@ for a third party. The plan, a simulation of drafts beside the weekly rules, and
   makes the entries of ADR 0043 from them, so what is stored, shown and approved is ADR 0045's list. The model
   never names a weight: the code adds one, by the stall rule's formula, only when a rep range goes up.
 - **The rules judge each change**, together with those already kept. Beside the bounds the generator and the
-  rules have today (1 to 5 sets, 6 to 24 weekly sets per muscle, their rep ranges, rests and holds), two are
-  new: at most 2 sets more per muscle than was planned seven days before, and at most 8 places in a draft. Raises
+  rules have today (1 to 5 sets, 6 to 24 weekly sets per muscle, rep ranges of their height and 3 to 5 wide, their
+  rests and holds), two are new: at most 2 sets more per muscle than was planned seven days before, and at most 8 places in a draft. Raises
   and cuts are counted apart, so a part that the user approves keeps the bounds too. What does not stand is left
   out with a code, in the answer and as a count in the log line; it is not stored.
 - **Calories and protein are never the model's** (ADR 0046). A nutrition proposal is explained by a fixed text
@@ -67,6 +67,10 @@ for a third party. The plan, a simulation of drafts beside the weekly rules, and
   weeks for 21.4), as daily hand edits do.
 - "Swap the bench, it hurts my shoulder" gets no draft.
 - A stall can later propose an exercise that a draft swapped out.
+- "Make it 5 x 5" gets no draft: with one number for a range the double progression missed a quarter of the sets.
+  An exercise of the user's own is neither offered nor swapped out. The editor does both.
+- The weight that comes with a higher range can lie above the one last Sunday's deload set (by 5.9 % at most in the
+  simulation), never above the weight last lifted.
 - The number check does not see a right number in a wrong sentence, nor "half" or "twice". Clients show the typed
   reason beside the text.
 - The key is in the environment of the `api` service, the process the internet reaches.
