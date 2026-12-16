@@ -87,7 +87,8 @@ src/trainsync/
                    #   weight, lean mass (/v1/body); own layer between training and activities
                    #   (ADR 0042)
     checkin/       #   daily check-ins, streaks (/v1/checkins)
-    nutrition/     #   foods, favourites, logs, energy balance (/v1/nutrition)
+    nutrition/     #   foods, favourites, logs, energy balance, the estimate of what a user burns from
+                   #   the log and the weights (/v1/nutrition, ADR 0046)
     coach/         #   voice, guardrails, savage lines; packs/ = message packs (tr/en, tones)
     users/         #   /v1/me: profile, password, sessions, per-user settings, export, deletion
     admin/         #   owner-only /v1/admin: invites, accounts, reset links
@@ -98,8 +99,9 @@ src/trainsync/
     proposals/     #   proposed program changes: the weekly review (hourly cron, Sunday from 20:00
                    #   local) and its eight fixed rules, typed changes with their reasons, approved
                    #   (all or some, as one program version) or rejected by the user, minor ones
-                   #   applied for a user who lets it (/v1/proposals, ADR 0045); own layer between
-                   #   chat and stats
+                   #   applied for a user who lets it (/v1/proposals, ADR 0045); nutrition/ =
+                   #   calorie and protein targets, a weekly job of their own, hard limits first,
+                   #   never applied without the user (ADR 0046); own layer between chat and stats
     chat/          #   Telegram conversation over the read API (bot features, read-API client),
                    #   chat links (/v1/me/telegram, /v1/telegram/chats)
     notifications/ #   worker senders per user: new activity, Hevy workout summary, check-in,
