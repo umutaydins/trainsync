@@ -99,7 +99,7 @@ def deload(review: Review, planned: Planned, _fired: Sequence[Firing]) -> Firing
         trigger = "missed_rep_min"
     else:
         return None
-    to_kg = _start_weight(deload_weight(latest.load, review.progression), exercise)
+    to_kg = start_weight(deload_weight(latest.load, review.progression), exercise)
     reason = DeloadReason(
         rule="deload",
         atomic=False,
@@ -126,8 +126,8 @@ def stalled_lift(review: Review, planned: Planned, fired: Sequence[Firing]) -> F
         return None
     rep_max = exercise.rep_max + MORE_REPS
     action: Literal["reps", "swap"]
-    if rep_max <= _highest_range(review, planned):
-        action, to_kg = "reps", _start_weight(_weight_for(rep_max, stalled[-1]), exercise)
+    if rep_max <= highest_range(review, planned):
+        action, to_kg = "reps", start_weight(weight_for(rep_max, stalled[-1]), exercise)
         dose = _with(
             exercise,
             sets=exercise.sets - 1 if exercise.sets > MIN_SETS else exercise.sets,
@@ -175,7 +175,7 @@ def _reached(exposure: Exposure, count: int, reps: int) -> bool:
     return len(exposure.sets) >= count and min(exposure.reps) >= reps
 
 
-def _highest_range(review: Review, planned: Planned) -> int:
+def highest_range(review: Review, planned: Planned) -> int:
     """The highest rep maximum a stall may lead to: near the dose the generator gives the role for
     the program's goal, or a strength lift would end in sets of 12. An exercise without a movement
     pattern has no role. The two doses for compounds differ in their sets alone."""
@@ -187,7 +187,7 @@ def _highest_range(review: Review, planned: Planned) -> int:
     return min(MAX_REPS, dose.rep_max + MAX_REPS_PAST_DOSE)
 
 
-def _weight_for(rep_max: int, latest: Exposure) -> Decimal:
+def weight_for(rep_max: int, latest: Exposure) -> Decimal:
     """What the best set's e1RM gives for `rep_max` reps, in steps that plates make and never
     above the weight it was lifted with. Past 12 reps the e1RM is taken at 12."""
     weight_kg, reps = latest.best
@@ -234,7 +234,7 @@ def overperformance(review: Review, planned: Planned, _fired: Sequence[Firing]) 
     load, rules = last[-1].load, review.progression
     lower_body = review.lifts[exercise.exercise_id].primary_muscle in LOWER_BODY
     increment = rules.lower_body_increment_kg if lower_body else rules.increment_kg
-    to_kg = _start_weight(_floor(load + BIGGER_STEP * increment, WEIGHT_STEP), exercise)
+    to_kg = start_weight(_floor(load + BIGGER_STEP * increment, WEIGHT_STEP), exercise)
     if to_kg is None or not load < to_kg <= MAX_WEIGHT:
         return None
     reason = OverperformanceReason(
@@ -258,7 +258,7 @@ def _loaded(review: Review, planned: Planned) -> list[Exposure]:
     return exposures if exposures and exposures[-1].load > 0 else []
 
 
-def _start_weight(target: Decimal, exercise: SnapshotExercise) -> Decimal | None:
+def start_weight(target: Decimal, exercise: SnapshotExercise) -> Decimal | None:
     """The start weight that makes `target` the next session's weight. The stored one would be no
     change at all, so it goes one step lower then. None when none above 0 is left."""
     weight = target - PLATE_STEP if target == exercise.start_weight_kg else target

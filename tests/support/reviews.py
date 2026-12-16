@@ -73,9 +73,15 @@ LIBRARY = _library()
 ID = {lift.slug: lift.id for lift in LIBRARY.values()}
 
 
-def custom(exercise_id: int, muscle: Muscle, equipment: Equipment = Equipment.DUMBBELL) -> Lift:
-    """A custom exercise without a movement pattern."""
-    return Lift(exercise_id, f"custom-{exercise_id}", "Custom", equipment, None, muscle)
+def custom(
+    exercise_id: int,
+    muscle: Muscle,
+    equipment: Equipment = Equipment.DUMBBELL,
+    pattern: MovementPattern | None = None,
+) -> Lift:
+    """A custom exercise, without a movement pattern unless the user gave it one."""
+    slug = f"custom-{exercise_id}"
+    return Lift(exercise_id, slug, "Custom", equipment, pattern, muscle, is_custom=True)
 
 
 def ex(

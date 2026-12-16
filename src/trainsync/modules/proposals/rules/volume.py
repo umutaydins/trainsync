@@ -8,14 +8,15 @@ holds it back: the user's no, a volume cut, a low adherence, and a deload that i
 """
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from trainsync.modules.proposals.changes import VolumeRebalanceReason
 from trainsync.modules.proposals.rules.past import balance_declined, sets_off
-from trainsync.modules.proposals.rules.values import Firing, Planned, Review, at_places
+from trainsync.modules.proposals.rules.values import Firing, Lift, Planned, Review, at_places
 from trainsync.modules.training.generator import Role
 from trainsync.modules.training.models import Muscle
 from trainsync.modules.training.program_diff import SetsChanged
+from trainsync.modules.training.program_snapshot import ProgramSnapshot
 
 MIN_WEEKLY_SETS, MAX_WEEKLY_SETS = 6, 24
 
@@ -25,9 +26,7 @@ def volume_rebalance(review: Review, fired: Sequence[Firing]) -> list[Firing]:
     proposal does not take sets away and add them."""
     if any(firing.reason.rule == "goal_volume_cut" for firing in fired):
         return []
-    weekly: Counter[Muscle] = Counter()
-    for planned in review.planned:
-        weekly[_muscle(review, planned)] += planned.exercise.sets
+    weekly = weekly_sets(review.content, review.lifts)
     changed = {
         review.lifts[change.exercise_id].primary_muscle
         for firing in fired
@@ -56,13 +55,28 @@ def volume_rebalance(review: Review, fired: Sequence[Firing]) -> list[Firing]:
     return found
 
 
-def _held_back(review: Review, muscle: Muscle, weekly_sets: int) -> bool:
-    """By the user's no to a change of the muscle. A set more also by a volume cut and by a low
-    adherence, whatever became of them, and by a deload at one of the muscle's places: `deload_end`
-    gives that set back."""
+def weekly_sets(content: ProgramSnapshot, lifts: Mapping[int, Lift]) -> Counter[Muscle]:
+    """The planned sets per primary muscle, in the order of the program. An exercise that is not
+    among `lifts` counts for none: an older version can plan one."""
+    weekly: Counter[Muscle] = Counter()
+    for day in content.days:
+        for exercise in day.exercises:
+            if exercise.exercise_id in lifts:
+                weekly[lifts[exercise.exercise_id].primary_muscle] += exercise.sets
+    return weekly
+
+
+def _held_back(review: Review, muscle: Muscle, count: int) -> bool:
+    """By the user's no to a change of the muscle, and a set more also by `more_sets_held_back`."""
     if balance_declined(review, muscle):
         return True
-    return weekly_sets < MIN_WEEKLY_SETS and (
+    return count < MIN_WEEKLY_SETS and more_sets_held_back(review, muscle)
+
+
+def more_sets_held_back(review: Review, muscle: Muscle) -> bool:
+    """By a volume cut and by a low adherence, whatever became of them, and by a deload at one of
+    the muscle's places: `deload_end` gives that set back."""
+    return (
         review.answered("goal_volume_cut")
         or review.answered("low_adherence")
         or any(sets_off(review, p) for p in review.planned if _muscle(review, p) is muscle)

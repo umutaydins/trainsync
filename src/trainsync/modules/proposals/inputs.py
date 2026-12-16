@@ -122,6 +122,7 @@ def _lift(row: Exercise) -> Lift:
         equipment=Equipment(row.equipment),
         movement_pattern=MovementPattern(row.movement_pattern) if row.movement_pattern else None,
         primary_muscle=Muscle(row.primary_muscle),
+        is_custom=row.is_custom,
     )
 
 

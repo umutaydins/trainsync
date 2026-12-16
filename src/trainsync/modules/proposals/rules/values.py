@@ -35,6 +35,7 @@ class Lift(LibraryExercise):
     """An exercise the user can see."""
 
     primary_muscle: Muscle
+    is_custom: bool = False  # the user's own; it can have a movement pattern too
 
     @property
     def role(self) -> Role | None:
@@ -108,9 +109,10 @@ class Planned:
 
 @dataclass(frozen=True, slots=True)
 class Review:
-    """One review of a user's active program."""
+    """One review of a user's active program, or what a draft for it is judged against
+    (`llm/bounds.py`)."""
 
-    review_date: date  # a Sunday
+    review_date: date  # a Sunday; of a draft the day it is asked for
     program_id: int
     base_version: int
     content: ProgramSnapshot
@@ -120,7 +122,8 @@ class Review:
     lifts: Mapping[int, Lift]  # at least every planned exercise and every one with a pattern
     sessions: tuple[Session, ...]  # of the 28 days that end on the Sunday, oldest first
     checkins: Mapping[date, CheckinStatus]  # of the same 28 days
-    past: tuple[PastProposal, ...]  # of the program's three reviews before this one
+    # Of the program's three reviews before this one; of a draft up to its day, last Sunday's too.
+    past: tuple[PastProposal, ...]
     progression: Rules
     weight_goal: WeightGoal | None = None
     trend_kg: Decimal | None = None  # on the Sunday

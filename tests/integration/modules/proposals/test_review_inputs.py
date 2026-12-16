@@ -273,6 +273,8 @@ async def test_the_exercises_are_the_library_s_and_the_user_s_own(
     lifts = (await _read(sessionmaker, alice)).lifts
     assert set(ID.values()) <= set(lifts)
     assert {i for i in lifts if i not in ID.values()} == {with_pattern.id, planned.id}
+    # P9.7: one of the user's own with a pattern has a role too, and is told apart.
+    assert {i for i, lift in lifts.items() if lift.is_custom} == {with_pattern.id, planned.id}
     assert (lifts[planned.id].movement_pattern, lifts[planned.id].role) == (None, None)
     assert (lifts[planned.id].primary_muscle, lifts[planned.id].equipment) == (
         Muscle.BICEPS,
