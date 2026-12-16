@@ -95,9 +95,11 @@ src/trainsync/
                    #   Redis cache keyed by the trigger-bumped user_data_versions (ADR 0038);
                    #   goals and their progress (/v1/goals, ADR 0042); own layer between
                    #   proposals and admin|users
-    proposals/     #   proposed program changes: typed changes with their reasons, approved (all
-                   #   or some, as one program version) or rejected by the user (/v1/proposals,
-                   #   ADR 0045); own layer between chat and stats
+    proposals/     #   proposed program changes: the weekly review (hourly cron, Sunday from 20:00
+                   #   local) and its eight fixed rules, typed changes with their reasons, approved
+                   #   (all or some, as one program version) or rejected by the user, minor ones
+                   #   applied for a user who lets it (/v1/proposals, ADR 0045); own layer between
+                   #   chat and stats
     chat/          #   Telegram conversation over the read API (bot features, read-API client),
                    #   chat links (/v1/me/telegram, /v1/telegram/chats)
     notifications/ #   worker senders per user: new activity, Hevy workout summary, check-in,
