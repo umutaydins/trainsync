@@ -29,7 +29,8 @@ chat belongs to. The plan, a simulation of ten weeks of evenings and nights, and
   on a program's proposal.
 - **No swearing opener** before a proposal of targets, before one that follows a low adherence or a volume cut, and
   before a week with sick days. Two weeks of few sessions can be two weeks of illness, and a sentence for people with
-  an eating disorder has no swear word above it.
+  an eating disorder has no swear word above it. The answer to a press has none either, unless it is a decision that
+  went through on a program's proposal that is not one of these.
 - **A volume cut names the goal for the scale and not its weights.** The user learns why, and a training message
   holds no number of the body.
 - **The texts on who should talk to a doctor or a dietitian, on gaps in the log, and on a target that stays** stand in
@@ -56,6 +57,8 @@ chat belongs to. The plan, a simulation of ten weeks of evenings and nights, and
 - The trend weight and the goals go through Telegram, whose servers can read a bot's messages. The privacy page says
   so before the first deploy (P9.8). Who does not want it turns the digests off, and then gets no proposals in the
   chat either.
+- Monday's message counts the last week against the program and the calorie target as they are on Monday, as the
+  dashboard does. An approval on Sunday evening changes both, so the two lines say "as it is now" and "target now".
 - A worker that dies between the claim and the send loses that message. The proposal waits on the web.
 - In a group chat everybody who can press can decide, as everybody can log a set there today.
 - A chat that blocked the bot is tried about 220 times for each proposal, as the check-in and the digest already do.
