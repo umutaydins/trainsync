@@ -91,6 +91,9 @@ without the user. The plan and the lead's answers are in `docs/log/P9.5-brief.md
 - A program that existed before migration 0026 has its first version dated by that migration, so
   the load rules count its sessions from then on.
 - A rejected deload comes back the next week while the sessions still say the same.
+- A lifter who trains one day of three every week is asked for less three times in ten weeks, down
+  to two short days: one of two is under 60 % again.
+- After "fewer days" the volume balance waits three reviews and then adds its sets all the same.
 - No rule brings a rep range down again: a lift that stalled stays in the higher range until the
   user changes it or goes back to an older version. A swapped exercise keeps the dose.
 - `volume_rebalance` fires on programs the generator itself made with fewer than 6 weekly sets
