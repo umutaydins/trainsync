@@ -101,9 +101,15 @@ from three files in `docs/research/`, named where they are used.
   had a real deficit above 25 % in their worst four weeks (25.6 % at the 95th percentile, 27.9 % at the
   99th), and three were once given a target below their true BMR, by 85 kcal at most.
 - **Someone who becomes much more active during a loss is in a larger deficit until the estimate has caught
-  up, which takes about four weeks**: 25 % (29 % at the 95th percentile) from 1.55 to 1.9 times the BMR,
-  32 % (36 %) to 2.2 times. The same target kept without the app does worse (29 % and 38 %). The clients say
-  so beside the calories (P9.8).
+  up, which takes about four weeks**: 25 % (29 % at the 95th percentile) for a rise from 1.55 to 1.9 times the
+  BMR in the eighth week, 32 % (36 %) to 2.2 times. The same target kept without the app does worse (29 % and
+  38 %). The later the rise, the larger: up to 27 % (30 %) and 33 % (36 %) in this simulation, 28 % (31 %) and
+  36 % (39 %) in the one QA wrote on its own. The clients say so beside the calories (P9.8).
+- **An approved lower target outlives the estimate.** Who stops weighing or logging, or ends the goal, gets no
+  further proposal, so the target for a loss stays as it is, also past the goal. Simulated by QA: a woman of
+  165 cm on the way from 62 to 55 kg stops weighing after six weeks and goes on eating by the target; after a
+  year she is at 52.2 kg, a BMI of 19.2, where she ends at 54.5 kg if she keeps weighing. The clients say so
+  (P9.8, P9.9); whether the app should speak up by itself is the owner's question.
 - **Someone under the line for a low BMI can end up eating less by a raise**, if three things meet: a target
   of their own below what they burn, a log that leaves out a tenth of their food or more, and a full log once
   the raise is approved. The new target comes from the log, so it can lie below what they really ate: a real

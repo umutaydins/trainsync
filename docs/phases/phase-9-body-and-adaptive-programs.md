@@ -103,7 +103,8 @@ seven Hevy tests among them), `make web-verify` (in a `node:22-alpine` container
 `make prod-check`, `make demo-check`, and `mermaid.parse` of every changed diagram. CI runs them on
 `hevy`'s pull request.
 
-**Phase 9 is not ticked in README Status**: tasks 2, 3 and 6 to 10 (P9.2, P9.3, P9.6 to P9.10) are
-not done (P9.5 was closed on 2026-12-16, its report is `docs/log/P9.5-qa.md`), and the Hevy owner
+**Phase 9 is not ticked in README Status**: tasks 2, 3 and 7 to 10 (P9.2, P9.3, P9.7 to P9.10) are
+not done (P9.5 and P9.6 were closed on 2026-12-16, their reports are `docs/log/P9.5-qa.md` and
+`docs/log/P9.6-qa.md`), and the Hevy owner
 checks 39 to 54 are open. The Hevy part is built and tested; it waits
 for the owner checks.
