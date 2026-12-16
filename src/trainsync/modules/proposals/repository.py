@@ -13,6 +13,8 @@ from trainsync.modules.proposals.models import (
     ProposalSource,
     ProposalStatus,
 )
+from trainsync.modules.proposals.nutrition.changes import ProposedTarget
+from trainsync.modules.proposals.nutrition.targets import Target
 
 
 class ProposalRepository:
@@ -29,8 +31,8 @@ class ProposalRepository:
 
     async def locked(self, proposal_id: int) -> Proposal | None:
         """The proposal as it is now, its row locked until the transaction ends: what decides it
-        reads its status under this lock. A transaction that also writes the program has locked
-        the program's row before (ADR 0045, "Locks")."""
+        reads its status under this lock. A transaction that also writes the program, or the
+        nutrition profile, has locked that row before (ADR 0045 and ADR 0046, "Locks")."""
         found: Proposal | None = await self._session.scalar(
             select(Proposal)
             .where(Proposal.id == proposal_id, Proposal.user_id == self._user_id)
@@ -135,6 +137,25 @@ class ProposalRepository:
         row.status, row.decided_at = ProposalStatus.APPLIED.value, now
         row.applied_version, row.applied_changes = version, list(range(len(changes)))
         return await self._added(row)
+
+    async def add_nutrition(self, review_date: date, targets: Sequence[Target]) -> Proposal:
+        """A pending proposal of these targets, each change with a reason of its own. No change of
+        a target is minor: nothing applies one without the user (ADR 0046)."""
+        changes = [
+            ProposedTarget(change=target.change, reason=place, minor=False)
+            for place, target in enumerate(targets)
+        ]
+        return await self._added(
+            Proposal(
+                user_id=self._user_id,
+                kind=ProposalKind.NUTRITION.value,
+                source=ProposalSource.RULES.value,
+                status=ProposalStatus.PENDING.value,
+                payload=[change.model_dump(mode="json") for change in changes],
+                reasons=[target.reason.model_dump(mode="json") for target in targets],
+                review_date=review_date,
+            )
+        )
 
     def _row(
         self,

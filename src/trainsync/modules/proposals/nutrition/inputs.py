@@ -28,7 +28,7 @@ from trainsync.modules.proposals.nutrition.targets import REST, Answer, TargetRe
 from trainsync.modules.proposals.repository import ProposalRepository
 from trainsync.modules.proposals.rules.past import ANSWERED
 from trainsync.modules.stats.goals import GoalRepository
-from trainsync.modules.stats.models import GoalKind
+from trainsync.modules.stats.models import Goal, GoalKind
 from trainsync.modules.stats.periods import local_today
 
 DAY, WEEK = timedelta(days=1), timedelta(weeks=1)
@@ -42,6 +42,12 @@ class Missing(StrEnum):
     INSUFFICIENT_DATA = "insufficient_data"
 
 
+async def active_weight_goal(session: AsyncSession, user_id: int) -> Goal | None:
+    """The goal that calories are proposed toward; `uq_goals_active_kind` allows a user one."""
+    goals = await GoalRepository(session, user_id).list(active=True)
+    return next((goal for goal in goals if goal.kind == GoalKind.WEIGHT), None)
+
+
 async def read_targets(
     session: AsyncSession, user_id: int, review_date: date, zone: ZoneInfo
 ) -> TargetReview | Missing:
@@ -51,8 +57,7 @@ async def read_targets(
     profile = await nutrition.profile()
     if profile is None:
         return Missing.NO_PROFILE
-    goals = await GoalRepository(session, user_id).list(active=True)
-    goal = next((g for g in goals if g.kind == GoalKind.WEIGHT), None)
+    goal = await active_weight_goal(session, user_id)
     if goal is None:
         return Missing.NO_GOAL
 

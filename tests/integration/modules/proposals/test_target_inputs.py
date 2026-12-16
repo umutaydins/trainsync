@@ -6,7 +6,7 @@ days are numbered as in `test_tdee.py`, where day 1 is the 22nd of November. Inv
 values only.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -15,13 +15,11 @@ import pytest
 from sqlalchemy import delete, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from tests.support.accounts import create_user
+from tests.support.eaters import add_eater, day
 from tests.support.lifters import SQUAT, add_program, add_rows
 from tests.support.proposals import SUNDAY, add_proposal, sets_change, volume_reason
 from tests.support.reviews import ex, program
-from tests.support.stats_data import Seeder
-from trainsync.modules.body.models import BodyMeasurement, MeasurementKind, MeasurementSource
-from trainsync.modules.body.repository import BodyMeasurementRepository
+from trainsync.modules.body.models import BodyMeasurement
 from trainsync.modules.nutrition.models import FoodLog, NutritionProfile, Sex
 from trainsync.modules.proposals.models import Proposal, ProposalStatus
 from trainsync.modules.proposals.nutrition.changes import (
@@ -45,43 +43,6 @@ TOKYO, LOS_ANGELES = ZoneInfo("Asia/Tokyo"), ZoneInfo("America/Los_Angeles")
 type Sessions = async_sessionmaker[AsyncSession]
 
 
-def day(number: int) -> date:
-    return SUNDAY + timedelta(days=number - 22)
-
-
-async def _store(
-    sessionmaker: Sessions,
-    email: str,
-    zone: ZoneInfo,
-    profile: NutritionProfile,
-    kcal: Mapping[int, int],
-    kg: Mapping[int, float],
-    weighed_at: Sequence[tuple[datetime, str]],
-    goal: Goal,
-) -> int:
-    """A user with a meal and a weight a day (at noon), weights at other hours, and a goal beside
-    the ones that are not the active weight goal."""
-    user_id = (await create_user(sessionmaker, email, timezone=zone.key)).id
-    async with sessionmaker.begin() as session:
-        seeder = Seeder(session, user_id, zone=zone)
-        for number, eaten in kcal.items():  # a food of 100 kcal per 100 g
-            await seeder.meal(day(number), kcal_100g=100, grams=eaten)
-        for number, value in kg.items():
-            seeder.weight(day(number), value)
-        for at, sample in weighed_at:
-            await BodyMeasurementRepository(session, user_id).put_sample(
-                MeasurementKind.WEIGHT, at, D(sample), MeasurementSource.MANUAL
-            )
-        profile.user_id = user_id
-        session.add(profile)
-    ended = Goal(kind=GoalKind.WEIGHT.value, target=D("66.60"), active=False)
-    other = Goal(kind=GoalKind.BODY_FAT_PCT.value, target=D("12.00"), active=True)
-    for row in (ended, other, goal):  # one flush each, so their ids have this order
-        row.user_id = user_id
-        await add_rows(sessionmaker, row)
-    return user_id
-
-
 # Alice: the six weeks of `test_tdee.py`, an estimate of 2522.2 with 2400 a day in the latest three.
 # On the Sunday she ate 4000, which no number here counts.
 WEEKS = (3000, 2400, 2700, 2100, 2850, 2250)
@@ -97,7 +58,7 @@ ALICE_WEIGHED = [
 
 @pytest.fixture
 async def alice(sessionmaker: Sessions) -> int:
-    return await _store(
+    eater = await add_eater(
         sessionmaker,
         "alice@example.com",
         TOKYO,
@@ -111,7 +72,6 @@ async def alice(sessionmaker: Sessions) -> int:
         ),
         ALICE_KCAL,
         ALICE_KG,
-        ALICE_WEIGHED,
         Goal(
             kind=GoalKind.WEIGHT.value,
             target=D("75.00"),
@@ -119,7 +79,9 @@ async def alice(sessionmaker: Sessions) -> int:
             # 05:00 on day -30 in Tokyo, day -31 in UTC
             created_at=datetime.combine(day(-30), time(5), TOKYO),
         ),
+        ALICE_WEIGHED,
     )
+    return eater.id
 
 
 # Bob: three weeks from 62.00 to 61.00 kg by 0.05 a day. 1500 kcal on every day that counts: day 4
@@ -137,7 +99,7 @@ BOB_WEIGHED = [
 
 @pytest.fixture
 async def bob(sessionmaker: Sessions) -> int:
-    return await _store(
+    eater = await add_eater(
         sessionmaker,
         "bob@example.com",
         LOS_ANGELES,
@@ -146,7 +108,6 @@ async def bob(sessionmaker: Sessions) -> int:
         ),
         BOB_KCAL,
         BOB_KG,
-        BOB_WEIGHED,
         Goal(
             kind=GoalKind.WEIGHT.value,
             target=D("58.00"),
@@ -155,7 +116,9 @@ async def bob(sessionmaker: Sessions) -> int:
             # 21:00 on day 2 in Los Angeles, day 3 in UTC
             created_at=datetime.combine(day(2), time(21), LOS_ANGELES),
         ),
+        BOB_WEIGHED,
     )
+    return eater.id
 
 
 async def _read(

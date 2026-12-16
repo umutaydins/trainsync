@@ -17,7 +17,13 @@ from tests.support.hevy_connections import connect_hevy, connection_of, hevy_row
 from tests.support.hevy_links import builtin_id, link_template
 from tests.support.hevy_workouts import hevy_workout_json, store_hevy_workout
 from tests.support.linked import link_chat
-from tests.support.proposals import add_proposal, sets_change, volume_reason
+from tests.support.proposals import (
+    add_nutrition_proposal,
+    add_proposal,
+    protein_target,
+    sets_change,
+    volume_reason,
+)
 from trainsync.core.crypto import TokenCipher
 from trainsync.core.jobs import ArqJobQueue
 from trainsync.core.settings import Settings
@@ -127,6 +133,17 @@ async def _seed(
             if decision:
                 decided = await api.post(f"/v1/proposals/{proposal}/{decision}", json=body)
                 assert decided.status_code == 200, decided.text
+        # P9.6: the protein target the user typed, and the one of a proposal they approved toward
+        # their weight goal.
+        typed = {"sex": "male", "birth_year": 1991, "height_cm": 180, "activity_baseline": "light"}
+        protein = 100 + user_id
+        saved = await api.put("/v1/nutrition/profile", json={**typed, "protein_target_g": protein})
+        assert saved.status_code == 200, saved.text
+        goal = await api.post("/v1/goals", json={"kind": "weight", "target": 60 + user_id})
+        assert goal.status_code == 201, goal.text
+        targets = await add_nutrition_proposal(sessionmaker, user_id, [protein_target(protein)])
+        decided = await api.post(f"/v1/proposals/{targets}/approve", json={})
+        assert decided.status_code == 200, decided.text
         await api.post("/v1/nutrition/foods", json={"name": f"{email} bar", "kcal_100g": 400})
         await api.patch("/v1/me/settings", json={"lang": "tr", "auto_apply_minor": True})
         # P9.1: a sample and a day entry.
@@ -281,7 +298,13 @@ async def test_export_has_every_row_of_mine_and_no_secret(
         (proposals[0].id, "rejected", f"note {alice.id}", None, None),
         (proposals[1].id, "approved", None, 3, [0]),
         (proposals[2].id, "pending", None, None, None),
+        (proposals[3].id, "approved", None, None, [0]),
     ]
+    # P9.6: the last is the one record of the target the approval replaced (A8).
+    (change,) = proposals[3].payload
+    assert (proposals[3].kind, change["change"]["before"]) == ("nutrition", 100 + alice.id)
+    (profile,) = document["tables"]["nutrition_profile"]
+    assert profile["protein_target_g"] == change["change"]["after"] == 130
     assert [(r["payload"], r["reasons"]) for r in document["tables"]["proposals"]] == [
         (p.payload, p.reasons) for p in proposals
     ]
@@ -290,10 +313,13 @@ async def test_export_has_every_row_of_mine_and_no_secret(
     measured = {(r["kind"], r["source"]) for r in document["tables"].get("body_measurements", [])}
     assert measured == {("body_fat_pct", "manual"), ("weight", "manual")}
     assert "body_metrics" not in document["tables"]
-    # P9.1: the goals, Alice's own, on her own exercise.
+    # P9.1: the goals, Alice's own, one of them on her own exercise.
     own_exercises = {row["id"] for row in document["tables"]["exercises"]}
     goals = document["tables"].get("goals", [])
-    assert [(r["kind"], r["exercise_id"] in own_exercises) for r in goals] == [("e1rm", True)]
+    assert [(r["kind"], r["exercise_id"] in own_exercises) for r in goals] == [
+        ("weight", False),
+        ("e1rm", True),
+    ]
     assert hevy_key(alice.id) not in response.text
     assert alice_hevy.decode() not in response.text
 
@@ -306,13 +332,13 @@ async def test_delete_ends_access_at_once_and_the_purge_removes_everything(
     await _seed(app, sessionmaker, alice)
     await _seed(app, sessionmaker, bob)
     bob_rows = await _rows_of(sessionmaker, bob.id)
-    # P9.1: both have measurements and a goal, so the purge below has them to remove.
+    # P9.1: both have measurements and goals, so the purge below has them to remove.
     for rows in (bob_rows, await _rows_of(sessionmaker, alice.id)):
-        assert {"body_measurements": 2, "goals": 1}.items() <= rows.items()
+        assert {"body_measurements": 2, "goals": 2}.items() <= rows.items()
         # P9.4: a program with its versions, and a workout started under the first. P9.5: three
-        # proposals, one of them approved (the third version).
+        # proposals, one of them approved (the third version). P9.6: one of a protein target.
         assert {"programs": 1, "program_versions": 3, "workouts": 2}.items() <= rows.items()
-        assert rows["proposals"] == 3
+        assert {"proposals": 4, "nutrition_profile": 1}.items() <= rows.items()
     async with signed_in(app, alice) as api:
         assert (
             await api.request("DELETE", "/v1/me", json={"password": "wrong!"})
@@ -408,7 +434,7 @@ async def test_the_purge_passes_whichever_key_was_created_first(
             )
             assert await purge(in_outer, Strava(), alice.id) == "purged"
             assert await _counts(conn, alice.id) == {"goals": 0, "body_measurements": 0}
-            assert await _counts(conn, bob.id) == {"goals": 1, "body_measurements": 2}
+            assert await _counts(conn, bob.id) == {"goals": 2, "body_measurements": 2}
             assert await conn.scalar(COUNT_USERS, {"user": alice.id}) == 0
         finally:
             await outer.rollback()

@@ -267,10 +267,9 @@ class ProposalOut(BaseModel):
 
     @classmethod
     def from_row(
-        cls, row: Proposal, versions: Mapping[int, int], exercises: Mapping[int, ExerciseOut]
+        cls, row: Proposal, exercises: Mapping[int, ExerciseOut], *, stale: bool
     ) -> "ProposalOut":
-        """`versions` holds the current version of each program of the user's, `exercises` at
-        least every exercise `exercises_named` gives for the row."""
+        """`exercises` holds at least every exercise `exercises_named` gives for the row."""
         applied = set(row.applied_changes or [])
         return cls(
             id=row.id,
@@ -284,9 +283,7 @@ class ProposalOut(BaseModel):
             decided_at=row.decided_at,
             applied_version=row.applied_version,
             note=row.note,
-            stale=row.status == ProposalStatus.PENDING
-            and row.program_id is not None
-            and versions.get(row.program_id) != row.base_version,
+            stale=stale,
             changes=[
                 ProposedChangeOut.model_validate({**stored, "index": i, "applied": i in applied})
                 for i, stored in enumerate(row.payload)

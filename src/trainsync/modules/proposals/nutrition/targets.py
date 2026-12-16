@@ -130,8 +130,14 @@ class TargetReview:
     def bmr(self) -> Decimal:
         return bmr_mifflin_st_jeor(self.sex, self.bmr_weight, self.height_cm, self.age)
 
-    def weight_at(self, bmi: Decimal) -> Decimal:
-        return bmi * self.height_cm * self.height_cm / 10_000
+
+def weight_at(bmi: Decimal, height_cm: Decimal) -> Decimal:
+    return bmi * height_cm * height_cm / 10_000
+
+
+def protein_weight(trend_kg: Decimal, height_cm: Decimal) -> Decimal:
+    """The weight the protein's range is computed with: the trend weight, up to a BMI of 30."""
+    return min(trend_kg, round_value(weight_at(PROTEIN_BMI, height_cm)))
 
 
 class Target(NamedTuple):
@@ -164,7 +170,7 @@ def _floors(review: TargetReview) -> dict[Limit, Decimal]:
         "deficit": LEAST_OF_TDEE * tdee,
         "weekly_loss": tdee - MAX_LOSS * review.trend_kg * WEEKLY_KG,
     }
-    low = review.weight_at(LOW_BMI_OLDER if review.age >= OLDER else LOW_BMI)
+    low = weight_at(LOW_BMI_OLDER if review.age >= OLDER else LOW_BMI, review.height_cm)
     if min(review.trend_kg, review.goal.target_kg) < low:
         floors["no_deficit"] = tdee
     return floors
@@ -256,7 +262,7 @@ def _energy_reason(
 def _protein(review: TargetReview) -> Target | None:
     """Only ever raised: a target above the range is the user's own."""
     present = review.protein_target_g
-    weight = min(review.trend_kg, round_value(review.weight_at(PROTEIN_BMI)))
+    weight = protein_weight(review.trend_kg, review.height_cm)
     low = tenth(LEAST_PROTEIN * weight)
     if (present is not None and present >= low) or _rests(
         review, "protein_target_changed", lower=False

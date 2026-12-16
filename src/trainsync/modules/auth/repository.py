@@ -33,6 +33,17 @@ class UserRepository:
             select(User).where(User.id == user_id, User.deleted_at.is_(None))
         )
 
+    async def hold_shared(self, user_id: int) -> User | None:
+        """The user, their row held `FOR KEY SHARE` until the transaction ends: the purge of the
+        account waits for it. What locks the nutrition profile and then a proposal takes it first,
+        because the purge's cascades can reach the two the other way round (ADR 0046, "Locks").
+        """
+        return await self._session.scalar(
+            select(User)
+            .where(User.id == user_id, User.deleted_at.is_(None))
+            .with_for_update(read=True, key_share=True)
+        )
+
     async def by_email(self, email: str) -> User | None:
         return await self._session.scalar(
             select(User).where(User.email == email, User.deleted_at.is_(None))

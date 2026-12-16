@@ -13,6 +13,7 @@ from trainsync.core.deps import ClockDep, JobQueueDep, SessionmakerDep, Settings
 from trainsync.core.errors import UNAUTHORIZED, error
 from trainsync.core.logging import get_logger
 from trainsync.modules.auth.dependencies import CurrentUser
+from trainsync.modules.nutrition.repository import NutritionRepository
 from trainsync.modules.proposals.approval import (
     DECIDED,
     INCOMPLETE_GROUP,
@@ -23,6 +24,8 @@ from trainsync.modules.proposals.approval import (
     reject,
 )
 from trainsync.modules.proposals.models import Proposal, ProposalStatus
+from trainsync.modules.proposals.nutrition.approval import is_stale
+from trainsync.modules.proposals.nutrition.inputs import active_weight_goal
 from trainsync.modules.proposals.repository import ProposalRepository
 from trainsync.modules.proposals.schemas import (
     REJECT_EXAMPLE,
@@ -56,7 +59,20 @@ async def _answers(
     exercises = {i: ExerciseOut.from_row(row) for i, row in known.items()}
     programs = await ProgramRepository(session, user_id).all()
     versions = {program.id: program.current_version for program in programs}
-    return [ProposalOut.from_row(row, versions, exercises) for row in rows]
+    profile = await NutritionRepository(session, user_id).profile()
+    goal = await active_weight_goal(session, user_id)
+
+    def stale(row: Proposal) -> bool:
+        if row.program_id is None:
+            return is_stale(row, profile, goal)
+        return versions.get(row.program_id) != row.base_version
+
+    return [
+        ProposalOut.from_row(
+            row, exercises, stale=row.status == ProposalStatus.PENDING and stale(row)
+        )
+        for row in rows
+    ]
 
 
 def _log_decided(user_id: int, answer: ProposalOut) -> None:

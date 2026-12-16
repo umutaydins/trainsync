@@ -7,7 +7,7 @@ from the spec, so a new route with a path parameter fails here until it is class
 
 import uuid
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -24,7 +24,13 @@ from tests.support.factories import create_athlete, strava_activity
 from tests.support.hevy_connections import connect_hevy, connection_of, key_of
 from tests.support.hevy_links import link_template, links_of
 from tests.support.hevy_workouts import hevy_workout_json, store_hevy_workout
-from tests.support.proposals import add_proposal, sets_change, volume_reason
+from tests.support.proposals import (
+    add_nutrition_proposal,
+    add_proposal,
+    protein_target,
+    sets_change,
+    volume_reason,
+)
 from trainsync.core.crypto import TokenCipher
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.api.app import create_app
@@ -78,6 +84,7 @@ class Owned:
     measurement_id: int
     goal_id: int  # an `e1rm` goal on A's own exercise
     proposal_id: int  # pending, for A's active program
+    nutrition_proposal_id: int  # pending, of a protein target (P9.6)
 
 
 @pytest.fixture
@@ -202,6 +209,8 @@ async def _create_everything(
         [volume_reason()],
         base_version=2,
     )
+    # P9.6: a protein target, where A has none.
+    nutrition = await add_nutrition_proposal(sessionmaker, alice.id, [protein_target(None)])
     sessions = await _ok(await api.get("/v1/me/sessions"))
     return Owned(
         program_id=program["id"],
@@ -217,6 +226,7 @@ async def _create_everything(
         measurement_id=measurement["id"],
         goal_id=goal["id"],
         proposal_id=proposal_id,
+        nutrition_proposal_id=nutrition,
     )
 
 
@@ -302,8 +312,13 @@ async def test_user_b_gets_404_on_every_one_of_user_a_s_ids(
     routes = _user_routes(app.openapi())
     assert len(routes) >= 20  # the walk really covers the API
     async with signed_in(app, bob) as as_bob:
-        for method, template in routes:
-            values = _path_values(owned, method, template)
+        # P9.6: each route of a proposal once more, with the id of the other kind.
+        targets = replace(owned, proposal_id=owned.nutrition_proposal_id)
+        walk = [(owned, *route) for route in routes]
+        walk += [(targets, *route) for route in routes if "{proposal_id}" in route[1]]
+        assert len(walk) == len(routes) + 3
+        for ids, method, template in walk:
+            values = _path_values(ids, method, template)
             path = template.format(**values)
             response = await as_bob.request(
                 method, path, json=_body(method, template, owned), params=_params(template)
@@ -352,6 +367,11 @@ async def test_user_b_gets_404_on_every_one_of_user_a_s_ids(
         assert [c["change"] for c in proposal["changes"]] == [
             sets_change(owned.bench_id, 3, 4)["change"]
         ]
+        # P9.6: nor the one of her protein, which stays as it was.
+        proposal = await _ok(await as_alice.get(f"/v1/proposals/{owned.nutrition_proposal_id}"))
+        assert (proposal["status"], proposal["note"]) == ("pending", None)
+        profile = await _ok(await as_alice.get("/v1/nutrition/profile"))
+        assert (profile["kcal_target"], profile["protein_target_g"]) == (2100, None)
     link = (await links_of(sessionmaker, alice.id))[HEVY_TEMPLATE]
     assert (link["origin"], link["exercise_id"]) == ("builtin", owned.bench_id)
 

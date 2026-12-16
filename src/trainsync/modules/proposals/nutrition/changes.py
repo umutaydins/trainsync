@@ -209,8 +209,14 @@ class ProposedTarget(BaseModel):
 
 
 _TARGETS: TypeAdapter[list[ProposedTarget]] = TypeAdapter(list[ProposedTarget])
+_REASONS: TypeAdapter[list[NutritionReason]] = TypeAdapter(list[NutritionReason])
 
 
 def stored_targets(payload: list[dict[str, Any]]) -> list[ProposedTarget]:
     """A nutrition proposal's changes, read back from `proposals.payload`."""
     return _TARGETS.validate_python(payload)
+
+
+def stored_target_reasons(reasons: list[dict[str, Any]]) -> list[NutritionReason]:
+    """Its reasons, read back from `proposals.reasons`."""
+    return _REASONS.validate_python(reasons)

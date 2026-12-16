@@ -1,6 +1,8 @@
 """P9.5, ADR 0045 ("Locks"): every transaction that writes proposals and a program takes the program
 row first, then proposal rows, then the program's content, so that approvals, the weekly review, a
 hand edit and the user's Hevy writers take turns at the program row and none overwrites another.
+
+P9.6, ADR 0046: for a nutrition proposal the row of the nutrition profile has the program's place.
 """
 
 import asyncio
@@ -8,16 +10,19 @@ import re
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
 from arq import Retry
 from fastapi import HTTPException
-from sqlalchemy import event, select, text
+from sqlalchemy import delete, event, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from tests.support.accounts import create_user
 from tests.support.hevy_links import NoQueue
 from tests.support.lifters import (
     BENCH,
@@ -28,12 +33,23 @@ from tests.support.lifters import (
     content_of,
     train,
 )
-from tests.support.proposals import SUNDAY, add_proposal, sets_change, volume_reason
+from tests.support.proposals import (
+    SUNDAY,
+    add_nutrition_proposal,
+    add_proposal,
+    protein_target,
+    sets_change,
+    volume_reason,
+)
 from tests.support.reviews import ID, ex, program
 from trainsync.core.settings import Settings
-from trainsync.modules.proposals.approval import Approved, approve
+from trainsync.modules.auth.models import User
+from trainsync.modules.auth.repository import UserRepository
+from trainsync.modules.nutrition.repository import NutritionRepository, ProfileValues
+from trainsync.modules.proposals.approval import Approved, approve, reject
 from trainsync.modules.proposals.models import Proposal
 from trainsync.modules.proposals.tasks import PROPOSALS_CTX_KEY, ProposalDeps, review_program
+from trainsync.modules.stats.models import Goal, GoalKind
 from trainsync.modules.training.models import ChangeSource, Workout, WorkoutSource
 from trainsync.modules.training.program_snapshot import ProgramSnapshot
 from trainsync.modules.training.repository import ProgramRepository
@@ -273,3 +289,169 @@ async def test_an_approval_beside_a_hevy_writer_takes_its_turn(
 
 def _sets(content: ProgramSnapshot) -> list[int]:
     return [e.sets for day in content.days for e in day.exercises]
+
+
+# ---------------------------------------------------------------- a nutrition proposal
+
+PROFILE = ProfileValues(
+    sex="male",
+    birth_year=1991,
+    height_cm=Decimal("180.0"),
+    activity_baseline="light",
+    kcal_target=2400,
+    protein_target_g=120,
+)
+
+
+@pytest.fixture
+async def carol(sessionmaker: Sessions) -> tuple[int, int]:
+    """A user with a nutrition profile and a weight goal, and her pending proposal of 130 g of
+    protein for 120."""
+    who = (await create_user(sessionmaker, "carol@example.com")).id
+    async with sessionmaker.begin() as session:
+        await NutritionRepository(session, who).put_profile(PROFILE, NOW)
+        session.add(Goal(user_id=who, kind=GoalKind.WEIGHT.value, target=Decimal(75), active=True))
+    return who, await add_nutrition_proposal(sessionmaker, who, [protein_target(before=120)])
+
+
+async def _stored(sessionmaker: Sessions, who: int) -> tuple[int | None, str]:
+    """The user's protein target and the status of the one proposal."""
+    async with sessionmaker() as session:
+        profile = await NutritionRepository(session, who).profile()
+        assert profile is not None
+        (status,) = await session.scalars(select(Proposal.status).where(Proposal.user_id == who))
+        return profile.protein_target_g, status
+
+
+async def _approving_targets(sessionmaker: Sessions, who: int, proposal: int) -> Approved:
+    async with sessionmaker.begin() as session:
+        return await approve(session, who, proposal, None, NOW)
+
+
+async def test_an_approval_of_targets_locks_the_profile_then_the_proposal_then_writes(
+    engine: AsyncEngine, sessionmaker: Sessions, carol: tuple[int, int]
+) -> None:
+    """The user's row comes first (A32): the purge of an account, whose cascades can reach the
+    proposal before the profile, then waits for the approval and cannot meet it in a deadlock."""
+    who, proposal = carol
+    with _transactions(engine) as made:
+        await _approving_targets(sessionmaker, who, proposal)
+    assert made == [
+        [
+            "lock users",
+            "lock nutrition_profile",
+            "lock proposals",
+            "write nutrition_profile",
+            "write proposals",
+        ]
+    ]
+
+
+async def test_an_approval_beside_a_saved_profile_finds_the_target_changed(
+    engine: AsyncEngine, sessionmaker: Sessions, carol: tuple[int, int]
+) -> None:
+    """`PUT /v1/nutrition/profile` has written 140 g and not committed; the approval waits for it
+    and then writes nothing over it."""
+    who, proposal = carol
+    tasks: list[asyncio.Task[Approved]] = []
+    try:
+        async with sessionmaker.begin() as session:
+            typed = replace(PROFILE, protein_target_g=140)
+            await NutritionRepository(session, who).put_profile(typed, NOW)
+            tasks.append(asyncio.create_task(_approving_targets(sessionmaker, who, proposal)))
+            statement = await _until_waiting(engine, tasks[0])
+    finally:
+        (answer,) = await asyncio.gather(*tasks, return_exceptions=True)
+    assert " FROM nutrition_profile " in statement
+    assert statement.endswith(" FOR UPDATE")
+    assert isinstance(answer, HTTPException)
+    assert (answer.status_code, answer.detail) == (409, "proposal_stale")
+    assert await _stored(sessionmaker, who) == (140, "pending")
+
+
+@pytest.mark.parametrize(
+    ("first", "protein", "status", "waits_at"),
+    [
+        pytest.param("approve", 130, "approved", "nutrition_profile", id="another approval"),
+        pytest.param("reject", 120, "rejected", "proposals", id="a rejection"),
+    ],
+)
+async def test_an_approval_of_targets_beside_another_decision_writes_nothing(
+    first: str,
+    protein: int,
+    status: str,
+    waits_at: str,
+    engine: AsyncEngine,
+    sessionmaker: Sessions,
+    carol: tuple[int, int],
+) -> None:
+    """The first has decided and not committed; the second read the proposal as pending, waits, and
+    reads it again under its lock."""
+    who, proposal = carol
+    tasks: list[asyncio.Task[Approved]] = []
+    try:
+        async with sessionmaker.begin() as session:
+            if first == "approve":
+                await approve(session, who, proposal, None, NOW)
+            else:
+                await reject(session, who, proposal, None, NOW)
+            await session.flush()
+            tasks.append(asyncio.create_task(_approving_targets(sessionmaker, who, proposal)))
+            statement = await _until_waiting(engine, tasks[0])
+    finally:
+        (answer,) = await asyncio.gather(*tasks, return_exceptions=True)
+    assert f" FROM {waits_at} " in statement
+    assert isinstance(answer, HTTPException)
+    assert (answer.status_code, answer.detail) == (409, "proposal_decided")
+    assert await _stored(sessionmaker, who) == (protein, status)
+
+
+async def test_an_approval_of_targets_beside_the_account_s_deletion_finds_nothing(
+    engine: AsyncEngine, sessionmaker: Sessions, carol: tuple[int, int]
+) -> None:
+    """The purge has deleted the user and not committed; the approval waits at the user's row."""
+    who, proposal = carol
+    tasks: list[asyncio.Task[Approved]] = []
+    try:
+        async with sessionmaker.begin() as session:
+            await session.execute(delete(User).where(User.id == who))
+            tasks.append(asyncio.create_task(_approving_targets(sessionmaker, who, proposal)))
+            statement = await _until_waiting(engine, tasks[0])
+    finally:
+        (answer,) = await asyncio.gather(*tasks, return_exceptions=True)
+    assert " FROM users " in statement
+    assert statement.endswith(" FOR KEY SHARE")
+    assert isinstance(answer, HTTPException)
+    assert (answer.status_code, answer.detail) == (404, "proposal not found")
+
+
+async def test_an_approval_of_targets_after_the_account_s_deletion_finds_nothing(
+    sessionmaker: Sessions, carol: tuple[int, int]
+) -> None:
+    """Deleted, and not purged yet (ADR 0037)."""
+    who, proposal = carol
+    async with sessionmaker.begin() as session:
+        await UserRepository(session).mark_deleted(who, NOW)
+    with pytest.raises(HTTPException, match="proposal not found"):
+        await _approving_targets(sessionmaker, who, proposal)
+    assert await _stored(sessionmaker, who) == (120, "pending")
+
+
+async def test_the_locked_profile_is_the_user_s_own_as_it_is_now(
+    sessionmaker: Sessions, carol: tuple[int, int]
+) -> None:
+    """Also in a session that has read it before; and targets are written to that one alone."""
+    who, _ = carol
+    other = (await create_user(sessionmaker, "dave@example.com")).id
+    async with sessionmaker.begin() as session:
+        typed = replace(PROFILE, kcal_target=2100, protein_target_g=90)
+        await NutritionRepository(session, other).put_profile(typed, NOW)
+    async with sessionmaker() as session:
+        read = await NutritionRepository(session, other).profile()
+        assert read is not None
+        async with sessionmaker.begin() as beside:
+            await NutritionRepository(beside, other).set_targets(NOW, protein_target_g=95)
+        locked = await NutritionRepository(session, other).locked_profile()
+    assert locked is not None
+    assert (locked.user_id, locked.kcal_target, locked.protein_target_g) == (other, 2100, 95)
+    assert await _stored(sessionmaker, who) == (120, "pending")

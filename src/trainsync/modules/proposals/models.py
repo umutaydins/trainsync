@@ -1,4 +1,5 @@
-"""What the weekly review proposes to change in a user's program (P9.5, ADR 0045)."""
+"""What a weekly review proposes to change in a user's program (P9.5, ADR 0045) or in the targets
+of their nutrition profile (P9.6, ADR 0046)."""
 
 from datetime import date, datetime
 from enum import StrEnum
@@ -25,7 +26,7 @@ class ProposalKind(StrEnum):
     """What a proposal changes."""
 
     PROGRAM = "program"
-    NUTRITION = "nutrition"  # calorie targets (P9.6); nothing writes it yet
+    NUTRITION = "nutrition"  # calorie and protein targets (P9.6); no job writes one yet
 
 
 class ProposalSource(StrEnum):
@@ -37,7 +38,7 @@ class ProposalSource(StrEnum):
 
 class ProposalStatus(StrEnum):
     PENDING = "pending"
-    APPROVED = "approved"  # by the user: all its changes or a selection, as one version
+    APPROVED = "approved"  # by the user: all its changes or a selection
     REJECTED = "rejected"  # by the user, with an optional note
     EXPIRED = "expired"  # still pending when a later week was reviewed
     APPLIED = "applied"  # minor changes the review applied itself (`auto_apply_minor`)
@@ -134,13 +135,15 @@ class Proposal(Base):
     base_version: Mapped[int | None] = mapped_column(Integer)
     source: Mapped[str] = mapped_column(String(16))
     status: Mapped[str] = mapped_column(String(16), server_default=text("'pending'"))
-    # `ProposedChange` and `Reason` of `changes.py` as JSON, in order.
+    # As JSON, in order: `ProposedChange` and `Reason` of `changes.py`, for a nutrition proposal
+    # `ProposedTarget` and `NutritionReason` of `nutrition/changes.py`.
     payload: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
     reasons: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
     # The Sunday it reviews, in the user's time zone at the time of the review.
     review_date: Mapped[date] = mapped_column(Date)
     applied_version: Mapped[int | None] = mapped_column(Integer)
-    # The indexes into `payload` that version holds, ascending: the user's selection, or all.
+    # The indexes into `payload` of the changes that went in, ascending: the user's selection, or
+    # all.
     applied_changes: Mapped[list[int] | None] = mapped_column(ARRAY(Integer))
     # The user's own words: never logged.
     note: Mapped[str | None] = mapped_column(Text)

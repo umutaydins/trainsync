@@ -5,14 +5,18 @@ The bounds are written out here from ADR 0046 and take nothing from the rule: wh
 floor, its BMR or its step is what this test doubts.
 """
 
+import json
 import random
 from collections import Counter
 from datetime import date, timedelta
 from decimal import Decimal
+from typing import cast
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from trainsync.modules.nutrition.models import Sex
+from trainsync.modules.nutrition.models import NutritionProfile, Sex
+from trainsync.modules.proposals.nutrition.approval import is_stale
 from trainsync.modules.proposals.nutrition.changes import (
     ChangeType,
     EnergyTargetReason,
@@ -26,6 +30,8 @@ from trainsync.modules.proposals.nutrition.targets import (
     WeightGoal,
     propose,
 )
+from trainsync.modules.proposals.repository import ProposalRepository
+from trainsync.modules.stats.models import Goal
 
 D = Decimal
 PEOPLE = 20_000
@@ -192,3 +198,37 @@ def test_every_limit_holds_on_every_proposal(people: list[TargetReview]) -> None
     assert limits["protein"] > 2000
     names = "bmr", "least_intake", "deficit", "weekly_loss", "no_deficit", "surplus", "step"
     assert min(limits[name] for name in names) > 150, limits
+
+
+class _Session:
+    """Takes the row that `add_nutrition` writes."""
+
+    def add(self, row: object) -> None:
+        pass
+
+    async def flush(self) -> None:
+        pass
+
+
+async def test_a_proposal_is_not_stale_as_it_is_made(people: list[TargetReview]) -> None:
+    """Stored as JSON and read back, its reasons give the numbers that the profile and the goal it
+    was made from give (A19, B4)."""
+    proposals = ProposalRepository(cast(AsyncSession, _Session()), 1)
+    made = 0
+    for review in people:
+        if not (targets := propose(review)):
+            continue
+        row = await proposals.add_nutrition(review.review_date, targets)
+        row.payload, row.reasons = json.loads(json.dumps([row.payload, row.reasons]))
+        profile = NutritionProfile(
+            sex=review.sex.value,
+            birth_year=review.birth_year,
+            height_cm=review.height_cm,
+            kcal_target=review.kcal_target,
+            protein_target_g=review.protein_target_g,
+        )
+        goal = review.goal
+        as_set = Goal(id=goal.id, target=goal.target_kg, target_date=goal.target_date)
+        assert not is_stale(row, profile, as_set), review
+        made += 1
+    assert made > 6000

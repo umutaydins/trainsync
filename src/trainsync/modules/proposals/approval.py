@@ -1,9 +1,11 @@
-"""Deciding a proposal: all of its changes or a selection as one version of the program, or a
-rejection, which changes nothing in it (P9.5, ADR 0045).
+"""Deciding a proposal: all of its changes or a selection as one version of the program, or for a
+nutrition proposal as the targets of the nutrition profile; or a rejection, which changes neither
+(P9.5, ADR 0045; P9.6, ADR 0046).
 
-Locks: the program row, then the proposal's, then the program's content, in every transaction that
-writes both. The checks run under them, so an approval never writes over a version it has not seen
-and a proposal is decided once.
+Locks: the row the approval changes (the program, or the profile), then the proposal's, then the
+program's content, in every transaction that writes both. The checks run under them, so an approval
+never writes over a version or a target it has not seen and a proposal is decided once. For targets
+the user's row is held shared before them, so that the purge of an account waits.
 """
 
 from collections.abc import Sequence
@@ -15,6 +17,8 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from trainsync.core.logging import get_logger
+from trainsync.modules.auth.repository import UserRepository
+from trainsync.modules.nutrition.repository import NutritionRepository
 from trainsync.modules.proposals.apply import NotApplicableError, apply
 from trainsync.modules.proposals.changes import (
     ProposedChange,
@@ -24,6 +28,14 @@ from trainsync.modules.proposals.changes import (
     version_reason,
 )
 from trainsync.modules.proposals.models import Proposal, ProposalStatus
+from trainsync.modules.proposals.nutrition.approval import is_stale
+from trainsync.modules.proposals.nutrition.changes import (
+    NutritionReason,
+    ProposedTarget,
+    stored_target_reasons,
+    stored_targets,
+)
+from trainsync.modules.proposals.nutrition.inputs import active_weight_goal
 from trainsync.modules.proposals.repository import ProposalRepository
 from trainsync.modules.training.models import ChangeSource
 from trainsync.modules.training.program_diff import DiffEntry, diff
@@ -45,7 +57,7 @@ NOT_APPLICABLE = "selection_not_applicable"
 @dataclass(frozen=True, slots=True)
 class Approved:
     proposal: Proposal
-    active: bool  # its program is the user's active one
+    active: bool  # its program is the user's active one; False for a nutrition proposal
 
 
 def not_found() -> HTTPException:
@@ -60,15 +72,62 @@ async def approve(
     selected: Sequence[int] | None,
     now: datetime,
 ) -> Approved:
-    """Write the selected changes, or all of them for None, as the program's next version, and
-    record it on the proposal. Raises the route's refusal before anything is written."""
-    proposals, programs = ProposalRepository(session, user_id), ProgramRepository(session, user_id)
-    found = await proposals.get(proposal_id)
-    if found is None or found.program_id is None:  # only another `kind` has no program (P9.6)
+    """Write the selected changes, or all of them for None, and record them on the proposal.
+    Raises the route's refusal before anything is written."""
+    found = await ProposalRepository(session, user_id).get(proposal_id)
+    if found is None:
         raise not_found()
-    await programs.locked(found.program_id)
+    if found.program_id is None:  # a nutrition proposal (`ck_proposals_program`)
+        return await _approve_targets(session, user_id, proposal_id, selected, now)
+    return await _approve_program(session, user_id, proposal_id, found.program_id, selected, now)
+
+
+async def _approve_targets(
+    session: AsyncSession,
+    user_id: int,
+    proposal_id: int,
+    selected: Sequence[int] | None,
+    now: datetime,
+) -> Approved:
+    """The targets go into the nutrition profile, which has no versions: the proposal keeps what
+    was there before (ADR 0046)."""
+    if await UserRepository(session).hold_shared(user_id) is None:
+        raise not_found()  # the account was deleted since
+    nutrition = NutritionRepository(session, user_id)
+    profile = await nutrition.locked_profile()
+    proposal = await ProposalRepository(session, user_id).locked(proposal_id)
+    if proposal is None:  # pragma: no cover - it goes only with the account
+        raise not_found()
+    _require_pending(proposal)
+    if is_stale(proposal, profile, await active_weight_goal(session, user_id)):
+        raise _refused(proposal, status.HTTP_409_CONFLICT, STALE)
+    targets = stored_targets(proposal.payload)
+    chosen = _chosen(proposal, targets, stored_target_reasons(proposal.reasons), selected)
+    after = {targets[i].change.type: targets[i].change.after for i in chosen}
+    await nutrition.set_targets(
+        now,
+        kcal_target=after.get("kcal_target_changed"),
+        protein_target_g=after.get("protein_target_changed"),
+    )
+    proposal.status = ProposalStatus.APPROVED.value
+    proposal.decided_at = now
+    proposal.applied_changes = chosen
+    return Approved(proposal, active=False)
+
+
+async def _approve_program(
+    session: AsyncSession,
+    user_id: int,
+    proposal_id: int,
+    program_id: int,
+    selected: Sequence[int] | None,
+    now: datetime,
+) -> Approved:
+    """The changes become the program's next version."""
+    proposals, programs = ProposalRepository(session, user_id), ProgramRepository(session, user_id)
+    await programs.locked(program_id)
     proposal = await proposals.locked(proposal_id)
-    tree = await programs.tree(found.program_id)
+    tree = await programs.tree(program_id)
     if proposal is None or tree is None:
         raise not_found()  # the program was deleted since
     _require_pending(proposal)
@@ -99,8 +158,8 @@ async def approve(
 async def reject(
     session: AsyncSession, user_id: int, proposal_id: int, note: str | None, now: datetime
 ) -> Proposal:
-    """The user's no, with their note. It takes no program row, so a stale proposal can be
-    rejected too."""
+    """The user's no, with their note. It takes no row but the proposal's, so a stale proposal can
+    be rejected too."""
     proposal = await ProposalRepository(session, user_id).locked(proposal_id)
     if proposal is None:
         raise not_found()
@@ -129,8 +188,8 @@ def _require_pending(proposal: Proposal) -> None:
 
 def _chosen(
     proposal: Proposal,
-    changes: Sequence[ProposedChange],
-    reasons: Sequence[Reason],
+    changes: Sequence[ProposedChange | ProposedTarget],
+    reasons: Sequence[Reason | NutritionReason],
     selected: Sequence[int] | None,
 ) -> list[int]:
     """The selection in the order of the proposal, checked against what it holds."""
