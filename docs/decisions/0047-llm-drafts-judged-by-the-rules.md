@@ -22,8 +22,8 @@ for a third party. The plan, a simulation of drafts beside the weekly rules, and
   leaves:** body weight, anything about food, the weights lifted (in a draft), names the user chose, custom
   exercise names, dates, notes, ids of the user. An explanation of a program proposal sends the numbers of its
   reasons, the weights lifted among them, without the trend weight and the goal behind a volume cut.
-- **A wish that mentions pain, illness or distress is not sent** (ADR 0030, ADR 0032). The client shows the calm
-  text.
+- **A wish that mentions pain, illness or distress is not sent**, as far as the word lists of ADR 0030 and ADR 0032
+  know the words. The client shows the calm text.
 - **Four kinds of change:** sets, rep range, rest, another exercise; each names a place and the new value. The code
   makes the entries of ADR 0043 from them, so what is stored, shown and approved is ADR 0045's list. The model
   never names a weight: the code adds one, by the stall rule's formula, only when a rep range goes up.
@@ -66,6 +66,11 @@ for a third party. The plan, a simulation of drafts beside the weekly rules, and
 - A user who changes rep ranges and exercises every day takes the load rules' evidence away (2.4 deloads in 13
   weeks for 21.4), as daily hand edits do.
 - "Swap the bench, it hurts my shoulder" gets no draft.
+- The word lists were made for roasting a chat message and not for this. Of 20 sentences on one's health that the lead
+  made up, they knew 3. Among the 17 that would be sent, and a draft made: "I am pregnant", "I have a heart
+  condition", "Bel fıtığım var" (a slipped disc). Of 28 plain wishes they refused 2, both with "pull back". Better lists are M6
+  (`docs/tasks/M6-words-for-pain-and-illness.md`), which the lead recommends before the switch goes on; until then
+  the sentence beside the field asks to write nothing about one's health (P9.8).
 - A stall can later propose an exercise that a draft swapped out.
 - "Make it 5 x 5" gets no draft: with one number for a range the double progression missed a quarter of the sets.
   An exercise of the user's own is neither offered nor swapped out. The editor does both.

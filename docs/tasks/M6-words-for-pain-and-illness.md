@@ -1,0 +1,37 @@
+---
+id: M6
+title: The words by which the app knows pain and illness
+phase: 8
+depends_on: P9.7
+---
+Proposed by the lead on 2026-12-16 from P9.7 (part 3). Not started before the owner says so: it changes what the
+bot answers. M5 is kept for the wall-clock statistics test, which is a question to the owner.
+
+## Goal
+A message about one's health gets the calm answer, in the bot and for a wish to the language model, and a message
+about training does not.
+
+## Why
+`mentions_pain` (`src/trainsync/modules/coach/guardrails.py`, ADR 0030) decides whether the bot may roast and, since
+P9.7, whether a wish is sent to the AI provider (ADR 0047). Of 20 made-up sentences on one's health it knew 3.
+
+## Scope
+1. Words, in Turkish and English, for what it does not know today: a bad or unstable joint, a tear ("tore"), surgery, a
+   hernia or a slipped disc, pregnancy, a heart condition, blood pressure, diabetes, asthma, a doctor's advice.
+2. No alarm for training words: "pull back on volume", "more pull back work".
+3. A table of sentences in both languages, about health and not, as the test of both directions. It also holds the
+   sentences of the bot's check-in and its questions, which the same list reads.
+4. ADR 0030 and ADR 0047 say what the list knows and that a list of words never knows all.
+
+## Out of scope
+- The list for distress (ADR 0032), unless the table shows a gap.
+- A model that judges the message: the text would leave before anybody knew what it is about.
+
+## Acceptance criteria
+- [ ] Every sentence of the table gets the answer it should, in both languages.
+- [ ] The bot's and the draft's own tests stay green; a changed expectation is named in the log.
+
+## Verify
+```
+make verify
+```
