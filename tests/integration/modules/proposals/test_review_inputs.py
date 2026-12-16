@@ -36,8 +36,10 @@ from trainsync.modules.proposals.changes import (
     ProposedChange,
     VolumeRebalanceReason,
 )
-from trainsync.modules.proposals.inputs import read_review
-from trainsync.modules.proposals.models import Proposal, ProposalStatus
+from trainsync.modules.proposals.inputs import read_for_draft, read_review
+from trainsync.modules.proposals.llm.bounds import judge
+from trainsync.modules.proposals.llm.changes import read
+from trainsync.modules.proposals.models import Proposal, ProposalSource, ProposalStatus
 from trainsync.modules.proposals.repository import ProposalRepository
 from trainsync.modules.proposals.rules import evaluate
 from trainsync.modules.proposals.rules.values import Review, StrengthGoal, WeightGoal
@@ -75,6 +77,13 @@ async def bob(sessionmaker: Sessions) -> Lifter:
 async def _read(sessionmaker: Sessions, who: Lifter, sunday: date = SUNDAY) -> Review:
     async with sessionmaker() as session:
         found = await read_review(session, who.id, sunday, who.zone, RULES)
+    assert found is not None
+    return found
+
+
+async def _read_draft(sessionmaker: Sessions, who: Lifter, today: date) -> Review:
+    async with sessionmaker() as session:
+        found = await read_for_draft(session, who.id, today, who.zone, RULES)
     assert found is not None
     return found
 
@@ -283,6 +292,52 @@ async def test_the_exercises_are_the_library_s_and_the_user_s_own(
     assert lifts[BENCH].movement_pattern is MovementPattern.HORIZONTAL_PUSH
 
 
+async def test_a_draft_knows_what_an_older_version_planned(
+    sessionmaker: Sessions, alice: Lifter, bob: Lifter
+) -> None:
+    """P9.7 (C5 of docs/log/P9.7-brief.md): Alice took an exercise of her own, 4 sets for the chest,
+    out on Monday, 14 December. Seven days before Wednesday the chest had 6 sets, so a draft may go
+    from 2 to 5; without that exercise it would be 2 sets, and 4 the most. The weekly review reads
+    what it read before."""
+    mine = Exercise(
+        user_id=alice.id,
+        slug="a-hold",
+        name="a-hold",
+        primary_muscle=Muscle.CHEST.value,
+        equipment=Equipment.BAND.value,
+        is_custom=True,
+    )
+    await add_rows(sessionmaker, mine)
+    left = program([ex(BENCH, 2, 8, 12)], [ex(SQUAT, 3, 8, 12)])
+    before = program([ex(BENCH, 2, 8, 12), ex(mine.id, 4, 8, 12)], [ex(SQUAT, 3, 8, 12)])
+    async with sessionmaker.begin() as session:
+        for content in (before, left):
+            await ProgramRepository(session, alice.id).change(
+                alice.program, content, source=ChangeSource.USER
+            )
+    november = datetime(2026, 11, 1, 12, tzinfo=UTC)
+    monday = datetime(2026, 12, 14, 20, tzinfo=UTC)
+    await date_versions(sessionmaker, alice.program, november, november + timedelta(days=1), monday)
+    wednesday = date(2026, 12, 16)
+    made = await _read_draft(sessionmaker, alice, wednesday)
+    assert mine.id in made.lifts
+    assert judge(made, read([{"type": "sets", "day": 0, "place": 0, "sets": 5}])).left_out == []
+    assert mine.id not in (await _read_draft(sessionmaker, bob, wednesday)).lifts
+    assert mine.id not in (await _read(sessionmaker, alice, wednesday)).lifts
+
+
+async def test_the_sessions_of_a_draft_go_up_to_its_day(
+    sessionmaker: Sessions, alice: Lifter, bob: Lifter
+) -> None:
+    """P9.7: Wednesday evening in Los Angeles is Thursday in UTC; Bob's own do not count."""
+    evening = datetime(2026, 12, 16, 21, tzinfo=LOS_ANGELES)
+    for who, kg in ((alice, 60), (bob, 50)):
+        await train(sessionmaker, who, evening, SQUAT, kg, 5)
+        await train(sessionmaker, who, evening + timedelta(days=1), SQUAT, kg + 1, 5)
+    made = await _read_draft(sessionmaker, alice, date(2026, 12, 16))
+    assert _lifted(made) == [(date(2026, 12, 16), 60.0)]
+
+
 async def test_the_check_ins_are_the_user_s_of_the_28_days(
     sessionmaker: Sessions, alice: Lifter, bob: Lifter
 ) -> None:
@@ -379,7 +434,13 @@ async def test_the_goals_are_the_active_ones_and_the_trend_is_sunday_s(
 # ---------------------------------------------------------------- the reviews before
 
 
-async def _proposed(sessionmaker: Sessions, who: Lifter, program_id: int, sunday: date) -> Proposal:
+async def _proposed(
+    sessionmaker: Sessions,
+    who: Lifter,
+    program_id: int,
+    sunday: date,
+    source: ProposalSource = ProposalSource.RULES,
+) -> Proposal:
     """A rejected proposal of that Sunday, with a change and a reason."""
     change = SetsChanged(
         type="sets_changed", day_index=0, position=0, exercise_id=SQUAT, before=3, after=4
@@ -394,6 +455,7 @@ async def _proposed(sessionmaker: Sessions, who: Lifter, program_id: int, sunday
             review_date=sunday,
             changes=[ProposedChange(change=change, reason=0, minor=False)],
             reasons=[reason],
+            source=source,
         )
         row.status = ProposalStatus.REJECTED.value
         row.decided_at = datetime(2026, 12, 7, tzinfo=UTC)
@@ -422,6 +484,25 @@ async def test_the_past_is_the_program_s_three_reviews_before(
     assert past[0].applied == frozenset()
     assert [(c.change.type, c.reason) for c in past[0].changes] == [("sets_changed", 0)]
     assert [r.rule for r in past[0].reasons] == ["volume_rebalance"]
+
+
+async def test_the_past_of_a_draft_goes_up_to_its_day_and_holds_no_draft(
+    sessionmaker: Sessions, alice: Lifter, bob: Lifter
+) -> None:
+    """P9.7: asked for on Wednesday, it knows last Sunday's proposal and the two before. No draft of
+    these weeks is in the past of a draft or of a review."""
+    weeks_ago = [
+        (await _proposed(sessionmaker, alice, alice.program, SUNDAY - timedelta(weeks=n))).id
+        for n in range(4)
+    ]
+    for day in (SUNDAY, date(2026, 12, 9), date(2026, 12, 2)):
+        await _proposed(sessionmaker, alice, alice.program, day, ProposalSource.LLM)
+    await _proposed(sessionmaker, bob, bob.program, SUNDAY)
+
+    wednesday = await _read_draft(sessionmaker, alice, date(2026, 12, 16))
+    assert wednesday.review_date == date(2026, 12, 16)
+    assert [p.id for p in wednesday.past] == weeks_ago[:3]
+    assert [p.id for p in (await _read(sessionmaker, alice)).past] == weeks_ago[1:]
 
 
 async def test_another_user_s_proposals_are_none_of_the_program(

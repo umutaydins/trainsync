@@ -8,7 +8,9 @@ A review is of a local Sunday of the user's, from 20:00 on:
    Sunday was reviewed, whatever became of that proposal.
 3. One transaction writes what the rules found. Locks: the program row, then proposal rows, then
    the program's content, as an approval takes them (`approval.py`). A program that is not as it
-   was read makes the run start over: nothing is written over a version it has not seen.
+   was read makes the run start over: nothing is written over a version it has not seen. A draft
+   that waits for the program expires there (`llm/draft.py`, ADR 0047): the rules go first. It is
+   read nowhere, so a run writes the same with and without one.
 
 With `auto_apply_minor` on, a firing whose changes are all minor goes into the program at once, as
 an `applied` proposal. What is left for the user to decide is built on the program after it, so it
@@ -73,7 +75,7 @@ class Reviewed:
     pending_changes: int = 0
     applied_changes: int = 0
     applied_version: int | None = None
-    expired: int = 0  # program proposals of earlier Sundays
+    expired: int = 0  # program proposals of earlier days, and a draft that gave way
 
 
 def due(now: datetime, zone: ZoneInfo) -> date | None:
@@ -142,9 +144,8 @@ async def run_review(
         proposals = ProposalRepository(session, user_id)
         expired = await proposals.expire(ProposalKind.PROGRAM, review_date, now)
     zone = ZoneInfo(user.timezone)
-    return replace(
-        await _review(sessionmaker, settings, user_id, review_date, zone, now), expired=expired
-    )
+    done = await _review(sessionmaker, settings, user_id, review_date, zone, now)
+    return replace(done, expired=expired + done.expired)
 
 
 async def _review(
@@ -188,8 +189,9 @@ async def _write(
         raise ProgramMovedError
     chosen = await effective_for(session, settings, user_id, user.timezone)
     minor, rest = _apart(review.content, fired) if chosen.auto_apply_minor else ([], fired)
+    expired = await ProposalRepository(session, user_id).expire_draft(program.id, now)
     applied, pending = await _store(session, user_id, review, minor, rest, now)
-    return _reviewed(review, fired, applied, pending)
+    return replace(_reviewed(review, fired, applied, pending), expired=expired)
 
 
 async def _store(

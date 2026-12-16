@@ -409,24 +409,39 @@ def test_a_range_ends_at_the_rules_highest(
         (3, 8, []),
         (2, 7, ["reps_out_of_range"]),
         (3, 9, ["reps_out_of_range"]),
-        (6, 6, []),
-        (7, 6, ["reps_out_of_range"]),
-        (0, 0, ["reps_out_of_range"]),
+        (5, 8, []),
+        (6, 8, ["reps_out_of_range"]),
+        (6, 6, ["reps_out_of_range"]),
+        (10, 6, ["reps_out_of_range"]),
+        (0, 4, ["reps_out_of_range"]),
         (-8, -5, ["reps_out_of_range"]),
     ],
-    ids=["from 3, 5 wide", "from 2", "6 wide", "one number", "the wrong way", "zero", "negative"],
+    ids=[
+        "from 3, 5 wide",
+        "from 2",
+        "6 wide",
+        "3 wide",
+        "2 wide",
+        "one number",
+        "the wrong way",
+        "zero",
+        "negative",
+    ],
 )
-def test_a_range_starts_at_3_and_is_at_most_5_wide(
-    low: int, high: int, left_out: list[str]
-) -> None:
+def test_a_range_starts_at_3_and_is_3_to_5_wide(low: int, high: int, left_out: list[str]) -> None:
     assert codes(review(program([ex(BENCH, 3, 8, 12)])), reps(0, 0, low, high)) == left_out
 
 
 def lifted(
-    kg: float, *done: int, start: float | None = 60, day: int | None = 0, **fields: Any
+    kg: float,
+    *done: int,
+    start: float | None = 60,
+    day: int | None = 0,
+    planned: tuple[int, int] = (6, 8),
+    **fields: Any,
 ) -> Review:
-    """Bench press at 3 x 6-8, last trained on Friday."""
-    plan = program([ex(BENCH, 3, 6, 8, start, **fields)], [ex(SQUAT, 3, 6, 8)])
+    """Bench press at 3 x 6-8, or another range, last trained on Friday."""
+    plan = program([ex(BENCH, 3, *planned, start, **fields)], [ex(SQUAT, 3, 6, 8)])
     return review(plan, [session(dec(11), sets(BENCH, kg, *done), day=day)])
 
 
@@ -447,21 +462,20 @@ def test_a_higher_range_comes_with_the_weight_the_best_set_gives_for_it() -> Non
 
 
 def test_a_range_that_goes_up_at_one_end_comes_with_a_weight_too() -> None:
-    """80 kg x 7 is an e1RM of 98.67: for 10 reps 74, and for 8 reps 77.89. With the old weight
+    """80 kg x 7 is an e1RM of 98.67: for 10 reps 74, and for 9 reps 75.90. With the old weight
     the sets of 6 would miss a minimum of 7."""
     made = lifted(80, 7, 6, 6)
     assert range_and_weight(made, 6, 10) == (6, 10, D("73.75"))
     assert range_and_weight(made, 5, 9) == (5, 9, D("75"))
-    assert range_and_weight(made, 7, 8) == (7, 8, D("77.5"))
-    # For 7 reps it is the 80 kg that was lifted, and the progression keeps that by itself.
-    assert range_and_weight(made, 7, 7) == (7, 7, D(60))
+    from_6 = lifted(80, 7, 6, 6, planned=(6, 10))
+    assert range_and_weight(from_6, 7, 10) == (7, 10, D("73.75"))
 
 
 @pytest.mark.parametrize(
     ("made", "low", "high", "start"),
     [
-        (lifted(80, 8, 8, 7), 4, 6, 60),
-        (lifted(80, 4, 4, 3), 6, 7, 60),
+        (lifted(80, 8, 8, 7), 4, 7, 60),
+        (lifted(80, 4, 4, 3, planned=(6, 10)), 6, 9, 60),
         (lifted(80, 4, 4, 3), 5, 8, 60),
         (lifted(80, 8, 8, 7, progression="none"), 8, 12, 60),
         (lifted(0, 8, 8, 7), 8, 12, 60),
@@ -492,11 +506,12 @@ def test_where_the_weight_stays_as_it_is(
 
 
 def test_a_higher_range_waits_for_a_session_there() -> None:
-    never = review(program([ex(BENCH, 3, 6, 8, 60)]))
+    never = review(program([ex(BENCH, 3, 6, 10, 60)]))
     assert codes(never, reps(0, 0, 8, 12)) == ["no_recent_session"]
-    assert codes(never, reps(0, 0, 8, 9)) == ["no_recent_session"]
-    assert codes(never, reps(0, 0, 7, 8)) == ["no_recent_session"]
-    assert codes(never, reps(0, 0, 6, 10)) == ["no_recent_session"]
+    assert codes(never, reps(0, 0, 7, 10)) == ["no_recent_session"]
+    assert codes(never, reps(0, 0, 6, 11)) == ["no_recent_session"]
+    assert codes(never, reps(0, 0, 7, 11)) == ["no_recent_session"]
+    assert stands(never, reps(0, 0, 5, 10))
     assert stands(never, reps(0, 0, 4, 8))
     # The session of another day's bench press says nothing about this one.
     both = program([ex(BENCH, 3, 6, 8, 60)], [ex(BENCH, 3, 6, 8, 60)])
@@ -662,6 +677,20 @@ def test_a_draft_is_a_list_of_changes_with_one_reason_per_place() -> None:
         },
     ]
     assert judged.left_out == [LeftOutChange(type="rest", code="unknown_place")]
+
+
+def test_nothing_of_a_draft_is_minor() -> None:
+    """Not a rest, and not 77.50 kg after 80, which is within 5 %: a change that is minor is one the
+    weekly review may make without asking."""
+    made = lifted(80, 7, 6, 6)
+    judged = drafted(made, rest(0, 0, 120), reps(0, 0, 5, 9), rest(1, 0, 60))
+    changes, _ = build(made.content, judged.firings)
+    assert [(c.change.type, c.minor) for c in changes] == [
+        ("reps_changed", False),
+        ("rest_changed", False),
+        ("weight_changed", False),
+        ("rest_changed", False),
+    ]
 
 
 def test_what_is_left_out_names_the_exercise_that_is_planned_there() -> None:

@@ -11,6 +11,7 @@ from decimal import Decimal
 from trainsync.modules.proposals.apply import apply
 from trainsync.modules.proposals.changes import (
     DeloadReason,
+    LlmDraftReason,
     OverperformanceReason,
     ProposedChange,
     Reason,
@@ -46,11 +47,16 @@ def build(
         ProposedChange(
             change=entry,
             reason=made_by[entry],
-            minor=is_minor(entry, _working_kg(reasons[made_by[entry]])),
+            minor=_is_minor(entry, reasons[made_by[entry]]),
         )
         for entry in entries
     ]
     return changes, reasons
+
+
+def _is_minor(change: DiffEntry, reason: Reason) -> bool:
+    """Nothing of a draft is, not even a rest: nothing applies one without the user (ADR 0047)."""
+    return not isinstance(reason, LlmDraftReason) and is_minor(change, _working_kg(reason))
 
 
 def _working_kg(reason: Reason) -> Decimal | None:

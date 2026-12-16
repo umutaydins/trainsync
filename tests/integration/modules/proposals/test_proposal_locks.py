@@ -8,7 +8,7 @@ P9.6, ADR 0046: for a nutrition proposal the row of the nutrition profile has th
 import asyncio
 import re
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -19,6 +19,8 @@ from zoneinfo import ZoneInfo
 import pytest
 from arq import Retry
 from fastapi import HTTPException
+from pydantic import SecretStr
+from redis.asyncio import Redis
 from sqlalchemy import delete, event, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -34,7 +36,9 @@ from tests.support.lifters import (
     content_of,
     train,
 )
+from tests.support.llm import FakeAnthropic, drafts
 from tests.support.proposals import (
+    REASONS,
     SUNDAY,
     add_nutrition_proposal,
     add_proposal,
@@ -44,15 +48,20 @@ from tests.support.proposals import (
 )
 from tests.support.reviews import ID, ex, program
 from trainsync.core.settings import Settings
-from trainsync.modules.auth.models import User
+from trainsync.integrations.anthropic.quota import DailyQuota
+from trainsync.modules.auth.models import User, UserRole
 from trainsync.modules.auth.repository import UserRepository
+from trainsync.modules.auth.service import Principal
 from trainsync.modules.nutrition.models import NutritionProfile
 from trainsync.modules.nutrition.repository import NutritionRepository, ProfileValues
 from trainsync.modules.proposals.approval import Approved, approve, reject
+from trainsync.modules.proposals.changes import ProposedChange
+from trainsync.modules.proposals.llm.draft import Drafted, draft
 from trainsync.modules.proposals.models import Proposal
 from trainsync.modules.proposals.nutrition import review as target_review
 from trainsync.modules.proposals.nutrition.inputs import Missing, read_targets
 from trainsync.modules.proposals.nutrition.targets import TargetReview
+from trainsync.modules.proposals.repository import ProposalRepository
 from trainsync.modules.proposals.tasks import (
     PROPOSALS_CTX_KEY,
     ProposalDeps,
@@ -162,14 +171,15 @@ async def test_a_review_writes_the_proposals_under_the_program_then_the_content(
     engine: AsyncEngine, sessionmaker: Sessions, integration_settings: Settings, alice: Lifter
 ) -> None:
     """Three transactions: what waited expires, with no lock on a program; the read, with none at
-    all; and the write, for an applied proposal, one that waits and version 2."""
+    all; and the write, for a draft that waits (P9.7), an applied proposal, one that waits and
+    version 2."""
     ctx = _ctx(sessionmaker, integration_settings, auto_apply=True)
     with _transactions(engine) as made:
         assert await review_program(ctx, alice.id, SUNDAY) == "proposed"
     expiry, read, write = made
     assert (expiry, read) == (["write proposals"], [])
-    assert write[:4] == ["lock programs", "write proposals", "write proposals", "lock programs"]
-    assert set(write[4:]) == {
+    assert write[:5] == ["lock programs", *["write proposals"] * 3, "lock programs"]
+    assert set(write[5:]) == {
         "write program_exercises",
         "write programs",
         "write program_versions",
@@ -299,6 +309,151 @@ async def test_an_approval_beside_a_hevy_writer_takes_its_turn(
 
 def _sets(content: ProgramSnapshot) -> list[int]:
     return [e.sets for day in content.days for e in day.exercises]
+
+
+# ---------------------------------------------------------------- a draft (P9.7, ADR 0047)
+
+
+@pytest.fixture
+def drafting(
+    sessionmaker: Sessions, integration_settings: Settings, redis: Redis, alice: Lifter
+) -> Callable[[], Awaitable[Drafted]]:
+    """A draft of a longer rest for Alice, asked for from the model and stored."""
+    settings = integration_settings.model_copy(update={"anthropic_api_key": SecretStr("sk-test")})
+    rest = {"type": "rest", "day": 0, "place": 0, "rest_seconds": 120}
+    model = FakeAnthropic(drafts(rest)).model(settings)
+    quota = DailyQuota(redis, 10, lambda: NOW, "drafts")
+    who = Principal(alice.id, UserRole.USER, LOS_ANGELES.key)
+
+    async def run() -> Drafted:
+        return await draft(sessionmaker, settings, model, quota, who, "Longer rests", NOW)
+
+    return run
+
+
+def _refusal(answer: Drafted | BaseException) -> tuple[int, str]:
+    assert isinstance(answer, HTTPException)
+    return answer.status_code, answer.detail
+
+
+async def test_a_draft_holds_the_user_then_the_program_and_writes_the_proposal_alone(
+    engine: AsyncEngine, alice: Lifter, drafting: Callable[[], Awaitable[Drafted]]
+) -> None:
+    """Two transactions: the read, with no lock at all, which has ended before the model is asked;
+    and the write, in the order of ADR 0045 behind the first lock of ADR 0046."""
+    with _transactions(engine) as made:
+        assert (await drafting()).outcome == "proposed"
+    assert made == [[], ["lock users", "lock programs", "write proposals"]]
+
+
+async def test_a_draft_beside_a_hand_edit_finds_the_program_changed(
+    engine: AsyncEngine,
+    sessionmaker: Sessions,
+    alice: Lifter,
+    drafting: Callable[[], Awaitable[Drafted]],
+) -> None:
+    """The edit has written version 2 and not committed when the model has answered."""
+    tasks: list[asyncio.Task[Drafted]] = []
+    try:
+        async with sessionmaker.begin() as session:
+            await ProgramRepository(session, alice.id).change(
+                alice.program, EDITED, source=ChangeSource.USER
+            )
+            tasks.append(asyncio.create_task(_run(drafting)))
+            statement = await _until_waiting(engine, tasks[0])
+    finally:
+        (answer,) = await asyncio.gather(*tasks, return_exceptions=True)
+    assert _at_the_program(statement)
+    assert _refusal(answer) == (409, "program_changed")
+    assert await _statuses(sessionmaker, alice) == []
+
+
+async def test_a_draft_beside_a_review_s_write_finds_its_proposal(
+    engine: AsyncEngine,
+    sessionmaker: Sessions,
+    alice: Lifter,
+    drafting: Callable[[], Awaitable[Drafted]],
+) -> None:
+    """The review has stored its proposal under the program's lock and not committed. The look that
+    the draft took before the call saw nothing, and the unique index is never reached."""
+    tasks: list[asyncio.Task[Drafted]] = []
+    try:
+        async with sessionmaker.begin() as session:
+            await ProgramRepository(session, alice.id).locked(alice.program)
+            await ProposalRepository(session, alice.id).add(
+                alice.program,
+                1,
+                SUNDAY,
+                [ProposedChange.model_validate(sets_change(SQUAT, 3, 4))],
+                REASONS.validate_python([volume_reason()]),
+            )
+            tasks.append(asyncio.create_task(_run(drafting)))
+            statement = await _until_waiting(engine, tasks[0])
+    finally:
+        (answer,) = await asyncio.gather(*tasks, return_exceptions=True)
+    assert _at_the_program(statement)
+    assert _refusal(answer) == (409, "proposal_pending")
+    assert await _statuses(sessionmaker, alice) == [("pending", 1)]
+
+
+async def test_of_two_drafts_at_once_one_is_stored(
+    engine: AsyncEngine,
+    sessionmaker: Sessions,
+    alice: Lifter,
+    drafting: Callable[[], Awaitable[Drafted]],
+) -> None:
+    """Both read, and both models answered, while the program was held: a button pressed twice."""
+    tasks: list[asyncio.Task[Drafted]] = []
+    try:
+        async with sessionmaker.begin() as session:
+            await ProgramRepository(session, alice.id).locked(alice.program)
+            tasks += [asyncio.create_task(_run(drafting)) for _ in range(2)]
+            await _until_locked(engine, 2)
+    finally:
+        answers = await asyncio.gather(*tasks, return_exceptions=True)
+    [refused] = [a for a in answers if not isinstance(a, Drafted)]
+    assert _refusal(refused) == (409, "proposal_pending")
+    assert await _statuses(sessionmaker, alice) == [("pending", 1)]
+
+
+async def test_a_draft_beside_the_account_s_deletion_writes_nothing(
+    engine: AsyncEngine,
+    sessionmaker: Sessions,
+    alice: Lifter,
+    drafting: Callable[[], Awaitable[Drafted]],
+) -> None:
+    """The purge has deleted the user and not committed; the draft waits at the user's row, so the
+    two never hold one row each that the other needs."""
+    tasks: list[asyncio.Task[Drafted]] = []
+    try:
+        async with sessionmaker.begin() as session:
+            await session.execute(delete(User).where(User.id == alice.id))
+            tasks.append(asyncio.create_task(_run(drafting)))
+            statement = await _until_waiting(engine, tasks[0])
+    finally:
+        (answer,) = await asyncio.gather(*tasks, return_exceptions=True)
+    assert " FROM users " in statement
+    assert statement.endswith(" FOR KEY SHARE")
+    assert _refusal(answer) == (409, "program_changed")
+
+
+async def _run(drafting: Callable[[], Awaitable[Drafted]]) -> Drafted:
+    return await drafting()
+
+
+async def _until_locked(engine: AsyncEngine, count: int) -> None:
+    """Until so many backends wait for a lock. A transaction sees one picture of who waits, so each
+    look is a connection of its own. The bound only makes a hang fail."""
+    waiting = text(
+        "SELECT count(*) FROM pg_stat_activity "
+        "WHERE wait_event_type = 'Lock' AND datname = current_database()"
+    )
+    for _ in range(1000):
+        async with engine.connect() as connection:
+            if await connection.scalar(waiting) == count:
+                return
+        await asyncio.sleep(0.01)
+    raise AssertionError("the writers do not wait")
 
 
 # ---------------------------------------------------------------- a nutrition proposal

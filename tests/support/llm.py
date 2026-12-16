@@ -3,7 +3,7 @@ SDK's own client sends to it, so a test reads each request as it would have left
 
 import asyncio
 import json
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -70,10 +70,14 @@ def fails(status: int, kind: str, message: str = "no") -> httpx2.Response:
 
 
 class FakeAnthropic:
-    """Plays one turn per request, the last one for every later one too, and keeps the requests."""
+    """Plays one turn per request, the last one for every later one too, and keeps the requests.
+    `meanwhile` runs while a request is under way: what else happens as the model thinks."""
 
-    def __init__(self, *turns: Turn) -> None:
+    def __init__(
+        self, *turns: Turn, meanwhile: Callable[[], Awaitable[None]] | None = None
+    ) -> None:
         self._turns = list(turns)
+        self._meanwhile = meanwhile
         self.requests: list[httpx2.Request] = []
 
     @property
@@ -82,6 +86,8 @@ class FakeAnthropic:
 
     async def _answer(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
+        if self._meanwhile is not None:
+            await self._meanwhile()
         turn = self._turns.pop(0) if len(self._turns) > 1 else self._turns[0]
         if isinstance(turn, Exception):
             raise turn

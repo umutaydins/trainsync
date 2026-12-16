@@ -6,24 +6,28 @@ while it is off each answers `404 llm_disabled`, before the fields of the body a
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
-from trainsync.core.deps import SettingsDep
+from trainsync.core.deps import ClockDep, RedisDep, SessionmakerDep, SettingsDep
 from trainsync.core.errors import UNAUTHORIZED, error
+from trainsync.integrations.anthropic.quota import DailyQuota
+from trainsync.integrations.anthropic.structured import LanguageModel
 from trainsync.modules.auth.dependencies import CurrentUser
 from trainsync.modules.auth.service import Principal
+from trainsync.modules.proposals.llm.draft import draft
+from trainsync.modules.proposals.llm.refusals import (
+    DAILY_LIMIT,
+    LLM_DISABLED,
+    LLM_NO_ANSWER,
+    LLM_UNAVAILABLE,
+    MENTIONS_PAIN,
+    PROPOSAL_PENDING,
+)
 from trainsync.modules.proposals.llm.schemas import DraftIn, DraftOut, ExplanationOut
-from trainsync.modules.proposals.router import ProposalId
+from trainsync.modules.proposals.router import ProposalId, answers
 
-LLM_DISABLED = "llm_disabled"
-PROPOSAL_PENDING = "proposal_pending"
-PROGRAM_CHANGED = "program_changed"
-MENTIONS_PAIN = "mentions_pain"
-MENTIONS_DISTRESS = "mentions_distress"
-DAILY_LIMIT = "llm_daily_limit"
-LLM_UNAVAILABLE = "llm_unavailable"
-LLM_TIMEOUT = "llm_timeout"
-LLM_NO_ANSWER = "llm_no_answer"
+# Drafts and explanations count together, and apart from the bot's questions.
+DAILY_KEY = "proposals_llm:daily"
 
 LIMITED = error(
     "Your drafts and explanations of today, in your time zone, are used up (`llm_daily_limit`)",
@@ -38,13 +42,25 @@ def require_llm(principal: CurrentUser, settings: SettingsDep) -> Principal:
     return principal
 
 
+def get_model(request: Request) -> LanguageModel:
+    """The process's own; there is one while the feature is on (`require_llm`)."""
+    model: LanguageModel = request.app.state.llm
+    return model
+
+
+def get_quota(redis: RedisDep, settings: SettingsDep, clock: ClockDep) -> DailyQuota:
+    return DailyQuota(redis, settings.proposals_llm_daily_limit, clock, DAILY_KEY)
+
+
 LlmUser = Annotated[Principal, Depends(require_llm)]
+ModelDep = Annotated[LanguageModel, Depends(get_model)]
+QuotaDep = Annotated[DailyQuota, Depends(get_quota)]
 
 router = APIRouter(prefix="/v1/proposals", tags=["proposals"], responses=UNAUTHORIZED)
 
 
 def _not_built() -> HTTPException:
-    """Stands in for the two routes until parts 3 and 4 of P9.7: no answer of theirs."""
+    """Stands in for the explanation until part 4 of P9.7: no answer of its route."""
     return HTTPException(status.HTTP_501_NOT_IMPLEMENTED, "not built yet")
 
 
@@ -87,8 +103,21 @@ def _not_built() -> HTTPException:
         ),
     },
 )
-async def draft_changes(principal: LlmUser, body: DraftIn) -> DraftOut:
-    raise _not_built()
+async def draft_changes(
+    principal: LlmUser,
+    body: DraftIn,
+    sessionmaker: SessionmakerDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+    model: ModelDep,
+    quota: QuotaDep,
+) -> DraftOut:
+    made = await draft(sessionmaker, settings, model, quota, principal, body.request, clock())
+    if made.proposal is None:
+        return DraftOut(left_out=made.left_out)
+    async with sessionmaker() as session:
+        (answer,) = await answers(session, principal, [made.proposal], clock())
+    return DraftOut(proposal=answer, left_out=made.left_out)
 
 
 @router.post(

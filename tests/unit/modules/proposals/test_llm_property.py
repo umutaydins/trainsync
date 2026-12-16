@@ -188,7 +188,7 @@ def _check_place(made: Review, day: int, place: int, entries: Sequence[DiffEntry
             case RepsChanged():
                 low, high = entry.after.rep_min, entry.after.rep_max
                 assert 3 <= low <= high <= _highest(made, before.exercise_id)
-                assert high - low <= 5
+                assert 3 <= high - low <= 5
                 raised = low > entry.before.rep_min or high > entry.before.rep_max
             case RestChanged():
                 assert 60 <= entry.after <= 180

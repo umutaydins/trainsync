@@ -45,7 +45,10 @@ from trainsync.modules.training.program_snapshot import ProgramSnapshot, Snapsho
 _DOSES = [dose for doses in DOSES.values() for dose in doses]
 MAX_SETS = max(dose.sets for dose in _DOSES)
 MIN_REPS = min(dose.rep_min for dose in _DOSES)
-WIDEST_RANGE = max(dose.rep_max - dose.rep_min for dose in _DOSES)
+_WIDTHS = [dose.rep_max - dose.rep_min for dose in _DOSES]
+# Under a range with fewer reps to add, the double progression misses the minimum more often: in the
+# simulation of ADR 0047 in 8.9 % of the sets at this width, in 25.7 % with one number for a range.
+NARROWEST_RANGE, WIDEST_RANGE = min(_WIDTHS), max(_WIDTHS)
 MIN_REST = min(dose.rest_seconds for dose in _DOSES)
 MAX_REST = max(dose.rest_seconds for dose in _DOSES)
 REST_STEP = 15
@@ -173,7 +176,9 @@ class _Draft:
         if (low, high) == (exercise.rep_min, exercise.rep_max):
             return "no_change"
         highest = highest_range(self._review, planned)
-        if not MIN_REPS <= low <= high <= min(highest, low + WIDEST_RANGE):
+        if low < MIN_REPS or high > highest:
+            return "reps_out_of_range"
+        if not NARROWEST_RANGE <= high - low <= WIDEST_RANGE:
             return "reps_out_of_range"
         fields: dict[str, object] = {"rep_min": low, "rep_max": high}
         if low <= exercise.rep_min and high <= exercise.rep_max:

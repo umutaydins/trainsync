@@ -1,5 +1,6 @@
 """What a weekly review proposes to change in a user's program (P9.5, ADR 0045) or in the targets
-of their nutrition profile (P9.6, ADR 0046)."""
+of their nutrition profile (P9.6, ADR 0046), and what a language model drafted for their program
+(P9.7, ADR 0047)."""
 
 from datetime import date, datetime
 from enum import StrEnum
@@ -33,15 +34,17 @@ class ProposalSource(StrEnum):
     """What made a proposal."""
 
     RULES = "rules"  # the weekly review's fixed rules
-    LLM = "llm"  # the LLM layer (P9.7); nothing writes it yet
+    LLM = "llm"  # a draft the user asked a language model for (P9.7); of a program alone
 
 
 class ProposalStatus(StrEnum):
     PENDING = "pending"
     APPROVED = "approved"  # by the user: all its changes or a selection
     REJECTED = "rejected"  # by the user, with an optional note
-    EXPIRED = "expired"  # still pending when a later week was reviewed
-    APPLIED = "applied"  # minor changes the review applied itself (`auto_apply_minor`)
+    # Still pending when a later week was reviewed; a draft, also when a review wrote anything.
+    EXPIRED = "expired"
+    # Minor changes the review applied itself (`auto_apply_minor`); never a draft (ADR 0047).
+    APPLIED = "applied"
 
 
 # The user's note on a rejection, and the size in bytes of each JSON column's text: the largest
@@ -139,7 +142,7 @@ class Proposal(Base):
     # `ProposedTarget` and `NutritionReason` of `nutrition/changes.py`.
     payload: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
     reasons: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
-    # The Sunday it reviews, in the user's time zone at the time of the review.
+    # The Sunday it reviews, of a draft the day it was asked for; in the user's time zone then.
     review_date: Mapped[date] = mapped_column(Date)
     applied_version: Mapped[int | None] = mapped_column(Integer)
     # The indexes into `payload` of the changes that went in, ascending: the user's selection, or

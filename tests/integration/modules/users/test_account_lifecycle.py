@@ -20,6 +20,7 @@ from tests.support.linked import link_chat
 from tests.support.proposals import (
     add_nutrition_proposal,
     add_proposal,
+    draft_reason,
     protein_target,
     sets_change,
     volume_reason,
@@ -30,7 +31,7 @@ from trainsync.core.settings import Settings
 from trainsync.entrypoints.api.app import create_app
 from trainsync.modules.activities.repository import ActivityRepository
 from trainsync.modules.hevy.models import HevyRoutine, LinkOrigin
-from trainsync.modules.proposals.models import Proposal
+from trainsync.modules.proposals.models import Proposal, ProposalSource
 from trainsync.modules.training.models import Equipment, Muscle, ProgramDay, ProgramVersion
 from trainsync.modules.training.repository import ExerciseRepository, SetValues
 from trainsync.modules.users.export import INTERNAL_COLUMNS, SECRET_COLUMNS, owned_tables
@@ -116,19 +117,21 @@ async def _seed(
         )
         assert edited.status_code == 200, edited.text
         # P9.5: three proposals: one rejected with the user's note, one approved (version 3) and
-        # one pending, the program's last.
+        # one pending, the program's last. P9.7: that one is a draft the user asked for.
         for sets, decision, body in (
             (4, "reject", {"note": f"note {user_id}"}),
             (4, "approve", {}),
             (5, None, None),
         ):
+            source = ProposalSource.RULES if decision else ProposalSource.LLM
             proposal = await add_proposal(
                 sessionmaker,
                 user_id,
                 program.json()["id"],
                 [sets_change(bench, sets, sets + 1)],
-                [volume_reason()],
+                [volume_reason() if decision else draft_reason(bench)],
                 base_version=2 if decision else 3,
+                source=source,
             )
             if decision:
                 decided = await api.post(f"/v1/proposals/{proposal}/{decision}", json=body)
@@ -299,6 +302,13 @@ async def test_export_has_every_row_of_mine_and_no_secret(
         (proposals[1].id, "approved", None, 3, [0]),
         (proposals[2].id, "pending", None, None, None),
         (proposals[3].id, "approved", None, None, [0]),
+    ]
+    # P9.7: which of them the user asked a language model for.
+    assert [r["source"] for r in document["tables"]["proposals"]] == [
+        "rules",
+        "rules",
+        "llm",
+        "rules",
     ]
     # P9.6: the last is the one record of the target the approval replaced (A8).
     (change,) = proposals[3].payload

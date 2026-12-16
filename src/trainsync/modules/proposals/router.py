@@ -55,9 +55,10 @@ NOT_FOUND = error("No such proposal of yours", PROPOSAL_NOT_FOUND)
 ProposalId = Annotated[int, Path(examples=[12])]
 
 
-async def _answers(
+async def answers(
     session: AsyncSession, principal: Principal, rows: Sequence[Proposal], now: datetime
 ) -> list[ProposalOut]:
+    """The user's proposals as every route here answers them, the drafts' included."""
     user_id = principal.user_id
     ids = sorted({i for row in rows for i in exercises_named(row)})
     known = await ExerciseRepository(session, user_id).by_ids(ids)
@@ -131,7 +132,7 @@ async def list_proposals(
         rows, next_before = await ProposalRepository(session, principal.user_id).page(
             limit, before, status=status_is, program_id=program_id
         )
-        items = await _answers(session, principal, rows, clock())
+        items = await answers(session, principal, rows, clock())
     return ProposalPage(
         items=items, next_before=next_before, llm_enabled=settings.proposals_llm_active
     )
@@ -153,7 +154,7 @@ async def get_proposal(
         row = await ProposalRepository(session, principal.user_id).get(proposal_id)
         if row is None:
             raise not_found()
-        (answer,) = await _answers(session, principal, [row], clock())
+        (answer,) = await answers(session, principal, [row], clock())
     return answer
 
 
@@ -200,7 +201,7 @@ async def approve_proposal(
     now = clock()
     async with sessionmaker.begin() as session:
         approved = await approve(session, principal.user_id, proposal_id, body.changes, now)
-        (answer,) = await _answers(session, principal, [approved.proposal], now)
+        (answer,) = await answers(session, principal, [approved.proposal], now)
     _log_decided(principal.user_id, answer)
     # After the commit: a new version of the active program changes its routines (P9.17).
     if approved.active:
@@ -232,6 +233,6 @@ async def reject_proposal(
     now = clock()
     async with sessionmaker.begin() as session:
         row = await reject(session, principal.user_id, proposal_id, note, now)
-        (answer,) = await _answers(session, principal, [row], now)
+        (answer,) = await answers(session, principal, [row], now)
     _log_decided(principal.user_id, answer)
     return answer

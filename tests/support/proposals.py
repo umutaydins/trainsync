@@ -9,6 +9,7 @@ from pydantic import TypeAdapter
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from trainsync.modules.proposals.changes import ProposedChange, Reason
+from trainsync.modules.proposals.models import ProposalSource
 from trainsync.modules.proposals.nutrition.changes import (
     ProteinTargetChanged,
     ProteinTargetReason,
@@ -29,6 +30,7 @@ async def add_proposal(
     *,
     base_version: int = 1,
     review_date: date = SUNDAY,
+    source: ProposalSource = ProposalSource.RULES,
 ) -> int:
     """A pending proposal with these lists, written by hand in the stored form; returns its id."""
     async with sessionmaker.begin() as session:
@@ -38,6 +40,7 @@ async def add_proposal(
             review_date=review_date,
             changes=[ProposedChange.model_validate(change) for change in changes],
             reasons=REASONS.validate_python(list(reasons)),
+            source=source,
         )
         return row.id
 
@@ -92,4 +95,16 @@ def volume_reason() -> dict[str, Any]:
         "muscle": "chest",
         "weekly_sets": 5,
         "bound": 6,
+    }
+
+
+def draft_reason(exercise_id: int) -> dict[str, Any]:
+    """Of a place that a draft changes (P9.7)."""
+    return {
+        "rule": "llm_draft",
+        "atomic": True,
+        "exercise_id": exercise_id,
+        "muscle": "chest",
+        "weekly_sets_before": 12,
+        "weekly_sets_after": 13,
     }

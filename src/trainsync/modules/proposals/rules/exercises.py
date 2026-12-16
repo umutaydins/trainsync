@@ -35,7 +35,7 @@ from trainsync.modules.proposals.rules.values import (
 )
 from trainsync.modules.training.generator import DOSES, Role
 from trainsync.modules.training.math import E1RM_MAX_REPS, e1rm
-from trainsync.modules.training.models import LOWER_BODY, Progression
+from trainsync.modules.training.models import LOWER_BODY, ProgramGoal, Progression
 from trainsync.modules.training.program_diff import ExerciseSwapped
 from trainsync.modules.training.program_snapshot import SnapshotExercise
 from trainsync.modules.training.progression import deload_weight
@@ -176,13 +176,17 @@ def _reached(exposure: Exposure, count: int, reps: int) -> bool:
 
 
 def highest_range(review: Review, planned: Planned) -> int:
-    """The highest rep maximum a stall may lead to: near the dose the generator gives the role for
-    the program's goal, or a strength lift would end in sets of 12. An exercise without a movement
-    pattern has no role. The two doses for compounds differ in their sets alone."""
-    role = review.lifts[planned.exercise.exercise_id].role
+    """The highest rep maximum a stall, or a draft, may lead to at this place."""
+    return highest_for(review.content.goal, review.lifts[planned.exercise.exercise_id].role)
+
+
+def highest_for(goal: ProgramGoal, role: Role | None) -> int:
+    """Near the dose the generator gives the role for the goal, or a strength lift would end in
+    sets of 12. An exercise without a movement pattern has no role. The two doses for compounds
+    differ in their sets alone."""
     if role is None:
         return MAX_REPS
-    _, compound, accessory = DOSES[review.content.goal]
+    _, compound, accessory = DOSES[goal]
     dose = accessory if role is Role.ACCESSORY else compound
     return min(MAX_REPS, dose.rep_max + MAX_REPS_PAST_DOSE)
 

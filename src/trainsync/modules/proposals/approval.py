@@ -28,7 +28,7 @@ from trainsync.modules.proposals.changes import (
     stored_reasons,
     version_reason,
 )
-from trainsync.modules.proposals.models import Proposal, ProposalStatus
+from trainsync.modules.proposals.models import Proposal, ProposalSource, ProposalStatus
 from trainsync.modules.proposals.nutrition.approval import is_stale
 from trainsync.modules.proposals.nutrition.changes import (
     NutritionReason,
@@ -147,7 +147,7 @@ async def _approve_program(
     written = await programs.change(
         tree.program.id,
         content,
-        source=ChangeSource.ENGINE,
+        source=ChangeSource.LLM if proposal.source == ProposalSource.LLM else ChangeSource.ENGINE,
         reason=version_reason(r for number, r in enumerate(reasons) if number in applied),
     )
     if written is None:  # pragma: no cover - the row is locked above
@@ -213,7 +213,7 @@ def _content(
     proposal: Proposal, base: ProgramSnapshot, changes: list[DiffEntry]
 ) -> ProgramSnapshot:
     """The program with exactly these changes: the diff from `base` to it is the selection, and
-    the program routes would take it. The weekly review proposes nothing that fails this."""
+    the program routes would take it. No review and no draft proposes anything that fails this."""
     try:
         content = apply(base, changes)
         ProgramIn.model_validate(content.model_dump())

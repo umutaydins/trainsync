@@ -1,4 +1,8 @@
-"""A user's proposals (P9.5, ADR 0045; ADR 0035: every read and write is the user's)."""
+"""A user's proposals (P9.5, ADR 0045; ADR 0035: every read and write is the user's).
+
+A draft by a language model (P9.7, ADR 0047) has the source `llm`. To the weekly review it is no
+review and no part of its memory, so `of_reviews` leaves drafts out.
+"""
 
 from collections.abc import Sequence
 from datetime import date, datetime
@@ -68,18 +72,30 @@ class ProposalRepository:
         return page, page[-1].id if len(rows) > limit else None
 
     async def of_reviews(self, program_id: int, first: date, last: date) -> list[Proposal]:
-        """The program's proposals of the reviews from one Sunday to another, both included,
-        whatever became of them, oldest first."""
+        """The program's proposals of the weekly reviews from one day to another, both included,
+        whatever became of them, oldest first. No draft is among them."""
         stmt = (
             select(Proposal)
             .where(
                 Proposal.user_id == self._user_id,
                 Proposal.program_id == program_id,
+                Proposal.source == ProposalSource.RULES.value,
                 Proposal.review_date.between(first, last),
             )
             .order_by(Proposal.id)
         )
         return list(await self._session.scalars(stmt))
+
+    async def waits(self, program_id: int) -> bool:
+        """Whether a proposal for the program waits for the user, of the review or a draft."""
+        found = await self._session.scalar(
+            select(Proposal.id).where(
+                Proposal.user_id == self._user_id,
+                Proposal.program_id == program_id,
+                Proposal.status == ProposalStatus.PENDING.value,
+            )
+        )
+        return found is not None
 
     async def nutrition_since(self, first: date) -> list[Proposal]:
         """The user's nutrition proposals of the reviews from this Sunday on, whatever became of
@@ -112,6 +128,22 @@ class ProposalRepository:
         )
         return len(expired.all())
 
+    async def expire_draft(self, program_id: int, now: datetime) -> int:
+        """Expire the draft that waits for the program, if one does; how many. For a transaction
+        that holds the program: until it ends no new one can come."""
+        expired = await self._session.execute(
+            update(Proposal)
+            .where(
+                Proposal.user_id == self._user_id,
+                Proposal.program_id == program_id,
+                Proposal.source == ProposalSource.LLM.value,
+                Proposal.status == ProposalStatus.PENDING.value,
+            )
+            .values(status=ProposalStatus.EXPIRED.value, decided_at=now)
+            .returning(Proposal.id)
+        )
+        return len(expired.all())
+
     async def add(
         self,
         program_id: int,
@@ -119,9 +151,13 @@ class ProposalRepository:
         review_date: date,
         changes: Sequence[ProposedChange],
         reasons: Sequence[Reason],
+        *,
+        source: ProposalSource = ProposalSource.RULES,
     ) -> Proposal:
-        """A pending proposal of the weekly review for the user's program."""
-        return await self._added(self._row(program_id, base_version, review_date, changes, reasons))
+        """A pending proposal for the user's program, of the weekly review or a draft."""
+        row = self._row(program_id, base_version, review_date, changes, reasons)
+        row.source = source.value
+        return await self._added(row)
 
     async def add_applied(
         self,

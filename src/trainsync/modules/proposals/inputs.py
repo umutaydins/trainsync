@@ -1,12 +1,14 @@
-"""What a weekly review reads of one user (P9.5, ADR 0045): the one place where the rules' values
-come from the database. Every read is a method of the repository that owns the table and is the
-user's (ADR 0035). Nothing is locked: `base_version` says which content was read.
+"""What a weekly review reads of one user (P9.5, ADR 0045), and a draft (P9.7, ADR 0047): the one
+place where the rules' values come from the database. Every read is a method of the repository that
+owns the table and is the user's (ADR 0035). Nothing is locked: `base_version` says which content
+was read.
 
-The sessions and the check-ins are those of the 28 local days that end on the review's Sunday, the
-sessions bounded by the instants of the local midnights (ADR 0038): a workout late on Sunday evening
-is in, also where it is Monday in UTC.
+The sessions and the check-ins are those of the 28 local days that end on the review's Sunday, or
+on the day a draft is asked for, the sessions bounded by the instants of the local midnights
+(ADR 0038): a workout late on Sunday evening is in, also where it is Monday in UTC.
 """
 
+from collections.abc import Iterable
 from datetime import date, timedelta
 from itertools import groupby
 from zoneinfo import ZoneInfo
@@ -55,6 +57,28 @@ async def read_review(
 ) -> Review | None:
     """The review of the user's active program on a Sunday; None without an active program.
     `zone` is the user's, `progression` the deployment's increments."""
+    return await _read(session, user_id, review_date, zone, progression, for_draft=False)
+
+
+async def read_for_draft(
+    session: AsyncSession, user_id: int, today: date, zone: ZoneInfo, progression: Rules
+) -> Review | None:
+    """What a draft that is asked for today is judged against: a review of this day, with two
+    differences. Its past goes up to the day, or a draft on a Monday would give back the set that
+    Sunday's deload took. And `lifts` has the exercises of the older versions too, whose sets were
+    planned a week ago."""
+    return await _read(session, user_id, today, zone, progression, for_draft=True)
+
+
+async def _read(
+    session: AsyncSession,
+    user_id: int,
+    review_date: date,
+    zone: ZoneInfo,
+    progression: Rules,
+    *,
+    for_draft: bool,
+) -> Review | None:
     programs = ProgramRepository(session, user_id)
     active = await programs.active()
     tree = None if active is None else await programs.tree(active.id)
@@ -63,10 +87,19 @@ async def read_review(
     window = Window(review_date - timedelta(days=REVIEW_DAYS - 1), review_date)
     start, _ = window.bounds(zone)
     content = snapshot_of(tree.program, tree.days)
-    versions = await programs.versions_since(tree.program.id, start)
+    versions = [
+        Version(
+            written_at=v.created_at,
+            written_on=v.created_at.astimezone(zone).date(),
+            content=ProgramSnapshot.model_validate(v.snapshot),
+        )
+        for v in await programs.versions_since(tree.program.id, start)
+    ]
     checkins = await CheckinRepository(session, user_id).between(window.start, window.end)
     past = await ProposalRepository(session, user_id).of_reviews(
-        tree.program.id, review_date - FIRST_PAST, review_date - LAST_PAST
+        tree.program.id,
+        review_date - FIRST_PAST,
+        review_date if for_draft else review_date - LAST_PAST,
     )
     goals = await GoalRepository(session, user_id).list(active=True)
     weight = next((g for g in goals if g.kind == GoalKind.WEIGHT), None)
@@ -83,15 +116,10 @@ async def read_review(
         program_id=tree.program.id,
         base_version=tree.program.current_version,
         content=content,
-        versions=tuple(
-            Version(
-                written_at=v.created_at,
-                written_on=v.created_at.astimezone(zone).date(),
-                content=ProgramSnapshot.model_validate(v.snapshot),
-            )
-            for v in versions
+        versions=tuple(versions),
+        lifts=await _lifts(
+            session, user_id, [content, *(v.content for v in versions)] if for_draft else [content]
         ),
-        lifts=await _lifts(session, user_id, content),
         sessions=await _sessions(session, user_id, window, zone, tree),
         checkins={c.date: CheckinStatus(c.status) for c in checkins},
         past=tuple(_past(row) for row in past),
@@ -105,11 +133,13 @@ async def read_review(
     )
 
 
-async def _lifts(session: AsyncSession, user_id: int, content: ProgramSnapshot) -> dict[int, Lift]:
+async def _lifts(
+    session: AsyncSession, user_id: int, contents: Iterable[ProgramSnapshot]
+) -> dict[int, Lift]:
     """Every exercise with a movement pattern that the user can see, which the generator and the
-    variations pick from, and the planned ones without."""
+    variations pick from, and those without one that these contents plan."""
     exercises = ExerciseRepository(session, user_id)
-    planned = {e.exercise_id for day in content.days for e in day.exercises}
+    planned = {e.exercise_id for content in contents for day in content.days for e in day.exercises}
     rows = [*await exercises.with_pattern(), *(await exercises.by_ids(sorted(planned))).values()]
     return {row.id: _lift(row) for row in rows}
 
