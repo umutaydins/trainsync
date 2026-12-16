@@ -65,7 +65,8 @@ src/trainsync/
     hevy/          #   Hevy HTTP client (key per call), models, 5-minute budget (ADR 0040)
     resilience/    #   retry policy and circuit breaker shared by strava/ and hevy/
     telegram/      #   Bot API client, Telegram notifier
-    anthropic/     #   Claude Messages API call, the assistant's tool definitions
+    anthropic/     #   Claude Messages API calls: the assistant with its tool definitions, one request
+                   #   for a draft or an explanation of a proposal; the daily limit per user
     openfoodfacts/ #   product lookup
   modules/         # one package per domain: router.py, schemas.py, repository.py, models.py,
                    # tasks.py (worker jobs) where they apply; models.py = the tables
@@ -101,7 +102,9 @@ src/trainsync/
                    #   (all or some, as one program version) or rejected by the user, minor ones
                    #   applied for a user who lets it (/v1/proposals, ADR 0045); nutrition/ =
                    #   calorie and protein targets, a weekly job of their own, hard limits first,
-                   #   never applied without the user (ADR 0046); own layer between chat and stats
+                   #   never applied without the user (ADR 0046); llm/ = drafts by a language model
+                   #   that the rules judge, and explanations, only when the user asks, off unless
+                   #   PROPOSALS_LLM_ENABLED (ADR 0047); own layer between chat and stats
     chat/          #   Telegram conversation over the read API (bot features, read-API client),
                    #   chat links (/v1/me/telegram, /v1/telegram/chats)
     notifications/ #   worker senders per user: new activity, Hevy workout summary, check-in,
