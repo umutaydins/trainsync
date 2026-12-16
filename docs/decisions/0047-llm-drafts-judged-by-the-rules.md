@@ -17,8 +17,9 @@ for a third party. The plan, a simulation of drafts beside the weekly rules, and
 - **Only when the user asks.** No cron and no weekly review calls the model.
 - **One request without tools.** The API sends the program's plan and the user's wish and gets an answer bound by
   a schema, within the request, 25 seconds in all, with no transaction or lock held meanwhile.
-- **What leaves for a draft:** the goal, the weekly sets per muscle, each place's exercise, sets, range and rest,
-  the exercises offered for a swap, and the wish, the one free text (at most 300 characters). **What never
+- **What leaves for a draft:** the goal, the weekly sets per muscle, each day's weekday and its name where that is one
+  of the generator's own, each place's exercise with its muscle, equipment and role, sets, range and rest, the
+  exercises offered for a swap, and the wish, the one free text (at most 300 characters). **What never
   leaves:** body weight, anything about food, the weights lifted (in a draft), names the user chose, custom
   exercise names, dates, notes, ids of the user. An explanation of a program proposal sends the numbers of its
   reasons, the weights lifted among them, without the trend weight and the goal behind a volume cut.
