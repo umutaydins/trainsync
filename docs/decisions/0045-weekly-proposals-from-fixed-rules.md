@@ -55,13 +55,17 @@ without the user. The plan and the lead's answers are in `docs/log/P9.5-brief.md
     program's goal. A set is taken only from more than three.
   - A workout still under way at the review is judged by no load rule.
   - Low adherence counts a logged workout as a trained day, and a review day without a check-in
-    as trained: the review runs before the default check-in time (21:00).
+    as trained for a user who trained on an earlier Sunday of the 28 days: the review runs before
+    the default check-in time (21:00).
   - `low_adherence`, `template_switch` and `goal_volume_cut` fire at most once in four reviews.
-  - `volume_rebalance` gives back no set that a volume cut or a deload took in the last three
-    reviews, and leaves a muscle alone for three reviews after the user declined it.
+  - `volume_rebalance` adds no set while the last three reviews hold a volume cut, a low
+    adherence, or a deload whose set is still off.
+  - After a no from the user, `volume_rebalance` leaves the muscle, and `stalled_lift` and
+    `overperformance` the place, alone for three reviews.
 - **A variation** is another visible exercise with the same movement pattern, equipment and
-  primary muscle that no day of the program plans. **Fewer days** regenerates the program from what it shows (its equipment, its
-  longest day, its goal), because the generator's inputs are not stored.
+  primary muscle that no day of the program plans and no swap of the last three reviews took out.
+  **Fewer days** regenerates the program from what it shows (its equipment, its longest day, its
+  goal), because the generator's inputs are not stored.
 
 ## Alternatives considered
 - A working load or an increment as program content (snapshot format 2): changes ADR 0043's
@@ -86,7 +90,7 @@ without the user. The plan and the lead's answers are in `docs/log/P9.5-brief.md
   tell when it became active, because activation is not dated.
 - A program that existed before migration 0026 has its first version dated by that migration, so
   the load rules count its sessions from then on.
-- A rejected per-exercise proposal comes back the next week while its sessions still say the same.
+- A rejected deload comes back the next week while the sessions still say the same.
 - No rule brings a rep range down again: a lift that stalled stays in the higher range until the
   user changes it or goes back to an older version. A swapped exercise keeps the dose.
 - `volume_rebalance` fires on programs the generator itself made with fewer than 6 weekly sets
