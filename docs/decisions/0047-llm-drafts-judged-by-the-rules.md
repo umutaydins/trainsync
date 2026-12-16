@@ -73,6 +73,17 @@ for a third party. The plan, a simulation of drafts beside the weekly rules, and
   (`docs/tasks/M6-words-for-pain-and-illness.md`), which the lead recommends before the switch goes on; until then
   the sentence beside the field asks to write nothing about one's health (P9.8).
 - A stall can later propose an exercise that a draft swapped out.
+- **The bounds hold as of the day the draft is asked for**, as a weekly proposal's do as of its Sunday. An approval
+  asks for the same program version and does not judge the pace again: a draft waits for a week at most, and a
+  muscle that was cut by six sets six days before the draft was asked for can go back up by eight in one step when it
+  is approved (seen by QA). Judging it again would need an answer of its own at the approval; the user sees the
+  numbers and decides.
+- The second look under the lock compares the program's version and what waits. A rule proposal that comes and is
+  rejected within the 25 seconds of a call is not seen, so a raise can be stored that a moment later would be
+  `held_back`.
+- A higher rep range without a session of the last 28 days is left out only where the program has a start weight.
+  Without one the range goes up and no weight comes with it: on a new program that is right, after a long pause the
+  next suggestion is the old weight until the progression lowers it.
 - "Make it 5 x 5" gets no draft: with one number for a range the double progression missed a quarter of the sets.
   An exercise of the user's own is neither offered nor swapped out. The editor does both.
 - The weight that comes with a higher range can lie above the one last Sunday's deload set (by 5.9 % at most in the
