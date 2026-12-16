@@ -1,8 +1,10 @@
 """P9.5, ADR 0045 ("Schedule"): an hourly cron queues one review per user whose local time is
-Sunday 20:00 or later, with that Sunday as the review's date."""
+Sunday 20:00 or later, with that Sunday as the review's date. P9.6, ADR 0046: and beside it one of
+the user's calorie and protein targets, each for who has something of its kind to review."""
 
 from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -10,18 +12,28 @@ from sqlalchemy import update
 from structlog.testing import capture_logs
 
 from tests.support.accounts import create_user
-from tests.support.lifters import Sessions, add_lifter
-from tests.support.proposals import SUNDAY, add_proposal, sets_change, volume_reason
+from tests.support.lifters import Sessions, add_lifter, add_rows
+from tests.support.proposals import (
+    SUNDAY,
+    add_nutrition_proposal,
+    add_proposal,
+    protein_target,
+    sets_change,
+    volume_reason,
+)
 from trainsync.core.jobs import ArqJobQueue, create_arq_redis
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.worker.settings import WorkerSettings
 from trainsync.modules.auth.models import User
 from trainsync.modules.auth.repository import UserRepository
+from trainsync.modules.nutrition.models import NutritionProfile
+from trainsync.modules.proposals.models import Proposal
 from trainsync.modules.proposals.tasks import (
     PROPOSALS_CTX_KEY,
     ProposalDeps,
     schedule_program_reviews,
 )
+from trainsync.modules.stats.models import Goal
 from trainsync.modules.training.models import Program
 
 
@@ -105,11 +117,122 @@ async def test_each_user_s_review_is_queued_on_their_sunday_evening(
     expected = [("review_program", (i, SUNDAY), f"proposals-review:{i}") for i in due]
     assert await _jobs(queue) == expected
     line = {"event": "program_reviews_scheduled", "log_level": "info"}
-    assert logs == [{**line, "hour": now.hour, "users": len(names)}]
+    assert logs == [{**line, "hour": now.hour, "users": len(names), "nutrition_users": 0}]
 
     # Another run while they wait queues none of them a second time.
     assert await schedule_program_reviews(ctx) == 0
     assert await _jobs(queue) == expected
+
+
+ISTANBUL = "Europe/Istanbul"
+WEIGHT, ENDED, FAT = ("weight", True), ("weight", False), ("body_fat_pct", True)
+# By name: the zone, whether there is a nutrition profile, the goal, whether there is an active
+# program, and a proposal with its kind and status.
+EATERS: dict[str, tuple[str, bool, tuple[str, bool] | None, bool, tuple[str, str] | None]] = {
+    "los angeles": ("America/Los_Angeles", True, WEIGHT, False, None),
+    "tokyo": ("Asia/Tokyo", True, WEIGHT, False, None),
+    "kathmandu": ("Asia/Kathmandu", True, WEIGHT, False, None),
+    "both": (ISTANBUL, True, WEIGHT, True, None),
+    "program alone": (ISTANBUL, False, None, True, None),
+    "profile alone": (ISTANBUL, True, None, False, None),
+    "goal alone": (ISTANBUL, False, WEIGHT, False, None),
+    "goal ended": (ISTANBUL, True, ENDED, False, None),
+    "another goal": (ISTANBUL, True, FAT, False, None),
+    "targets wait": (ISTANBUL, False, None, False, ("nutrition", "pending")),
+    "targets answered": (ISTANBUL, False, None, False, ("nutrition", "rejected")),
+    "program waits": (ISTANBUL, False, None, False, ("program", "pending")),
+    "program answered": (ISTANBUL, False, None, False, ("program", "rejected")),
+    "deleted": (ISTANBUL, True, WEIGHT, True, ("nutrition", "pending")),
+}
+
+
+async def _eaters(sessionmaker: Sessions) -> dict[str, int]:
+    users = {}
+    for number, (name, (zone, has_profile, goal, planned, proposal)) in enumerate(EATERS.items()):
+        who = await add_lifter(sessionmaker, f"eater-{number}@example.com", ZoneInfo(zone))
+        users[name] = who.id
+        rows: list[object] = []
+        if has_profile:
+            rows.append(
+                NutritionProfile(
+                    user_id=who.id,
+                    sex="female",
+                    birth_year=1990,
+                    height_cm=Decimal("170.0"),
+                    activity_baseline="light",
+                )
+            )
+        if goal is not None:
+            kind, active = goal
+            rows.append(Goal(user_id=who.id, kind=kind, target=Decimal(20), active=active))
+        await add_rows(sessionmaker, *rows)
+        if proposal is not None and proposal[0] == "nutrition":
+            await add_nutrition_proposal(sessionmaker, who.id, [protein_target(None)])
+        elif proposal is not None:
+            changes = [sets_change(1, 3, 4)]
+            await add_proposal(sessionmaker, who.id, who.program, changes, [volume_reason()])
+        async with sessionmaker.begin() as session:
+            if not planned:
+                ended = update(Program).where(Program.user_id == who.id).values(active=False)
+                await session.execute(ended)
+            if proposal is not None and proposal[1] == "rejected":
+                decided = {"status": "rejected", "decided_at": datetime.now(UTC)}
+                await session.execute(
+                    update(Proposal).where(Proposal.user_id == who.id).values(**decided)
+                )
+            if name == "deleted":
+                await UserRepository(session).mark_deleted(who.id, datetime.now(UTC))
+    return users
+
+
+@pytest.mark.parametrize(
+    ("now", "targets", "programs"),
+    [
+        # Tokyo Sunday 23:37, Kathmandu 20:22, Istanbul 17:37.
+        pytest.param(
+            datetime(2026, 12, 13, 14, 37, tzinfo=UTC), ["tokyo", "kathmandu"], [], id="14:37"
+        ),
+        # Tokyo Monday 02:37, Kathmandu 23:22, Istanbul 20:37.
+        pytest.param(
+            datetime(2026, 12, 13, 17, 37, tzinfo=UTC),
+            ["kathmandu", "both", "targets wait"],
+            ["both", "program alone", "program waits"],
+            id="17:37",
+        ),
+        pytest.param(
+            datetime(2026, 12, 14, 4, 37, tzinfo=UTC), ["los angeles"], [], id="Monday 04:37"
+        ),
+    ],
+)
+async def test_a_review_is_queued_for_who_has_something_of_its_kind(
+    sessionmaker: Sessions,
+    integration_settings: Settings,
+    queue: ArqJobQueue,
+    now: datetime,
+    targets: list[str],
+    programs: list[str],
+) -> None:
+    """The targets' needs a nutrition profile and an active weight goal, program or not. A proposal
+    that waits is a reason for the review of its own kind alone, whatever else is gone."""
+    users = await _eaters(sessionmaker)
+    ctx = _ctx(sessionmaker, integration_settings, queue, now)
+    with capture_logs() as logs:
+        assert await schedule_program_reviews(ctx) == len(targets) + len(programs)
+    expected = [
+        (job, (users[name], SUNDAY), f"{prefix}:{users[name]}")
+        for job, prefix, names in (
+            ("review_nutrition", "nutrition-review", targets),
+            ("review_program", "proposals-review", programs),
+        )
+        for name in names
+    ]
+    assert sorted(await _jobs(queue)) == sorted(expected)
+    (line,) = logs
+    assert (line["users"], line["nutrition_users"]) == (len(programs), len(targets))
+
+    # Another run while they wait queues none of them a second time.
+    assert await schedule_program_reviews(ctx) == 0
+    assert sorted(await _jobs(queue)) == sorted(expected)
 
 
 async def test_a_zone_that_does_not_load_holds_up_nobody_else(

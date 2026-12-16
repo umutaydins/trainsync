@@ -30,7 +30,13 @@ from tests.support.accounts import Account, signed_in
 from tests.support.eaters import add_eater
 from tests.support.hevy_connections import queued
 from tests.support.lifters import SQUAT, add_program, add_rows
-from tests.support.proposals import SUNDAY, add_nutrition_proposal
+from tests.support.proposals import (
+    SUNDAY,
+    add_nutrition_proposal,
+    add_proposal,
+    sets_change,
+    volume_reason,
+)
 from tests.support.reviews import ex, program
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.api.app import create_app
@@ -448,6 +454,56 @@ async def test_what_the_targets_do_not_rest_on_leaves_a_proposal_as_it_was(
         assert (await _ok(await api.get(proposal)))["stale"] is False
         assert (await _ok(await api.post(f"{proposal}/approve", json={})))["status"] == "approved"
         assert (await _ok(await api.get(PROFILE)))["kcal_target"] == 2290
+
+
+@pytest.mark.parametrize(
+    ("who", "now", "stale"),
+    [
+        # Tokyo's Sunday the 20th at 23:59 and its Monday at 00:00: in UTC the 20th both times.
+        pytest.param("alice", datetime(2026, 12, 20, 14, 59, tzinfo=UTC), False, id="Tokyo 23:59"),
+        pytest.param("alice", datetime(2026, 12, 20, 15, 0, tzinfo=UTC), True, id="Tokyo 00:00"),
+        # The same two minutes in Los Angeles: in UTC the 21st both times.
+        pytest.param("bob", datetime(2026, 12, 21, 7, 59, tzinfo=UTC), False, id="L.A. 23:59"),
+        pytest.param("bob", datetime(2026, 12, 21, 8, 0, tzinfo=UTC), True, id="L.A. 00:00"),
+    ],
+)
+async def test_a_proposal_is_stale_from_the_eighth_day_of_the_user_s(
+    who: str,
+    now: datetime,
+    stale: bool,
+    app: FastAPI,
+    sessionmaker: Sessions,
+    alice: Account,
+    bob: Account,
+) -> None:
+    """Where no review ran to expire it (A38). The answers and the approval go by the same day. A
+    program's proposal goes by its program's version alone (ADR 0045)."""
+    chosen = alice if who == "alice" else bob
+    async with sessionmaker.begin() as session:
+        planned, _ = await add_program(session, chosen.id, program([ex(SQUAT, 3, 5, 8)]))
+    changes = [sets_change(SQUAT, 3, 4)]
+    of_program = await add_proposal(
+        sessionmaker, chosen.id, planned, changes, [volume_reason()], review_date=SUNDAY - WEEK
+    )
+    proposal = await _propose(sessionmaker, chosen)
+    app.state.clock = lambda: now
+    async with signed_in(app, chosen) as api:
+        before = await _state(api, proposal)
+        assert (before[1]["status"], before[1]["stale"]) == ("pending", stale)
+        listed = (await _ok(await api.get(PROPOSALS)))["items"]
+        assert [(item["id"], item["stale"]) for item in listed] == [
+            (before[1]["id"], stale),
+            (of_program, False),
+        ]
+        answer = await api.post(f"{proposal}/approve", json={})
+        if stale:
+            assert (answer.status_code, answer.json()) == (409, {"detail": "proposal_stale"})
+            assert await _state(api, proposal) == before
+        else:
+            assert (await _ok(answer))["status"] == "approved"
+        assert (await _ok(await api.post(f"{PROPOSALS}/{of_program}/approve", json={})))[
+            "status"
+        ] == "approved"
 
 
 # ---------------------------------------------------------------- refusals

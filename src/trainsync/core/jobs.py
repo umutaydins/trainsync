@@ -40,6 +40,8 @@ class JobQueue(Protocol):
 
     async def enqueue_program_review(self, user_id: int, review_date: date) -> bool: ...
 
+    async def enqueue_nutrition_review(self, user_id: int, review_date: date) -> bool: ...
+
 
 class CoachEvents(Protocol):
     """Workout events the worker's coach reacts to (P6.11, ADR 0030)."""
@@ -105,6 +107,10 @@ def hevy_summary_job_id(workout_id: int) -> str:
 
 def program_review_job_id(user_id: int) -> str:
     return f"proposals-review:{user_id}"
+
+
+def nutrition_review_job_id(user_id: int) -> str:
+    return f"nutrition-review:{user_id}"
 
 
 async def enqueue_new_activity_notification(pool: ArqRedis, strava_activity_id: int) -> bool:
@@ -231,6 +237,14 @@ class ArqJobQueue:
         `False` while one is queued, waiting or running."""
         job = await self.pool.enqueue_job(
             "review_program", user_id, review_date, _job_id=program_review_job_id(user_id)
+        )
+        return job is not None
+
+    async def enqueue_nutrition_review(self, user_id: int, review_date: date) -> bool:
+        """The weekly review of the user's calorie and protein targets as of that Sunday (P9.6,
+        ADR 0046). `False` while one is queued, waiting or running."""
+        job = await self.pool.enqueue_job(
+            "review_nutrition", user_id, review_date, _job_id=nutrition_review_job_id(user_id)
         )
         return job is not None
 

@@ -11,6 +11,7 @@ the user's row is held shared before them, so that the purge of an account waits
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, status
 from pydantic import ValidationError
@@ -37,6 +38,7 @@ from trainsync.modules.proposals.nutrition.changes import (
 )
 from trainsync.modules.proposals.nutrition.inputs import active_weight_goal
 from trainsync.modules.proposals.repository import ProposalRepository
+from trainsync.modules.stats.periods import local_today
 from trainsync.modules.training.models import ChangeSource
 from trainsync.modules.training.program_diff import DiffEntry, diff
 from trainsync.modules.training.program_schemas import ProgramIn
@@ -91,7 +93,8 @@ async def _approve_targets(
 ) -> Approved:
     """The targets go into the nutrition profile, which has no versions: the proposal keeps what
     was there before (ADR 0046)."""
-    if await UserRepository(session).hold_shared(user_id) is None:
+    user = await UserRepository(session).hold_shared(user_id)
+    if user is None:
         raise not_found()  # the account was deleted since
     nutrition = NutritionRepository(session, user_id)
     profile = await nutrition.locked_profile()
@@ -99,7 +102,8 @@ async def _approve_targets(
     if proposal is None:  # pragma: no cover - it goes only with the account
         raise not_found()
     _require_pending(proposal)
-    if is_stale(proposal, profile, await active_weight_goal(session, user_id)):
+    goal = await active_weight_goal(session, user_id)
+    if is_stale(proposal, profile, goal, local_today(now, ZoneInfo(user.timezone))):
         raise _refused(proposal, status.HTTP_409_CONFLICT, STALE)
     targets = stored_targets(proposal.payload)
     chosen = _chosen(proposal, targets, stored_target_reasons(proposal.reasons), selected)

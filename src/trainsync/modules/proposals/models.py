@@ -26,7 +26,7 @@ class ProposalKind(StrEnum):
     """What a proposal changes."""
 
     PROGRAM = "program"
-    NUTRITION = "nutrition"  # calorie and protein targets (P9.6); no job writes one yet
+    NUTRITION = "nutrition"  # calorie and protein targets (P9.6)
 
 
 class ProposalSource(StrEnum):

@@ -3,8 +3,8 @@
 Shared resources (DB engine, Redis, the one httpx client, TokenManager, StravaClient) are created
 in `startup` and closed in `shutdown`; jobs reach them through the typed `WorkerContext`. The Hevy
 jobs reach theirs through `HevyDeps` (ADR 0040), and so does the Hevy webhook handler, which
-`process_webhook_event` finds in `WorkerContext.webhook_handlers` (P9.15); the weekly review
-reaches its own through `ProposalDeps` (ADR 0045).
+`process_webhook_event` finds in `WorkerContext.webhook_handlers` (P9.15); the two weekly reviews
+reach theirs through `ProposalDeps` (ADR 0045, ADR 0046).
 """
 
 import os
@@ -75,6 +75,7 @@ from trainsync.modules.proposals.tasks import (
     PROPOSALS_CTX_KEY,
     ProposalDeps,
     program_reviews_cron,
+    review_nutrition_job,
     review_program_job,
 )
 from trainsync.modules.strava.token_repository import SqlTokenStore
@@ -236,6 +237,7 @@ class WorkerSettings:
         hevy_sync_body_job,
         hevy_push_routines_job,
         review_program_job,
+        review_nutrition_job,
         *COACH_JOBS,
     ]
     cron_jobs: ClassVar[list[Any]] = [

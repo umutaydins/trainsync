@@ -8,10 +8,10 @@ P9.6, ADR 0046: for a nutrition proposal the row of the nutrition profile has th
 import asyncio
 import re
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -23,6 +23,7 @@ from sqlalchemy import delete, event, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from tests.support.accounts import create_user
+from tests.support.eaters import add_eater
 from tests.support.hevy_links import NoQueue
 from tests.support.lifters import (
     BENCH,
@@ -45,10 +46,19 @@ from tests.support.reviews import ID, ex, program
 from trainsync.core.settings import Settings
 from trainsync.modules.auth.models import User
 from trainsync.modules.auth.repository import UserRepository
+from trainsync.modules.nutrition.models import NutritionProfile
 from trainsync.modules.nutrition.repository import NutritionRepository, ProfileValues
 from trainsync.modules.proposals.approval import Approved, approve, reject
 from trainsync.modules.proposals.models import Proposal
-from trainsync.modules.proposals.tasks import PROPOSALS_CTX_KEY, ProposalDeps, review_program
+from trainsync.modules.proposals.nutrition import review as target_review
+from trainsync.modules.proposals.nutrition.inputs import Missing, read_targets
+from trainsync.modules.proposals.nutrition.targets import TargetReview
+from trainsync.modules.proposals.tasks import (
+    PROPOSALS_CTX_KEY,
+    ProposalDeps,
+    review_nutrition,
+    review_program,
+)
 from trainsync.modules.stats.models import Goal, GoalKind
 from trainsync.modules.training.models import ChangeSource, Workout, WorkoutSource
 from trainsync.modules.training.program_snapshot import ProgramSnapshot
@@ -435,6 +445,224 @@ async def test_an_approval_of_targets_after_the_account_s_deletion_finds_nothing
     with pytest.raises(HTTPException, match="proposal not found"):
         await _approving_targets(sessionmaker, who, proposal)
     assert await _stored(sessionmaker, who) == (120, "pending")
+
+
+# ---------------------------------------------------------------- the review of the targets
+
+DAYS = range(-20, 22)  # six weeks of log and weights, up to the day before the Sunday
+BOTH_ASKED = [("expired", [(120, 130)]), ("pending", [(2400, 2250), (120, 130)])]
+
+
+@pytest.fixture
+async def erin(sessionmaker: Sessions) -> tuple[int, int]:
+    """2500 kcal a day at 80 kg, a target of 2400 and a goal of 75 kg: one step is 2250; and 130 g
+    of protein for 120, as in last Sunday's proposal, which still waits."""
+    eater = await add_eater(
+        sessionmaker,
+        "erin@example.com",
+        LOS_ANGELES,  # where `NOW` is still the Sunday evening
+        NutritionProfile(
+            sex="male",
+            birth_year=1991,
+            height_cm=Decimal("180.0"),
+            activity_baseline="light",
+            kcal_target=2400,
+            protein_target_g=120,
+        ),
+        dict.fromkeys(DAYS, 2500),
+        dict.fromkeys(DAYS, 80.0),
+        Goal(
+            kind=GoalKind.WEIGHT.value,
+            target=Decimal(75),
+            active=True,
+            created_at=datetime(2026, 11, 20, tzinfo=UTC),
+        ),
+    )
+    last_week = await add_nutrition_proposal(
+        sessionmaker, eater.id, [protein_target(before=120)], review_date=SUNDAY - timedelta(7)
+    )
+    return eater.id, last_week
+
+
+async def _found(
+    sessionmaker: Sessions, who: int
+) -> list[tuple[str, list[tuple[int | None, int]]]]:
+    """Each nutrition proposal of the user's: its status, and its changes from and to."""
+    async with sessionmaker() as session:
+        rows = await session.scalars(
+            select(Proposal).where(Proposal.user_id == who).order_by(Proposal.id)
+        )
+        return [
+            (row.status, [(e["change"]["before"], e["change"]["after"]) for e in row.payload])
+            for row in rows
+        ]
+
+
+async def test_a_review_of_targets_holds_the_user_and_the_profile_then_writes_the_proposals(
+    engine: AsyncEngine,
+    sessionmaker: Sessions,
+    integration_settings: Settings,
+    erin: tuple[int, int],
+) -> None:
+    """One transaction, its locks in the order of an approval. The user's row comes first, so that
+    the purge of the account waits for the run and cannot meet it in a deadlock (A12)."""
+    ctx = _ctx(sessionmaker, integration_settings, auto_apply=True)
+    with _transactions(engine) as made:
+        assert await review_nutrition(ctx, erin[0], SUNDAY) == "proposed"
+    assert made == [
+        ["lock users", "lock nutrition_profile", "write proposals", "write proposals"],
+    ]
+
+
+async def test_a_review_of_targets_beside_a_saved_profile_reads_the_new_target(
+    engine: AsyncEngine,
+    sessionmaker: Sessions,
+    integration_settings: Settings,
+    erin: tuple[int, int],
+) -> None:
+    """`PUT /v1/nutrition/profile` has written 2600 and not committed; the review waits for it, so
+    its proposal replaces the target that is there."""
+    who, _ = erin
+    ctx = _ctx(sessionmaker, integration_settings, auto_apply=False)
+    tasks: list[asyncio.Task[str]] = []
+    try:
+        async with sessionmaker.begin() as session:
+            typed = replace(PROFILE, kcal_target=2600, protein_target_g=130)
+            await NutritionRepository(session, who).put_profile(typed, NOW)
+            tasks.append(asyncio.create_task(review_nutrition(ctx, who, SUNDAY)))
+            statement = await _until_waiting(engine, tasks[0])
+    finally:
+        (outcome,) = await asyncio.gather(*tasks, return_exceptions=True)
+    assert " FROM nutrition_profile " in statement
+    assert statement.endswith(" FOR UPDATE")
+    assert outcome == "proposed"
+    assert await _found(sessionmaker, who) == [
+        ("expired", [(120, 130)]),
+        ("pending", [(2600, 2450)]),
+    ]
+
+
+async def test_a_review_of_targets_beside_an_approval_waits_for_it(
+    engine: AsyncEngine,
+    sessionmaker: Sessions,
+    integration_settings: Settings,
+    erin: tuple[int, int],
+) -> None:
+    """The user says yes to last Sunday's while this Sunday's review starts: what was approved does
+    not expire, and is not asked again."""
+    who, last_week = erin
+    ctx = _ctx(sessionmaker, integration_settings, auto_apply=False)
+    tasks: list[asyncio.Task[str]] = []
+    try:
+        async with sessionmaker.begin() as session:
+            await approve(session, who, last_week, None, NOW)
+            await session.flush()
+            tasks.append(asyncio.create_task(review_nutrition(ctx, who, SUNDAY)))
+            statement = await _until_waiting(engine, tasks[0])
+    finally:
+        (outcome,) = await asyncio.gather(*tasks, return_exceptions=True)
+    assert " FROM nutrition_profile " in statement
+    assert outcome == "proposed"
+    assert await _found(sessionmaker, who) == [
+        ("approved", [(120, 130)]),
+        ("pending", [(2400, 2250)]),
+    ]
+
+
+def _beside_the_read(
+    monkeypatch: pytest.MonkeyPatch, engine: AsyncEngine, start: Callable[[], asyncio.Task[Any]]
+) -> list[str]:
+    """Starts another transaction inside the review's, between its locks and its write, and goes on
+    once that one waits; the statement it waits in is added to the list."""
+    waits: list[str] = []
+
+    async def read(*args: Any) -> TargetReview | Missing:
+        if not waits:
+            waits.append("")  # the one started may come here too
+            waits[0] = await _until_waiting(engine, start())
+        return await read_targets(*args)
+
+    monkeypatch.setattr(target_review, "read_targets", read)
+    return waits
+
+
+async def test_an_approval_beside_a_review_finds_its_proposal_expired(
+    engine: AsyncEngine,
+    sessionmaker: Sessions,
+    integration_settings: Settings,
+    erin: tuple[int, int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The review has expired last Sunday's and not committed; the yes to that one waits, and then
+    writes no target."""
+    who, last_week = erin
+    tasks: list[asyncio.Task[Approved]] = []
+
+    def start() -> asyncio.Task[Approved]:
+        tasks.append(asyncio.create_task(_approving_targets(sessionmaker, who, last_week)))
+        return tasks[0]
+
+    waits = _beside_the_read(monkeypatch, engine, start)
+    try:
+        ctx = _ctx(sessionmaker, integration_settings, auto_apply=False)
+        assert await review_nutrition(ctx, who, SUNDAY) == "proposed"
+    finally:
+        (answer,) = await asyncio.gather(*tasks, return_exceptions=True)
+    assert " FROM nutrition_profile " in waits[0]
+    assert isinstance(answer, HTTPException)
+    assert (answer.status_code, answer.detail) == (409, "proposal_decided")
+    assert await _found(sessionmaker, who) == BOTH_ASKED
+    async with sessionmaker() as session:
+        profile = await NutritionRepository(session, who).profile()
+    assert profile is not None
+    assert (profile.kcal_target, profile.protein_target_g) == (2400, 120)
+
+
+async def test_two_reviews_of_the_same_targets_take_turns(
+    engine: AsyncEngine,
+    sessionmaker: Sessions,
+    integration_settings: Settings,
+    erin: tuple[int, int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    who, _ = erin
+    ctx = _ctx(sessionmaker, integration_settings, auto_apply=False)
+    tasks: list[asyncio.Task[str]] = []
+
+    def start() -> asyncio.Task[str]:
+        tasks.append(asyncio.create_task(review_nutrition(ctx, who, SUNDAY)))
+        return tasks[0]
+
+    waits = _beside_the_read(monkeypatch, engine, start)
+    try:
+        assert await review_nutrition(ctx, who, SUNDAY) == "proposed"
+    finally:
+        (second,) = await asyncio.gather(*tasks, return_exceptions=True)
+    assert " FROM nutrition_profile " in waits[0]
+    assert second == "already_reviewed"
+    assert await _found(sessionmaker, who) == BOTH_ASKED
+
+
+async def test_a_review_of_targets_beside_the_account_s_deletion_writes_nothing(
+    engine: AsyncEngine,
+    sessionmaker: Sessions,
+    integration_settings: Settings,
+    erin: tuple[int, int],
+) -> None:
+    """The purge has deleted the user and not committed; the review waits at the user's row."""
+    who, _ = erin
+    ctx = _ctx(sessionmaker, integration_settings, auto_apply=False)
+    tasks: list[asyncio.Task[str]] = []
+    try:
+        async with sessionmaker.begin() as session:
+            await session.execute(delete(User).where(User.id == who))
+            tasks.append(asyncio.create_task(review_nutrition(ctx, who, SUNDAY)))
+            statement = await _until_waiting(engine, tasks[0])
+    finally:
+        (outcome,) = await asyncio.gather(*tasks, return_exceptions=True)
+    assert " FROM users " in statement
+    assert statement.endswith(" FOR KEY SHARE")
+    assert outcome == "no_user"
 
 
 async def test_the_locked_profile_is_the_user_s_own_as_it_is_now(

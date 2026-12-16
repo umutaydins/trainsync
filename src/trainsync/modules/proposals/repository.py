@@ -95,13 +95,15 @@ class ProposalRepository:
         )
         return list(await self._session.scalars(stmt))
 
-    async def expire(self, before: date, now: datetime) -> int:
-        """Expire every proposal of the user that still waits from a review before this Sunday,
-        of any program; how many. It takes no program row (ADR 0045, "Locks")."""
+    async def expire(self, kind: ProposalKind, before: date, now: datetime) -> int:
+        """Expire every proposal of this kind that still waits from a review of the user before
+        this Sunday, of any program; how many. Each kind has a review of its own. It takes no
+        program row (ADR 0045, "Locks")."""
         expired = await self._session.execute(
             update(Proposal)
             .where(
                 Proposal.user_id == self._user_id,
+                Proposal.kind == kind.value,
                 Proposal.status == ProposalStatus.PENDING.value,
                 Proposal.review_date < before,
             )

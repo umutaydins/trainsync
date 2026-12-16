@@ -1,4 +1,5 @@
-"""The weekly review's worker job and its cron (P9.5, ADR 0045).
+"""The worker jobs of the two weekly reviews, of a user's program (P9.5, ADR 0045) and of their
+calorie and protein targets (P9.6, ADR 0046), and the one cron that queues them.
 
 The worker's `startup` puts a `ProposalDeps` under `PROPOSALS_CTX_KEY` in arq's ctx.
 """
@@ -15,6 +16,7 @@ from trainsync.core.clock import Clock
 from trainsync.core.jobs import JobQueue
 from trainsync.core.logging import get_logger, job_log_context
 from trainsync.core.settings import Settings
+from trainsync.modules.proposals.nutrition.review import run_target_review
 from trainsync.modules.proposals.review import ProgramMovedError, reviews_due, run_review
 from trainsync.modules.training.routes.workout_common import queue_routine_push
 
@@ -84,19 +86,55 @@ review_program_job = func(
 )
 
 
+async def review_nutrition(ctx: dict[str, Any], user_id: int, review_date: date) -> str:
+    """Review the user's calorie and protein targets as of `review_date`, the Sunday the cron queued
+    the job for, also after midnight. Job id `nutrition-review:{user_id}`.
+
+    Outcome: proposed (targets wait for the user) / nothing (nothing to ask; the line does not say
+    why, since it can be an age or a weight) / insufficient_data (no estimate of what they burn) /
+    already_reviewed (there is a nutrition proposal of this Sunday) / no_goal (no active weight
+    goal) / no_profile / no_user (the account was deleted: nothing is written). It never needs
+    another try: it holds the profile from its first read to its write."""
+    deps = proposal_deps(ctx)
+    with job_log_context(ctx, "review_nutrition", user_id=user_id):
+        done = await run_target_review(deps.sessionmaker, user_id, review_date, deps.clock())
+        log.info(
+            "nutrition_review",
+            user_id=user_id,
+            review_date=review_date.isoformat(),
+            outcome=done.outcome,
+            proposal_id=done.proposal_id,
+            changes=done.changes,
+            expired=done.expired,
+        )
+        return done.outcome
+
+
+# No kept result, as above: the next hour's run is the retry of one that failed.
+review_nutrition_job = func(review_nutrition, name="review_nutrition", keep_result=0)
+
+
 async def schedule_program_reviews(ctx: dict[str, Any]) -> int:
-    """Hourly at minute 37: queue the review of every user whose local time is Sunday 20:00 or
-    later, each with that Sunday, as a job of its own, so a slow or failing one holds up no other.
-    Each user has four such runs in an evening. Answers how many jobs were queued; a user whose
-    review is still queued or running counts as none."""
+    """Hourly at minute 37: queue the reviews of every user whose local time is Sunday 20:00 or
+    later, each with that Sunday: of their program, of their targets, or both, each as a job of its
+    own, so a slow or failing one holds up no other. Each user has four such runs in an evening.
+    Answers how many jobs were queued; a review that is still queued or running counts as none."""
     deps = proposal_deps(ctx)
     with job_log_context(ctx, "schedule_program_reviews"):
         now = deps.clock()
-        queued = 0
-        for user_id, sunday in await reviews_due(deps.sessionmaker, now):
-            queued += await deps.queue.enqueue_program_review(user_id, sunday)
-        log.info("program_reviews_scheduled", hour=now.astimezone(UTC).hour, users=queued)
-        return queued
+        programs = targets = 0
+        for who in await reviews_due(deps.sessionmaker, now):
+            if who.program:
+                programs += await deps.queue.enqueue_program_review(who.user_id, who.sunday)
+            if who.targets:
+                targets += await deps.queue.enqueue_nutrition_review(who.user_id, who.sunday)
+        log.info(
+            "program_reviews_scheduled",
+            hour=now.astimezone(UTC).hour,
+            users=programs,
+            nutrition_users=targets,
+        )
+        return programs + targets
 
 
 # Minute 37 is no multiple of five and none of the Hevy crons' 23, 41 and 53.

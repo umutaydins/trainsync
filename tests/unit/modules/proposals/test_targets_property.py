@@ -229,6 +229,6 @@ async def test_a_proposal_is_not_stale_as_it_is_made(people: list[TargetReview])
         )
         goal = review.goal
         as_set = Goal(id=goal.id, target=goal.target_kg, target_date=goal.target_date)
-        assert not is_stale(row, profile, as_set), review
+        assert not is_stale(row, profile, as_set, review.review_date), review
         made += 1
     assert made > 6000

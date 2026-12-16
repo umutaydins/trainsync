@@ -1,9 +1,9 @@
-"""Whether a proposal of calorie and protein targets still stands, or what it was computed from has
-changed since (P9.6, ADR 0046). An approval asks it under its locks (`proposals/approval.py`), and
-the answers of `/v1/proposals` show it as `stale`.
+"""Whether a proposal of calorie and protein targets still stands, or is too old, or what it was
+computed from has changed since (P9.6, ADR 0046). An approval asks it under its locks
+(`proposals/approval.py`), and the answers of `/v1/proposals` show it as `stale`.
 """
 
-from datetime import date
+from datetime import date, timedelta
 
 from trainsync.modules.nutrition.energy import age_on, bmr_mifflin_st_jeor
 from trainsync.modules.nutrition.models import NutritionProfile, Sex
@@ -17,17 +17,26 @@ from trainsync.modules.proposals.nutrition.changes import (
 from trainsync.modules.proposals.nutrition.targets import MAYBE_UNDER_18, protein_weight
 from trainsync.modules.stats.models import Goal
 
+# After its Sunday. The next Sunday's review expires what still waits; where none ran, the day after
+# it is the end.
+TOO_OLD = timedelta(days=8)
 
-def is_stale(proposal: Proposal, profile: NutritionProfile | None, goal: Goal | None) -> bool:
-    """`profile` and `goal` are the user's nutrition profile and active weight goal as they are now.
 
-    A proposal is stale as a whole: when the user could get none any more, for lack of a profile or
-    a weight goal or because they may be under 18; when a target it replaces is another one by now;
-    or when the goal or the profile would give a reason other numbers. Weights and the food log are
-    no part of this: they move every day, and the next review reads them.
+def is_stale(
+    proposal: Proposal, profile: NutritionProfile | None, goal: Goal | None, today: date
+) -> bool:
+    """`profile` and `goal` are the user's nutrition profile and active weight goal as they are now,
+    `today` is the day in their time zone.
+
+    A proposal is stale as a whole: eight days after its Sunday; when the user could get none any
+    more, for lack of a profile or a weight goal or because they may be under 18; when a target it
+    replaces is another one by now; or when the goal or the profile would give a reason other
+    numbers. Weights and the food log are no part of this: they move every day, and the next review
+    reads them.
     """
     if (
-        profile is None
+        today >= proposal.review_date + TOO_OLD
+        or profile is None
         or goal is None
         # The age of the review's year, here and for the BMR: else one that waits over New Year
         # would change by itself.

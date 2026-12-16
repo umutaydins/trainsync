@@ -1,8 +1,9 @@
-"""One weekly review of one user's active program, and who is due for one (P9.5, ADR 0045).
+"""One weekly review of one user's active program (P9.5, ADR 0045), and who is due for that one or
+for the one of their calorie and protein targets (`nutrition/review.py`, ADR 0046).
 
 A review is of a local Sunday of the user's, from 20:00 on:
 
-1. What still waits from an earlier Sunday expires, whatever its program.
+1. What still waits for a program from an earlier Sunday expires, whatever the program.
 2. The read (`inputs.py`) and the rules, without a lock. A program that has a proposal of this
    Sunday was reviewed, whatever became of that proposal.
 3. One transaction writes what the rules found. Locks: the program row, then proposal rows, then
@@ -19,21 +20,23 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import or_, select
+from sqlalchemy import ColumnElement, and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from trainsync.core.logging import get_logger
 from trainsync.core.settings import Settings
 from trainsync.modules.auth.models import User
 from trainsync.modules.auth.repository import UserRepository
+from trainsync.modules.nutrition.models import NutritionProfile
 from trainsync.modules.proposals.apply import apply
 from trainsync.modules.proposals.build import build
 from trainsync.modules.proposals.changes import version_reason
 from trainsync.modules.proposals.inputs import read_review
-from trainsync.modules.proposals.models import Proposal, ProposalStatus
+from trainsync.modules.proposals.models import Proposal, ProposalKind, ProposalStatus
 from trainsync.modules.proposals.repository import ProposalRepository
 from trainsync.modules.proposals.rules import evaluate
 from trainsync.modules.proposals.rules.values import Firing, Review
+from trainsync.modules.stats.models import Goal, GoalKind
 from trainsync.modules.training.models import ChangeSource, Program
 from trainsync.modules.training.program_snapshot import ProgramSnapshot
 from trainsync.modules.training.repository import ProgramRepository
@@ -70,7 +73,7 @@ class Reviewed:
     pending_changes: int = 0
     applied_changes: int = 0
     applied_version: int | None = None
-    expired: int = 0  # proposals of earlier Sundays
+    expired: int = 0  # program proposals of earlier Sundays
 
 
 def due(now: datetime, zone: ZoneInfo) -> date | None:
@@ -79,27 +82,51 @@ def due(now: datetime, zone: ZoneInfo) -> date | None:
     return local.date() if local.weekday() == SUNDAY and local.time() >= REVIEW_TIME else None
 
 
-async def reviews_due(sessionmaker: Sessionmaker, now: datetime) -> list[tuple[int, date]]:
-    """The users who are due now, each with their Sunday: those with an active program, and those
-    with a proposal that waits, which has to expire also without one."""
-    active = select(Program.user_id).where(Program.active)
-    waiting = select(Proposal.user_id).where(Proposal.status == ProposalStatus.PENDING.value)
+@dataclass(frozen=True, slots=True)
+class ReviewsDue:
+    """Which reviews of this Sunday a user is due for; at least one."""
+
+    user_id: int
+    sunday: date
+    program: bool
+    targets: bool
+
+
+def _waits(kind: ProposalKind) -> ColumnElement[bool]:
+    """The user has a proposal of this kind that waits: it has to expire, whatever else they have
+    by now."""
+    pending = Proposal.status == ProposalStatus.PENDING.value
+    return User.id.in_(select(Proposal.user_id).where(Proposal.kind == kind.value, pending))
+
+
+async def reviews_due(sessionmaker: Sessionmaker, now: datetime) -> list[ReviewsDue]:
+    """The users who are due now, each with their Sunday: for a review of the program with an active
+    one, for a review of the targets with a nutrition profile and an active weight goal, and for
+    either with a proposal of its kind that waits."""
+    weight_goal = select(Goal.user_id).where(Goal.active, Goal.kind == GoalKind.WEIGHT.value)
+    program = or_(
+        User.id.in_(select(Program.user_id).where(Program.active)), _waits(ProposalKind.PROGRAM)
+    )
+    targets = or_(
+        and_(User.id.in_(select(NutritionProfile.user_id)), User.id.in_(weight_goal)),
+        _waits(ProposalKind.NUTRITION),
+    )
     stmt = (
-        select(User.id, User.timezone)
-        .where(User.deleted_at.is_(None), or_(User.id.in_(active), User.id.in_(waiting)))
+        select(User.id, User.timezone, program, targets)
+        .where(User.deleted_at.is_(None), or_(program, targets))
         .order_by(User.id)
     )
     async with sessionmaker() as session:
         users = (await session.execute(stmt)).all()
     found = []
-    for user_id, timezone in users:
+    for user_id, timezone, of_program, of_targets in users:
         try:
             sunday = due(now, ZoneInfo(timezone))
         except (ZoneInfoNotFoundError, ValueError):  # every write path refuses such a zone
             log.warning("program_review_zone_unknown", user_id=user_id)
             continue
         if sunday is not None:
-            found.append((user_id, sunday))
+            found.append(ReviewsDue(user_id, sunday, of_program, of_targets))
     return found
 
 
@@ -112,7 +139,8 @@ async def run_review(
         user = await UserRepository(session).by_id(user_id)
         if user is None:  # the account was deleted after the cron queued the job
             return Reviewed(NO_USER)
-        expired = await ProposalRepository(session, user_id).expire(review_date, now)
+        proposals = ProposalRepository(session, user_id)
+        expired = await proposals.expire(ProposalKind.PROGRAM, review_date, now)
     zone = ZoneInfo(user.timezone)
     return replace(
         await _review(sessionmaker, settings, user_id, review_date, zone, now), expired=expired

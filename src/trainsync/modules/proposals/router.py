@@ -4,7 +4,9 @@ Another user's proposal answers as one that does not exist (ADR 0035).
 """
 
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Annotated
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Body, Path, Query
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,6 +15,7 @@ from trainsync.core.deps import ClockDep, JobQueueDep, SessionmakerDep, Settings
 from trainsync.core.errors import UNAUTHORIZED, error
 from trainsync.core.logging import get_logger
 from trainsync.modules.auth.dependencies import CurrentUser
+from trainsync.modules.auth.service import Principal
 from trainsync.modules.nutrition.repository import NutritionRepository
 from trainsync.modules.proposals.approval import (
     DECIDED,
@@ -35,6 +38,7 @@ from trainsync.modules.proposals.schemas import (
     RejectIn,
     exercises_named,
 )
+from trainsync.modules.stats.periods import local_today
 from trainsync.modules.training.repository import ExerciseRepository, ProgramRepository
 from trainsync.modules.training.routes.workout_common import queue_routine_push
 from trainsync.modules.training.schemas import ExerciseOut
@@ -52,8 +56,9 @@ ProposalId = Annotated[int, Path(examples=[12])]
 
 
 async def _answers(
-    session: AsyncSession, user_id: int, rows: Sequence[Proposal]
+    session: AsyncSession, principal: Principal, rows: Sequence[Proposal], now: datetime
 ) -> list[ProposalOut]:
+    user_id = principal.user_id
     ids = sorted({i for row in rows for i in exercises_named(row)})
     known = await ExerciseRepository(session, user_id).by_ids(ids)
     exercises = {i: ExerciseOut.from_row(row) for i, row in known.items()}
@@ -61,10 +66,11 @@ async def _answers(
     versions = {program.id: program.current_version for program in programs}
     profile = await NutritionRepository(session, user_id).profile()
     goal = await active_weight_goal(session, user_id)
+    today = local_today(now, ZoneInfo(principal.timezone))
 
     def stale(row: Proposal) -> bool:
         if row.program_id is None:
-            return is_stale(row, profile, goal)
+            return is_stale(row, profile, goal, today)
         return versions.get(row.program_id) != row.base_version
 
     return [
@@ -102,6 +108,7 @@ def _log_decided(user_id: int, answer: ProposalOut) -> None:
 async def list_proposals(
     principal: CurrentUser,
     sessionmaker: SessionmakerDep,
+    clock: ClockDep,
     status_is: Annotated[
         ProposalStatus | None,
         Query(alias="status", description="Only these; omitted: all", examples=["pending"]),
@@ -123,7 +130,7 @@ async def list_proposals(
         rows, next_before = await ProposalRepository(session, principal.user_id).page(
             limit, before, status=status_is, program_id=program_id
         )
-        items = await _answers(session, principal.user_id, rows)
+        items = await _answers(session, principal, rows, clock())
     return ProposalPage(items=items, next_before=next_before)
 
 
@@ -134,13 +141,16 @@ async def list_proposals(
     responses={404: NOT_FOUND},
 )
 async def get_proposal(
-    principal: CurrentUser, sessionmaker: SessionmakerDep, proposal_id: ProposalId
+    principal: CurrentUser,
+    sessionmaker: SessionmakerDep,
+    clock: ClockDep,
+    proposal_id: ProposalId,
 ) -> ProposalOut:
     async with sessionmaker() as session:
         row = await ProposalRepository(session, principal.user_id).get(proposal_id)
         if row is None:
             raise not_found()
-        (answer,) = await _answers(session, principal.user_id, [row])
+        (answer,) = await _answers(session, principal, [row], clock())
     return answer
 
 
@@ -183,9 +193,10 @@ async def approve_proposal(
     proposal_id: ProposalId,
     body: ApproveIn,
 ) -> ProposalOut:
+    now = clock()
     async with sessionmaker.begin() as session:
-        approved = await approve(session, principal.user_id, proposal_id, body.changes, clock())
-        (answer,) = await _answers(session, principal.user_id, [approved.proposal])
+        approved = await approve(session, principal.user_id, proposal_id, body.changes, now)
+        (answer,) = await _answers(session, principal, [approved.proposal], now)
     _log_decided(principal.user_id, answer)
     # After the commit: a new version of the active program changes its routines (P9.17).
     if approved.active:
@@ -214,8 +225,9 @@ async def reject_proposal(
     ] = None,
 ) -> ProposalOut:
     note = None if body is None else body.note
+    now = clock()
     async with sessionmaker.begin() as session:
-        row = await reject(session, principal.user_id, proposal_id, note, clock())
-        (answer,) = await _answers(session, principal.user_id, [row])
+        row = await reject(session, principal.user_id, proposal_id, note, now)
+        (answer,) = await _answers(session, principal, [row], now)
     _log_decided(principal.user_id, answer)
     return answer

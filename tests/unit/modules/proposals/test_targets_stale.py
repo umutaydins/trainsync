@@ -6,7 +6,7 @@ a latest weight of 81.30. The BMR of the reason is the one of 81.30 in the year 
 goal of 75 kg has a date.
 """
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -81,6 +81,13 @@ def _goal(**changed: Any) -> Goal:
 CALORIES, GRAMS = (KCAL, ENERGY_REASON), (PROTEIN, PROTEIN_REASON)
 
 
+def _stale(
+    proposal: Proposal, profile: NutritionProfile | None, goal: Goal | None, after: int = 1
+) -> bool:
+    """On the day after its Sunday, or so many days after it."""
+    return is_stale(proposal, profile, goal, proposal.review_date + timedelta(after))
+
+
 @pytest.mark.parametrize(
     ("profile", "goal", "calories", "protein"),
     [
@@ -114,10 +121,10 @@ def test_what_makes_a_proposal_stale(
     """Without a profile or a weight goal the user could get no proposal any more, so neither
     change stands (A39). Else each of the two goes by its own reason, and one that is stale makes
     the whole proposal stale, in either order."""
-    assert is_stale(_proposal(CALORIES), profile, goal) is calories
-    assert is_stale(_proposal(GRAMS), profile, goal) is protein
-    assert is_stale(_proposal(CALORIES, GRAMS), profile, goal) is (calories or protein)
-    assert is_stale(_proposal(GRAMS, CALORIES), profile, goal) is (calories or protein)
+    assert _stale(_proposal(CALORIES), profile, goal) is calories
+    assert _stale(_proposal(GRAMS), profile, goal) is protein
+    assert _stale(_proposal(CALORIES, GRAMS), profile, goal) is (calories or protein)
+    assert _stale(_proposal(GRAMS, CALORIES), profile, goal) is (calories or protein)
 
 
 @pytest.mark.parametrize(
@@ -133,13 +140,28 @@ def test_a_height_that_moves_the_protein_s_weight(height: str, stale: bool) -> N
     """104 kg at 180 cm counts 97.2 kg (A19)."""
     counted = {**PROTEIN_REASON, "trend_kg": 104.0, "weight_kg": 97.2, "low_g": 155.5}
     proposal = _proposal(({**PROTEIN, "after": 160}, {**counted, "high_g": 213.8}))
-    assert is_stale(proposal, _profile(height_cm=D(height)), _goal()) is stale
+    assert _stale(proposal, _profile(height_cm=D(height)), _goal()) is stale
+
+
+@pytest.mark.parametrize(
+    ("after", "stale"),
+    [
+        pytest.param(0, False, id="its Sunday"),
+        pytest.param(7, False, id="the next Sunday, whose review expires it"),
+        pytest.param(8, True, id="the Monday after that"),
+        pytest.param(36, True, id="five weeks on"),
+    ],
+)
+def test_nothing_stands_from_the_eighth_day_on(after: int, stale: bool) -> None:
+    """Also where no review ran since (A38). Nothing else changed; the protein alone included."""
+    for changes in ((CALORIES,), (GRAMS,), (CALORIES, GRAMS)):
+        assert _stale(_proposal(*changes), _profile(), _goal(), after) is stale
 
 
 def test_a_goal_without_a_date_is_the_same_goal() -> None:
     proposal = _proposal((KCAL, {**ENERGY_REASON, "goal_date": None}))
-    assert not is_stale(proposal, _profile(), _goal(target_date=None))
-    assert is_stale(proposal, _profile(), _goal())
+    assert not _stale(proposal, _profile(), _goal(target_date=None))
+    assert _stale(proposal, _profile(), _goal())
 
 
 @pytest.mark.parametrize(
@@ -149,6 +171,8 @@ def test_a_goal_without_a_date_is_the_same_goal() -> None:
         pytest.param(2008, 1853.0, date(2026, 12, 13), True, id="18 in that year, so maybe 17"),
         pytest.param(2007, 1848.0, date(2026, 12, 13), False, id="19 in that year"),
         pytest.param(2008, 1848.0, date(2027, 1, 3), False, id="19 in the year after"),
+        # Answered on the 2nd of January, when he is 19 by the year.
+        pytest.param(2008, 1853.0, date(2026, 12, 27), True, id="18 in the review's year"),
     ],
 )
 def test_nothing_stands_for_a_user_who_may_be_under_18(
@@ -158,12 +182,12 @@ def test_nothing_stands_for_a_user_who_may_be_under_18(
     reason is the one of the new year here, so that the age alone decides."""
     profile = _profile(birth_year=birth_year)
     calories = (KCAL, {**ENERGY_REASON, "bmr_kcal": bmr})
-    assert is_stale(_proposal(calories, sunday=sunday), profile, _goal()) is stale
-    assert is_stale(_proposal(GRAMS, sunday=sunday), profile, _goal()) is stale
+    assert _stale(_proposal(calories, sunday=sunday), profile, _goal(), after=6) is stale
+    assert _stale(_proposal(GRAMS, sunday=sunday), profile, _goal(), after=6) is stale
 
 
 def test_the_age_is_the_one_of_the_review_s_year() -> None:
-    """The review of 27 December 2020, approved whenever: 813 + 1125 - 5 x 29 + 5 = 1798 (B4)."""
+    """The review of 27 December 2020, approved in January: 813 + 1125 - 5 x 29 + 5 = 1798 (B4)."""
     reason = {**ENERGY_REASON, "bmr_kcal": 1798.0}
     proposal = _proposal((KCAL, reason), sunday=date(2020, 12, 27))
-    assert not is_stale(proposal, _profile(), _goal())
+    assert not _stale(proposal, _profile(), _goal(), after=7)

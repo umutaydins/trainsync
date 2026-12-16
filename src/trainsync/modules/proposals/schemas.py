@@ -253,7 +253,8 @@ class ProposalOut(BaseModel):
     stale: bool = Field(
         description="Pending, but what it was computed from has changed since, so it can only be "
         "rejected: the program; for `nutrition` a target it replaces, the weight goal, or the data "
-        "of the nutrition profile that its reasons rest on"
+        "of the nutrition profile that its reasons rest on; also, for `nutrition`, once eight days "
+        "have passed since `review_date`"
     )
     changes: list[ProposedChangeOut] = Field(
         description="What it changes: in the order of a program's diff (ADR 0043), or the calories "

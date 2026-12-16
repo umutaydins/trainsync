@@ -6499,7 +6499,7 @@ export interface components {
             source: components["schemas"]["ProposalSource"];
             /**
              * Stale
-             * @description Pending, but what it was computed from has changed since, so it can only be rejected: the program; for `nutrition` a target it replaces, the weight goal, or the data of the nutrition profile that its reasons rest on
+             * @description Pending, but what it was computed from has changed since, so it can only be rejected: the program; for `nutrition` a target it replaces, the weight goal, or the data of the nutrition profile that its reasons rest on; also, for `nutrition`, once eight days have passed since `review_date`
              */
             stale: boolean;
             /** @description `pending`; `approved` or `rejected` by you; `expired`: still pending when a later week was reviewed; `applied`: minor changes applied without asking (`auto_apply_minor`) */
