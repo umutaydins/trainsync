@@ -191,7 +191,9 @@ class ProposalOut(BaseModel):
         default=None, description="When it left `pending`; null while it is"
     )
     applied_version: int | None = Field(
-        default=None, description="The program's version its approval wrote"
+        default=None,
+        description="The program's version that its approval wrote, or the review itself when it "
+        "applied the changes; null while nothing is applied",
     )
     note: str | None = Field(default=None, description="Your note on a rejection")
     stale: bool = Field(

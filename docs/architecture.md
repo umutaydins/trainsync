@@ -9,7 +9,9 @@ deployment serves several invite-only accounts, each with its own data, Strava a
 Telegram chat and settings (ADR 0034–0037), and progress statistics compare each user's
 periods with the ones before, in their own time zone (ADR 0038). Since Phase 9 each user can
 also connect their own Hevy account: their Hevy workouts and body measurements come in, and their
-active program can go back to Hevy as routines (ADR 0040).
+active program can go back to Hevy as routines (ADR 0040). Once a week fixed rules review each
+user's active program and propose changes with their reasons, which the user approves or rejects
+(ADR 0045).
 
 ## Components
 
@@ -35,6 +37,8 @@ active program can go back to Hevy as routines (ADR 0040).
   (template sync, first import and incremental sync, the webhook's workout, body read, routine
   push, re-projection, Strava match, disconnect; flows 1b to 1g). While `HEVY_ENABLED` is off
   only the three that call nothing at Hevy run: the re-projection, the match and the disconnect.
+  Since P9.5 also the weekly review of each user's active program, on their Sunday evening (flow
+  7g); it calls no provider.
 - **Strava client**: the only place that talks to Strava. Owns auth headers, token refresh,
   retries, rate-limit accounting and the circuit breaker.
 - **Bot process** (`python -m trainsync.entrypoints.bot`, Phase 5): Telegram long polling, deterministic
@@ -92,7 +96,8 @@ flowchart TB
   end
   subgraph modules["modules/ — one package per domain"]
     notifications --> chat
-    chat --> stats
+    chat --> proposals
+    proposals --> stats
     stats --> users & admin
     users & admin --> coach & checkin & nutrition & sync & hevy
     coach & checkin & nutrition --> training
@@ -135,13 +140,14 @@ flowchart TB
 | `modules/body/` | body measurements per user (P9.1, ADR 0042, flow 7f): `body_measurements` (`models.py`), the sample key, the day key and the Hevy key per date (`keys.py`), a kind's value per local day with the rank by source (`daily.py`, `SOURCE_RANK`, `hevy` last since P9.16), the trend weight (`trend.py`) and derived lean mass (`lean_mass.py`), both pure, `BodyMeasurementRepository` (with `replace_hevy_days` and `delete_source` for the Hevy body read and disconnect, P9.16), `/v1/body`. A layer of its own between `training` and `activities`: every module that reads or writes a weight sits above it | `core`, `auth` (`CurrentUser`) |
 | `modules/sync/` | backfill, incremental, webhook intake/processing/retry, deauthorization, `/v1/sync/status`; since P9.15 the dispatch of an event of another source to the handler the worker injects (`SourceHandler`, flow 1e), and the callback after an upsert of a strength activity that queues `hevy_match_activities` by name | `activities`, `strava` |
 | `modules/hevy/` | the Hevy connection per user (ADR 0040): connection and encrypted key, `/v1/me/hevy`, the `hevy_disconnect` job, `HevyAccess` (the one way a job calls Hevy for a user) (P9.12); the exercise links (`/v1/me/hevy/exercises`), the committed map of Hevy's built-in templates (`builtin_map.json`), the muscle and equipment tables (`mapping.py`), the `hevy_sync_templates` job and its daily cron, `template_for` and `resolve` (P9.13); the workout import (P9.14, flow 1d): `hevy_workouts` (`workout_repository.py`), the pure projection of a Hevy workout (`projection.py`), the apply of one event and of one read of the events feed (`apply.py`, with `apply_updated` for P9.15), the re-projection and its `hevy_reproject` job (`reproject.py`), the first import and its `hevy_backfill` job (`backfill.py`), the incremental sync, its `hevy_sync` job and the `schedule_hevy_sync` cron (`incremental.py`); the webhook (P9.15, flow 1e): the secret (`webhook_secret.py`, `POST` and `DELETE /v1/me/hevy/webhook-secret`), the intake `POST /webhooks/hevy` (`webhook_router.py`), the processing of a Hevy event (`webhook.py`, the handler the worker injects into `sync`), which new workouts get a summary (`summary.py`), the Strava match and its `hevy_match_activities` job (`match.py`); the body measurement read (P9.16, flow 1f): the read, the values per date and kind and the write (`body.py`), the `hevy_sync_body` job and its daily `schedule_hevy_body` cron (`tasks.py`); the routine push (P9.17, flow 1g): `PATCH /v1/me/hevy`, the mapping `hevy_routines` (`routine_repository.py`), a program day as a routine and its hash (`routines.py`, pure), Hevy's per-account limits as sliding logs (`pacing.py`, pure), the reverse muscle and equipment tables (`mapping.py`), the run, its settling of a create and `queue_push` (`routine_push.py`), the `hevy_push_routines` job and its daily `schedule_hevy_routines` cron (`tasks.py`), and the back-link of a workout from a pushed routine (`apply.link_day`) | `auth`, `core`, `integrations`; by its layer `training` (exercises: `ExerciseRepository.ensure_custom`; workouts and sets: `WorkoutRepository`; programs, the planned exercises with their suggestions and the progression's rules: `ProgramRepository`, `workout_detail`, `progression`, P9.17), `body` (`BodyMeasurementRepository`, P9.16), `activities`, `strava`; never `sync`, only its table `webhook_events` (P9.15) |
-| `modules/training/` | exercises, programs, workouts, sets, generator, progression, plates, `/v1/training` (its body-metric routes write and read through `body`); program versions (P9.4, ADR 0043, flow 7b): `program_versions` (`models.py`), a program's content as one value (`program_snapshot.py`, pure, format 1), the typed diff of two contents (`program_diff.py`, pure), the one versioned write `ProgramRepository.change` (`repository/programs.py`), `/versions`, `/diff` and `/revert` (`routes/program_versions.py`, `program_version_schemas.py`); the routine push's triggers by job name after an activation, a new version of the active program and a finished workout (`queue_routine_push` in `routes/workout_common.py`), and `ProgramRepository.hold_shared` for every writer of a user's Hevy workouts (P9.17, flow 1g) | `body`, `activities` |
+| `modules/training/` | exercises, programs, workouts, sets, generator, progression, plates, `/v1/training` (its body-metric routes write and read through `body`); program versions (P9.4, ADR 0043, flow 7b): `program_versions` (`models.py`), a program's content as one value (`program_snapshot.py`, pure, format 1), the typed diff of two contents (`program_diff.py`, pure), the one versioned write `ProgramRepository.change` (`repository/programs.py`), `/versions`, `/diff` and `/revert` (`routes/program_versions.py`, `program_version_schemas.py`); the routine push's triggers by job name after an activation, a new version of the active program and a finished workout (`queue_routine_push` in `routes/workout_common.py`), and `ProgramRepository.hold_shared` for every writer of a user's Hevy workouts (P9.17, flow 1g); the start weight a proposal set as the next session's weight, once (`engine_weights.py`, pure, read in `workout_detail.planned_exercises`; P9.5, flow 7b) | `body`, `activities` |
 | `modules/checkin/` | daily check-ins, streaks, `/v1/checkins` | `training`, `body` |
 | `modules/nutrition/` | foods, logs, energy balance, free sugar, `/v1/nutrition` | `training`, `body`, `activities` |
 | `modules/coach/` | voice, intensity, guardrails, savage lines, schedule, message packs (`packs/`) | `training` |
 | `modules/users/` | `/v1/me`: profile, password, sessions, per-user settings (`user_settings`), export, deletion and the `purge_user` job | every module below it |
 | `modules/admin/` | owner-only `/v1/admin`: invites, account list, reset links | every module below it |
 | `modules/stats/` | `/v1/stats`: weekly totals and progress statistics (periods, endurance, strength, adherence, consistency, food, body, series, heatmap, PRs), the versioned cache and `user_data_versions` (ADR 0038); goals (P9.1, ADR 0042, flow 7f): the `goals` table, `/v1/goals` (`goal_router.py`, `goals.py`), a goal's series (`goal_series.py`) and its projection (`projection.py`, pure) | every module below it (reads check-ins, nutrition rules, user settings, body measurements) |
+| `modules/proposals/` | proposed program changes (P9.5, ADR 0045, flow 7g): the `proposals` table (`models.py`), the typed changes and reasons it holds (`changes.py`), `/v1/proposals` (`router.py`, `schemas.py`), an approval and a rejection (`approval.py`), a list of changes applied to a content (`apply.py`, pure, the other direction of `program_diff.py`), what counts as minor (`minor.py`); the weekly review: who is due and the run (`review.py`), its one read (`inputs.py`), the eight rules (`rules/`, pure), their firings as one list of changes (`build.py`, pure), the `review_program` job and the hourly `schedule_program_reviews` cron (`tasks.py`). A layer of its own between `chat` and `stats`: it reads check-ins, goals, the trend weight and the training, and writes programs through `ProgramRepository.change` | every module below it (training, check-in adherence, goals, trend weight, user settings) |
 | `modules/chat/` | the Telegram conversation over the read API: command features, parsing, formatting, assistant loop (daily limit per user), chat links (`telegram_chats`), `/v1/me/telegram` and the service-key-only `/v1/telegram/chats` | every module below it |
 | `modules/notifications/` | worker senders: new activity, the Hevy workout summary (`hevy_summary.py`, P9.15), check-in, coach, progress digests, stack alerts | everything below it |
 | `entrypoints/` | `api/app.py`, `worker/settings.py`, `bot/main.py`, `demo/`, `cli/` (owner tools: `invite`, `owner`) | everything |
@@ -238,7 +244,7 @@ Accounts (Phase 8, ADR 0034, ADR 0036):
 | `sessions` | `id`, `user_id`, `token_hash` (SHA-256, unique), `user_agent`, `created_at`, `last_seen_at`, `expires_at`, `revoked_at` | expiry slides by `SESSION_TTL_DAYS` on use, capped at `SESSION_MAX_AGE_DAYS` from `created_at` |
 | `invites` | `id`, `code_hash` (unique), `note`, `created_by`, `created_at`, `expires_at`, `used_at`, `used_by`, `revoked_at` | single use, `INVITE_TTL_DAYS` |
 | `password_resets` | `id`, `user_id`, `token_hash` (unique), `created_at`, `expires_at`, `used_at` | owner-generated links, `RESET_TTL_MINUTES` |
-| `user_settings` | `user_id` (PK), `tone`, `intensity`, `profanity`, `lang`, `checkin_enabled`, `checkin_time`, `checkin_reminder_minutes`, `quiet_hours`, `workout_reminder_time`, `sugar_limit_g`, `country`, `stats_digest_enabled`, `updated_at` | NULL = the environment default (`BOT_TONE`, `CHECKIN_TIME`, `STATS_DIGEST_ENABLED`, …); `country` picks the emergency number; replaces `chat_settings` |
+| `user_settings` | `user_id` (PK), `tone`, `intensity`, `profanity`, `lang`, `checkin_enabled`, `checkin_time`, `checkin_reminder_minutes`, `quiet_hours`, `workout_reminder_time`, `sugar_limit_g`, `country`, `stats_digest_enabled`, `auto_apply_minor` (migration 0028, P9.5), `updated_at` | NULL = the environment default (`BOT_TONE`, `CHECKIN_TIME`, `STATS_DIGEST_ENABLED`, `AUTO_APPLY_MINOR`, …); `country` picks the emergency number; `auto_apply_minor` lets the weekly review apply minor changes without asking (flow 7g); replaces `chat_settings` |
 | `user_data_versions` | `user_id` (PK, FK cascade), `version` (bigint) | one row per user, created by a trigger on `users`; bumped by the `bump_user_data_version` row trigger on every table in `stats/models.py` `VERSIONED_TABLES` (activities, training, food, check-ins: migration 0018; body measurements and goals: migration 0024); the statistics cache key (ADR 0038) |
 | `telegram_chats` | `chat_id` (PK), `user_id` (unique), `linked_at` | one chat per user; `/link CODE` writes it, the code itself lives in Redis |
 
@@ -274,8 +280,8 @@ Training (Phase 6, per user since Phase 8, no `athlete_id`; every table below ha
 | `exercises` | `id`, `user_id` (NULL = built-in), `slug` (unique among built-ins, and per user), `name`, `primary_muscle`, `secondary_muscles` (text[]), `equipment`, `movement_pattern` (nullable), `is_custom`, `created_at` | ~70 built-in rows seeded by migration 0005 from `training/seed_exercises.json`; `movement_pattern` feeds the program generator |
 | `programs` | `id`, `name`, `goal` (strength / hypertrophy / general), `days_per_week`, `weeks`, `active`, `created_at`, `current_version` (migration 0026) | partial unique index: at most one active program per user. `current_version` is the latest version's number (at least 1, check) and the counter a writer raises under this row's lock (flow 7b); it has no default, so a program is inserted only by `ProgramRepository.add`, which writes its version 1 with it |
 | `program_days` | `id`, `program_id` (FK cascade), `day_index`, `name`, `weekday` (0–6, nullable), `start_time` (nullable); unique (`program_id`, `day_index`) | `weekday`/`start_time` drive the coach's reminders; null = default spread and `WORKOUT_REMINDER_TIME` (ADR 0030) |
-| `program_exercises` | `id`, `program_day_id` (FK cascade), `exercise_id`, `position`, `sets`, `rep_min`, `rep_max`, `rest_seconds`, `start_weight_kg`, `progression` | |
-| `program_versions` | `id`, `user_id`, `program_id` (FK cascade), `version` (unique with `program_id`), `snapshot` (jsonb), `change_source` (user / engine / llm), `reason` (nullable), `restored_version` (nullable), `created_at`; index (`user_id`, `program_id`) | P9.4, ADR 0043, migration 0026: one row per change of a program's content, never changed once written; it goes with its program or its account. `snapshot` is the whole content after the change, format 1 (`training/program_snapshot.py`): name, goal, weeks and the days in place order, each with its weekday, start time and planned exercises in position order; no id and no `active`. Checks: `version` at least 1, `restored_version` (set by a revert, the number it restored) at least 1 and below `version`, `reason` at most 500 characters, `snapshot` a JSON object of at most 64 KiB. Version 1 is written with the program (`ProgramRepository.add`: `POST /programs`, the demo seed), and by migration 0026 for every program that existed before it, of its content then, dated by the migration; both as `user` without a reason. Every later version comes from `ProgramRepository.change`. Not in `VERSIONED_TABLES` (the statistics do not read it); exported with the user's data. Every version is `user` until P9.5 (`engine`) and P9.7 (`llm`) write theirs |
+| `program_exercises` | `id`, `program_day_id` (FK cascade), `exercise_id`, `position`, `sets`, `rep_min`, `rep_max`, `rest_seconds`, `start_weight_kg`, `progression` | `start_weight_kg` is the weight of the first session; one that an approved or applied proposal changed is also the next session's, once (P9.5, flow 7b, "Planning") |
+| `program_versions` | `id`, `user_id`, `program_id` (FK cascade), `version` (unique with `program_id`), `snapshot` (jsonb), `change_source` (user / engine / llm), `reason` (nullable), `restored_version` (nullable), `created_at`; index (`user_id`, `program_id`) | P9.4, ADR 0043, migration 0026: one row per change of a program's content, never changed once written; it goes with its program or its account. `snapshot` is the whole content after the change, format 1 (`training/program_snapshot.py`): name, goal, weeks and the days in place order, each with its weekday, start time and planned exercises in position order; no id and no `active`. Checks: `version` at least 1, `restored_version` (set by a revert, the number it restored) at least 1 and below `version`, `reason` at most 500 characters, `snapshot` a JSON object of at most 64 KiB. Version 1 is written with the program (`ProgramRepository.add`: `POST /programs`, the demo seed), and by migration 0026 for every program that existed before it, of its content then, dated by the migration; both as `user` without a reason. Every later version comes from `ProgramRepository.change`. Not in `VERSIONED_TABLES` (the statistics do not read it); exported with the user's data. `user`: the user created, edited or reverted the program. `engine` (P9.5): a proposal the user approved, or minor changes the weekly review applied; its `reason` is the ids of the rules, such as `deload, stalled_lift` (flow 7g). Nothing writes `llm` yet (P9.7) |
 | `workouts` | `id`, `client_id` (uuid, unique per user), `program_day_id` (nullable, set null), `program_version_id` (nullable, FK `program_versions` set null, partial index; migration 0026), `started_at`, `ended_at`, `notes`, `strava_activity_id` (link, no FK), `source` (`app` / `hevy`, default `app`; migration 0022) | started with `PUT` by `client_id`: a retried start is one workout (ADR 0017); a start from a program day stores the version of the day's program current at the start (flow 7b), which a repeated start, a later change and a revert never move; a Hevy workout started from a routine of the user's `hevy_routines` gets that day and the version the routine was pushed with, once (P9.17, flow 1g, step 12); a free workout, any other Hevy one and one from before migration 0026 have none, and no answer shows the version yet; a `hevy` workout is imported from Hevy (`hevy_workouts`) and read-only here (ADR 0040). A `hevy` workout's `strava_activity_id` is written by the match (P9.15, flow 1e): its Strava strength twin, no unique index; an app workout's is never written by it. The demo seed writes the links of its own workouts of both sources, and its `hevy` workouts have a program day and version but no `hevy_workouts` row (P9.19). The consistency statistics leave out an activity that any workout of the user links to (flow 7e) |
 | `workout_sets` | `id`, `client_id` (uuid, unique per user), `workout_id` (FK cascade), `exercise_id`, `set_index`, `reps`, `weight_kg` numeric(6,2), `rpe`, `is_warmup`, `completed_at`, `rest_seconds` | upsert on `client_id`: a retried log is one row |
 | `daily_checkins` | `id`, `date` (unique per user, local day), `status` (done / partial / skipped / rest / sick_or_injured), `workout_id` (nullable, set null), `reason_note`, `sleep_hours`, `energy_1_5`, `body_weight_kg`, `created_at`, `updated_at` | upsert on (`user_id`, `date`); a body weight is also written as that date's day entry in `body_measurements` (source `checkin`, in the user's zone), the row `PUT /v1/training/body-metrics/{day}` writes too (P6.9, ADR 0020, ADR 0042) |
@@ -301,6 +307,12 @@ So a Hevy value counts only on a local day without a sample of that kind from an
 any time of that day; on such a day Hevy's value is the day's value. Every
 weight the service shows is such a daily value: `GET /v1/training/body-metrics`, the BMR, the
 statistics' body block and weight series, the trend and goal progress.
+
+Proposals (Phase 9, P9.5, ADR 0045, migration 0028; flow 7g):
+
+| Table | Key columns | Notes |
+|---|---|---|
+| `proposals` | `id`, `user_id`, `kind` (program / nutrition), `program_id` (nullable, FK `programs` cascade), `base_version` (nullable), `source` (rules / llm), `status` (pending / approved / rejected / expired / applied), `payload` (jsonb), `reasons` (jsonb), `review_date`, `applied_version` (nullable), `applied_changes` (integer[], nullable), `note` (nullable), `created_at`, `decided_at` (nullable); indexes (`user_id`, `id`) and (`program_id`, `review_date`); partial unique index `uq_proposals_pending_program`: at most one pending proposal per program | one row per proposal, read, approved and rejected as one list. `payload` is the list of changes, each an entry of the version diff's vocabulary (ADR 0043) with the index of its reason and whether it is minor; `reasons` the rules that fired with the numbers they saw, no sentence (`changes.py`); each a JSON array that is not empty, of at most 128 KiB (checks). `base_version` is the program's version the changes were computed against, `review_date` the local Sunday of the review, `applied_version` the version an approval or the review itself wrote, and `applied_changes` the indexes of the changes that version holds. Checks: a `program` proposal has a program and a version and another kind neither; `decided_at` null exactly while it is pending; `applied_version` and `applied_changes` exactly on an approved or applied one; `note` (1 to 500 characters, the user's words, never logged) only on a rejected one. Both keys are cascades, so the purge needs no deferred key. Not in `VERSIONED_TABLES`; exported with the user's data. Nothing writes `nutrition` (P9.6) or `llm` (P9.7) yet |
 
 Nutrition (Phase 6, P6.4, per user since Phase 8, no `athlete_id`; ADR 0019):
 
@@ -784,7 +796,9 @@ Hevy (its API has no delete). The run is `modules/hevy/routine_push.py`, its job
    (`core/jobs.py`), so many triggers make one push. By `training` after its commit
    (`queue_routine_push` in `training/routes/workout_common.py`; `training` imports nothing of
    `hevy`): an activation, a `PUT` or a revert of the active program whose `change` wrote a
-   version, a finish that finished the workout; nothing while `HEVY_ENABLED` is false, and
+   version, a finish that finished the workout; since P9.5 also by `proposals`, with the same
+   function after its commit: an approval that wrote a version of the active program, and a weekly
+   review that applied minor changes to it (flow 7g); nothing while `HEVY_ENABLED` is false, and
    whether the user's push is on is the job's to decide; a failed enqueue is a `warning`
    `hevy_push_not_queued` with the error's type, and the route answers as before. A program's
    delete queues nothing. By the Hevy side only while the user's push is on (`queue_push`, line
@@ -1016,7 +1030,8 @@ Hevy (B4; the rollback table in `docs/operations.md`, "Rollback").
 - Responses include `last_synced_at`, so the client knows how fresh the data is when Strava is degraded.
 - `GET/PATCH /v1/me/settings`: the user's settings (`user_settings`, null = the environment
   default), written by the dashboard and the bot's `/lang` and `/swear`, read by the bot (cached
-  `BOT_CHAT_CACHE_S`) and the worker at send time (ADR 0031, ADR 0036).
+  `BOT_CHAT_CACHE_S`) and the worker at send time (ADR 0031, ADR 0036). `auto_apply_minor` (P9.5)
+  is read by the weekly review as it writes (flow 7g); no screen or bot command sets it yet.
 - `GET /v1/me/export`: one JSON document with every row the user owns (no Strava tokens);
   `DELETE /v1/me` (password): soft delete, sessions revoked and Telegram unlinked at once, then
   the `purge_user` job deauthorizes Strava and deletes the user's rows (ADR 0037). The owner
@@ -1058,7 +1073,9 @@ RPE 1–10 in 0.5 steps) and JSON numbers in responses.
   - **Which routes write a version.** `POST /programs` writes version 1 with the program
     (`ProgramRepository.add`), and so does the demo seed. `PUT /programs/{id}` (the program looked
     up first, so `404` comes before the `400` of an unknown exercise) and `POST
-    /programs/{id}/revert` go through `change`. Activation, delete and generate write none:
+    /programs/{id}/revert` go through `change`, and so do, outside these routes, the approval of a
+    proposal and the weekly review's minor changes (`engine`; P9.5, flow 7g). Activation, delete
+    and generate write none:
     `activate` changes a state, not content; a delete takes the program's versions with it
     (cascade), and its workouts stay with both links null; generate is a preview.
     `test_every_write_route_under_programs_is_classified` fails on a write route under `/programs`
@@ -1104,17 +1121,15 @@ RPE 1–10 in 0.5 steps) and JSON numbers in responses.
     timeline and diff view come with P9.8, the bot's approvals with P9.9. Since P9.18 the web's
     program editor keeps each day's weekday and start time when it saves (A11 of
     `docs/log/P9.4-brief.md`; ADR 0043, "Consequences", names the fault), so a save no longer
-    writes `day_rescheduled` entries for days whose schedule the user left alone. Every version is
-    the user's today; the engine's (`engine`, P9.5) and the LLM layer's (`llm`, P9.7) come with
-    those tasks, through `change`.
+    writes `day_rescheduled` entries for days whose schedule the user left alone. The LLM layer's
+    versions (`llm`) come with P9.7, through `change`.
   - **To Hevy (P9.17).** After the commit, an activation, and a `PUT` or a revert whose `change`
-    wrote a version of the active program, queue the routine push by job name, and so does a
-    finish that finished a workout, whose sets change the suggestions (`queue_routine_push`,
-    nothing while `HEVY_ENABLED` is false; flow 1g, step 2). A program writer locks its rows
-    before its first write, and a writer of the user's Hevy workouts holds them `FOR KEY SHARE`
-    first (`hold_shared`), so the two take turns (flow 1g, step 13). Not built yet: P9.5 and P9.7
-    write their versions through `change` and are to queue the push the same way (plan 4.1 of
-    `docs/log/P9.17-brief.md`).
+    wrote a version of the active program, queue the routine push by job name, and so do a
+    finish that finished a workout, whose sets change the suggestions, and since P9.5 the approval
+    of a proposal for the active program and a review that applied minor changes
+    (`queue_routine_push`, nothing while `HEVY_ENABLED` is false; flow 1g, step 2). A program
+    writer locks its rows before its first write, and a writer of the user's Hevy workouts holds
+    them `FOR KEY SHARE` first (`hold_shared`), so the two take turns (flow 1g, step 13).
 - Workouts: `PUT /workouts/{client_id}` (idempotent start, free or `program_day_id`),
   `GET /workouts` (keyset on `(started_at, id)`, ADR 0009), `GET /workouts/{id}`,
   `POST /workouts/{id}/finish`, `DELETE`.
@@ -1142,6 +1157,19 @@ RPE 1–10 in 0.5 steps) and JSON numbers in responses.
   deterministic rule-based preview (`generator.py`), and its `program` field is the body to `POST
   /programs` to save it. Each `planned` exercise of a workout has a `suggestion` from double
   progression (`progression.py`: `start` / `increase` / `hold` / `deload`, with `weight_kg`).
+  One weight comes before the progression's, once (P9.5, ADR 0045): a start weight that an
+  `engine` (or `llm`) version changed is the suggestion for that place of the program, a day and
+  the occurrence of the exercise in it, with `from_proposal` true; `action` then only compares it
+  with the last weight. It ends with the first session started after that version that has a set
+  of the exercise beyond the warm-up, unless that session followed another day of the program that
+  plans the exercise too, and with a later version that changes the exercise or the start weight
+  there; then the progression goes on from the history. The workout being read is left out, so the
+  weight stays while the session is logged. A start weight the user edits keeps its old meaning,
+  and so does one that a proposal brought in with a swapped or added exercise. `planned_exercises`
+  is the one place that builds a suggestion, so the workout and next-day answers, the coach and
+  the routine push (flow 1g) all see it; a program no proposal changed costs one query more, or
+  none for a day without exercises (`engine_weights.py`, `WorkoutRepository.last_trained`,
+  `ProgramRepository.changed_by` and `versions_since`).
   `GET /plates?target=` gives the plates per side (`plates.py`), using `GYM_BAR_KG` and
   `GYM_PLATES`.
 - Next day (P6.8): `GET /programs/active/next-day` is the active program's day that is up, in
@@ -1173,7 +1201,8 @@ The bot stays an API client (read and write, its service key acting as the linke
 - **API** (`/v1/checkins`, signed in, local days): `GET ?from=&to=` (default 12 weeks),
   `GET /{date}`, `PUT /{date}` (upsert by date: `201` / `200`), `GET /summary?from=&to=` (current
   and longest streak, adherence = planned days done / planned days per ISO week from the active
-  program's `days_per_week`, minus sick/injured days; done + partial count as done).
+  program's `days_per_week`, minus sick/injured days; done + partial count as done). The weekly
+  review counts adherence with the same function (`low_adherence`, flow 7g).
 - **Scheduler**: worker cron every 5 minutes (`modules/notifications/checkin.py`), for each user
   with a linked chat (`modules/notifications/recipients.py`). At or after the user's check-in
   time (default `CHECKIN_TIME`) in the user's time zone (the wall time of each local date,
@@ -1311,6 +1340,108 @@ The bot stays an API client (read and write, its service key acting as the linke
   shows there on a day without another weight. Apple Health samples come with P9.2 and P9.3,
   measurements and goals in the demo seed with P9.10. Hevy's arrive since P9.16 (flow 1f).
 
+### 7g. Adaptive training engine and proposals (Phase 9, P9.5, ADR 0045)
+Once a week eight fixed rules review each user's active program against their training and propose
+typed changes with a reason for each. Nothing in the program changes until that user approves,
+except minor changes for a user who chose so. `modules/proposals`; diagrams 41 and 42. No provider
+is called and no LLM takes part.
+- **Who is due** (`review.py`, `reviews_due`): the cron `schedule_program_reviews`, hourly at
+  minute 37, takes the users who are not deleted and have an active program or a pending proposal,
+  and keeps those whose local time (`users.timezone`) is Sunday 20:00 or later. Each gets a job of
+  their own, `review_program(user_id, review_date)` with that local Sunday and the job id
+  `proposals-review:{user_id}`, so a slow or failing review holds up no other user; a run after
+  midnight still reviews that Sunday. An evening has four such hours per user (20:37 to 23:37, in a
+  half-hour zone 20:07 to 23:07). A zone `zoneinfo` cannot load is left out with a `warning`
+  `program_review_zone_unknown`. Line `program_reviews_scheduled` (`hour` in UTC, `users` queued).
+- **The run** (`run_review`; the job has no kept result, so a later hour can queue it again):
+  1. In a transaction of its own every pending proposal of the user from an earlier Sunday
+     becomes `expired`, whatever its program. A deleted account ends the run before that
+     (`no_user`).
+  2. The read, in one session without a lock (`inputs.py`): the active program with its versions
+     since the window began, the workouts with a logged set (app and Hevy) and the check-ins of the
+     28 local days that end on the Sunday, the program's proposals of the three reviews before,
+     the active `weight` and `e1rm` goals, the trend weight on the Sunday (flow 7f) and the
+     exercises the user can see. No active program: `no_program`. A program that has a proposal of
+     this Sunday, whatever became of it, was reviewed: `already_reviewed`.
+  3. The rules (below), pure functions over those values. Nothing fires: `nothing`, and the next
+     hour looks again, so a session logged in between still counts.
+  4. The write, one transaction that locks the program row first. A program with another version
+     than the one read, or deleted, or not the active one any more: nothing is written and the job
+     goes again after 5 s by arq `Retry` (line `program_review_rerun`, at most 3 tries). Else one
+     `pending` proposal holds what fired, on the version read (`proposed`).
+  5. Auto-apply: with the user's `auto_apply_minor` on (null: `AUTO_APPLY_MINOR`, default false) a
+     firing whose changes are all minor is written into the program in that transaction, all of
+     them as one `engine` version, and recorded as an `applied` proposal; the rest is one pending
+     proposal built on the version after it, so it is not stale from the start (`applied` when
+     nothing is left to ask). A change is minor (`minor.py`) when it is a rest, or a weight within
+     5 % of the working weight the reason holds, not of the start weight it replaces. A firing
+     with one change that is not minor is asked for as a whole.
+  6. After the commit a version the run wrote queues the routine push (flow 1g, step 2).
+
+  Line `program_review`: `user_id`, `program_id`, `review_date`, `outcome`, `proposal_id`, `rules`,
+  `pending_changes`, `applied_changes`, `applied_version`, `expired`: ids, rule ids and counts,
+  never a weight, a change or a note.
+- **The rules** (`rules/`; the order is `rules/__init__.py`'s). A session of an exercise is a
+  workout of either source with at least one working set of it. A workout of the review's Sunday
+  without an end is still under way: it only makes its day a trained one (`low_adherence`); an
+  earlier one without an end counts in full. A place is an exercise on a day of the program. Its
+  own sessions are those that followed that day, or any workout when no other day plans the
+  exercise; a day that plans an exercise twice gives neither place any. `deload`, `stalled_lift`
+  and `overperformance` read only exercises with progression `double` and a load, and only the
+  sessions since the place's rep range and start weight last changed, so an approved change is
+  not proposed again from the same sessions.
+
+  | Rule | Fires when | Proposes | Held back by |
+  |---|---|---|---|
+  | `low_adherence` | fewer than 60 % of the planned days trained in each of the two ISO weeks that end on the Sunday; a workout makes a day without a check-in a trained one, and so does the benefit of the doubt for this Sunday, for a user who trained on an earlier Sunday of the 28 days (the review runs before the default check-in time) | the program made again by the generator with one day less, from what the program shows (its equipment, its longest day, its goal): the name and the weeks stay, and so does the start weight of an exercise that stays, the days lose their weekday and start time; where the generator has no template for that many days, the same days about 15 minutes shorter | a week without any check-in; a program that did not exist when the two weeks began, or whose number of days has changed since; having fired in the last three reviews |
+  | `template_switch` | an active `e1rm` goal on a `hypertrophy` program | the goal `strength` and the generator's strength dose for each exercise's role; an exercise without a movement pattern keeps its dose | having fired in the last three reviews |
+  | `deload_end` | a deload of the last three reviews was applied, the place was trained since, and its sets are still as the deload left them | the set back | the user approved or rejected that end before |
+  | `deload` | the last two sessions: the e1RM fell at an average RPE of 9 or more, or both had a working set below the minimum of reps | the progression's own deload weight (−10 %, rounded down to 1.25 kg) and one set less | nothing: after a no it comes back while the last two sessions still say so |
+  | `stalled_lift` | three sessions with all the planned sets, and in no session since the first of them, a shorter one included, another weight, a better best set or more reps over the planned sets | 3 reps more at both ends of the range, with the weight the e1RM predicts for it (never above the one lifted), and one set less where more than three are planned; where the range would end above 15 reps, or more than 3 above the generator's dose for the goal and the exercise's role, a variation with the same dose and no start weight; without one, nothing | a last session that earned the progression's own next weight; a no of the user to it at this place in the last three reviews |
+  | `overperformance` | the last two sessions had all the planned sets, each at least 2 reps past the maximum | the last weight plus twice the progression's increment | a no of the user to it at this place in the last three reviews |
+  | `goal_volume_cut` | an active `weight` goal below the trend weight, and the best e1RM of the planned compound lifts (at least two of them) fell by 5 % or more in the median from the first 14 of the 28 days to the last 14 | one set less on every exercise with three or more that no other rule changes; weights untouched | having fired in the last three reviews |
+  | `volume_rebalance` | the planned weekly sets of a muscle that is some exercise's primary muscle are below 6 or above 24 | one set more on its first accessory, or one less on the accessory with the most; nothing without an accessory | a `goal_volume_cut` in the same review, or a set change of that muscle by another rule; a no of the user for the muscle in the last three reviews; for a set more also a `goal_volume_cut` or a `low_adherence` in them, and a deload of the muscle whose set is still off |
+
+  `low_adherence` stands alone when it fires, then `template_switch`; of the others the first that
+  fires on a place has it, in the order of the table. A weight that equals the stored start weight
+  would be no change, so it goes one step (1.25 kg) lower. A variation is the first other exercise
+  with the same movement pattern, equipment and primary muscle that no day plans, no swap of the
+  last three reviews took out and no other swap of the review brings in; an exercise without a
+  movement pattern has none. "Having fired" counts whatever became of the proposal; a no is a
+  rejection, or an approval without any change of that firing, and an expired proposal is none.
+- **What a proposal holds** (`changes.py`, `build.py`): the diff between the program and the
+  program with every change made, in the diff's order and vocabulary (flow 7b), each entry with
+  the reason it belongs to and whether it is minor; and the reasons, each the rule's id with the
+  numbers it saw. Clients write the words in the user's language.
+- **API** (`/v1/proposals`, signed in, the caller's own): `GET` (newest first, keyset by id:
+  `limit` 1 to 100, default 20, `before`, `next_before`; filters `status` and `program_id`),
+  `GET /{id}`, `POST /{id}/approve` with `{"changes": [0, 2]}` for a selection by index, or `{}`
+  for all, and `POST /{id}/reject` with an optional `{"note": …}`. Each change says whether it was
+  `applied`, `stale` marks a pending proposal whose program has another version by now, and
+  `exercises` holds every exercise the changes and reasons name.
+- **An approval** (`approval.py`) writes the selected changes as one version (`engine`, its reason
+  the ids of their rules) and records it on the proposal (`applied_version`, `applied_changes`).
+  Refused, with nothing written: `409 proposal_decided` for one that is not pending; `409
+  proposal_stale` once the program has another version, since a proposal is never rebased; `422
+  unknown_change` for an index it does not hold; `422 incomplete_group` for a part of the changes
+  that go together (the regenerated program of `low_adherence`); `422 selection_not_applicable`
+  when the diff of the result is not exactly the selection or the program routes would refuse it,
+  which no proposal of the rules reaches; `400 unknown exercise ids` for an exercise that is gone.
+  A revert (flow 7b) takes an `engine` version back like any other. **A rejection** changes nothing
+  in the program, and a stale proposal can still be rejected. Lines `proposal_decided` (`outcome`,
+  `changes`, `version`) and `proposal_refused` (`status`, `outcome`).
+- **Locks**: the program row (`FOR UPDATE`), then proposal rows, then the program's content, in
+  every transaction that writes both, so approvals, reviews, hand edits and the user's Hevy writers
+  (flow 1g, step 13) take turns at the program row. The expiry and a rejection touch proposal rows
+  only and take no program row.
+- **Isolation, export, deletion**: `proposals` carries `user_id` with `ON DELETE CASCADE`; every
+  statement is scoped to the user, and another user's proposal answers `404` like a missing one.
+  `GET /v1/me/export` holds the rows, the note included; they go with the program or the account.
+- **Not built yet**: no screen and no bot command shows a proposal (the web's inbox with its diff
+  view and the switch for `auto_apply_minor` are P9.8, the bot's weekly review with its buttons is
+  P9.9), and the demo seeds none and its worker runs no review (P9.10). Calorie targets
+  (`nutrition`) come with P9.6, the LLM layer (`llm`) with P9.7.
+
 ### 8. Operations
 - `GET /health/live` (process up), `GET /health/ready` (DB + Redis reachable).
 - `GET /metrics` Prometheus endpoint on the API; each worker serves its own on
@@ -1381,3 +1512,9 @@ The bot stays an API client (read and write, its service key acting as the linke
 | A pushed routine deleted in the Hevy app (P9.17) | Hevy answers `404` to its update: the row forgets it, it no longer counts as made, and the day's routine is made again in the same run, so it is not reported as unmanaged | no fault test; integration: `test_a_routine_deleted_in_hevy_is_made_again` in [`tests/integration/modules/hevy/test_hevy_routine_push.py`](../tests/integration/modules/hevy/test_hevy_routine_push.py) |
 | Hevy refuses a routine or a template the push sends (P9.17) | a refused routine keeps the day's hash (flow 1g, step 7) and `hevy_refused:<status>` and is not sent again until the day changes; a refused template leaves its exercise out of the routine (`template_failed:<ids>`, or `no_exercises` when nothing is left to send) and stays in the day's hash, so that create is sent again only once the day changes; each a `warning` with the status, never Hevy's text, and the run goes on with the next day | no fault test; integration: `test_a_refused_payload_is_not_sent_again_until_it_changes`, `test_a_template_hevy_refuses_leaves_its_exercise_out`, `test_a_refused_template_is_not_sent_again_while_the_day_is_unchanged`, `test_a_changed_day_sends_its_refused_template_again` and `test_a_changed_day_refused_again_is_not_sent_again` in [`tests/integration/modules/hevy/test_hevy_routine_push.py`](../tests/integration/modules/hevy/test_hevy_routine_push.py) |
 | The routine push switched off, or switched off during a run (P9.17) | nothing is sent: the job checks the switch at its read and again in the transaction before every write, so a switch turned off after the folder was made sends no routine; the rows of days outside the active program still go; the mapping stays, so a workout from a routine sent before keeps getting its day; the `off` line counts what the run removed and made before it stopped | no fault test; integration: `test_with_push_off_nothing_is_ever_sent` (activation, edit, revert, finish, a Hevy apply and the cron with the push off, and the switch turned off after the folder) and `test_the_off_line_holds_what_the_run_did` (the rows removed, and the folder made before the switch went off) in [`tests/integration/modules/hevy/test_hevy_routine_push.py`](../tests/integration/modules/hevy/test_hevy_routine_push.py) |
+| A weekly review run twice for one Sunday: a later hour of the evening, or a job queued again (P9.5) | a program with a proposal of that Sunday, whatever became of it, was reviewed (`already_reviewed`, nothing written); the partial unique index (one pending proposal per program) is the backstop. A run that found nothing leaves no mark, so the next hour reviews again, with what was logged in between | no fault test; integration: `test_a_second_run_proposes_nothing_more` and `test_a_program_with_a_proposal_of_this_sunday_was_reviewed` (every status) in [`tests/integration/modules/proposals/test_program_review.py`](../tests/integration/modules/proposals/test_program_review.py) |
+| A program edited, deleted or switched during its weekly review (P9.5) | the write locks the program row and compares it with what was read: nothing is proposed or applied over a version the review has not seen; the job goes again after 5 s by arq `Retry` (at most 3 tries) and reads anew; once the tries run out, the next hour of the evening queues it again | no fault test; integration: `test_a_program_that_moves_during_the_run_is_reviewed_again` (edited, deleted, another one activated) in [`tests/integration/modules/proposals/test_program_review.py`](../tests/integration/modules/proposals/test_program_review.py), `test_a_review_beside_a_hand_edit_runs_again` in [`tests/integration/modules/proposals/test_proposal_locks.py`](../tests/integration/modules/proposals/test_proposal_locks.py) |
+| A weekly review that fails on an unexpected error, such as a database that is down (P9.5) | arq ends the job and does not try it again; nothing of its write transaction stays, what it expired stays expired. No result is kept, so the next hour's run queues it again: that run is the retry. After the last hour of the evening (23:37 local, 23:07 in a half-hour zone) that Sunday has no review; the next one reads its own 28 days | no fault test, and none of a failing review: `test_the_burst_worker_runs_the_review` (the same job id can be queued again after a run) in [`tests/integration/modules/proposals/test_program_review.py`](../tests/integration/modules/proposals/test_program_review.py); who is due at which hour: `test_each_user_s_review_is_queued_on_their_sunday_evening` in [`tests/integration/modules/proposals/test_review_schedule.py`](../tests/integration/modules/proposals/test_review_schedule.py) |
+| An account deleted after its weekly review was queued, or while it runs (P9.5) | the run looks at the account before it expires anything and again in its write transaction: `no_user`, nothing written | no fault test; integration: `test_a_deleted_account_gets_no_review` and `test_an_account_deleted_during_the_run_gets_no_proposal` in [`tests/integration/modules/proposals/test_program_review.py`](../tests/integration/modules/proposals/test_program_review.py) |
+| A proposal approved after its program changed, or beside a hand edit of it (P9.5) | the approval compares the program's version with the proposal's under the program row lock, which every program writer takes: `409 proposal_stale`, nothing written, never rebased; an approval that meets an edit in progress waits for it and then answers the same. The next review expires the proposal | no fault test; integration: `test_a_stale_proposal_can_only_be_rejected` in [`tests/integration/modules/proposals/test_proposals_api.py`](../tests/integration/modules/proposals/test_proposals_api.py); `test_an_approval_beside_a_hand_edit_finds_the_program_changed`, `test_an_approval_beside_a_hevy_writer_takes_its_turn` and `test_an_approval_locks_the_program_then_the_proposal_then_writes` (the recorded statements) in [`tests/integration/modules/proposals/test_proposal_locks.py`](../tests/integration/modules/proposals/test_proposal_locks.py) |
+| A proposal approved or rejected twice: a second tap, two approvals at once (P9.5) | the second reads the status under the row locks and answers `409 proposal_decided`; one version is written | no fault test; integration: `test_a_proposal_is_decided_once` and `test_two_approvals_at_once_apply_once` in [`tests/integration/modules/proposals/test_proposals_api.py`](../tests/integration/modules/proposals/test_proposals_api.py) |

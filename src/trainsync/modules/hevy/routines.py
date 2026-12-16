@@ -2,10 +2,11 @@
 
 A routine is the day's name as its title, in the program's folder, with trainsync's note, and the
 day's exercises in place order: each with its Hevy template, its rest, and `sets` copies of one
-`normal` set with the rep range (plain `reps` when both ends are equal) and the weight the
-progression suggests for the next session (ADR 0018), left out when there is none. The weight is
-the one `GET /v1/training/programs/active/next-day` shows. An exercise without a template is left
-out and named. No warm-up set, superset or exercise note (out of the spec's scope).
+`normal` set with the rep range (plain `reps` when both ends are equal) and the weight suggested
+for the next session, left out when there is none: the one `GET
+/v1/training/programs/active/next-day` shows, the progression's (ADR 0018) or a proposal's (ADR
+0045). An exercise without a template is left out and named. No warm-up set, superset or exercise
+note (out of the spec's scope).
 
 A routine is written again only when its day's hash changed (plan 2.2 of docs/log/P9.17-brief.md):
 the SHA-256 of its canonical JSON, exactly the body `HevyClient` sends without the
@@ -41,7 +42,7 @@ class RoutineExercise:
     rep_min: int
     rep_max: int
     rest_seconds: int
-    weight_kg: Decimal | None  # the progression's suggestion
+    weight_kg: Decimal | None  # the suggestion's
 
 
 @dataclass(frozen=True, slots=True)

@@ -63,8 +63,8 @@ class NextDay(BaseModel):
     description=(
         "The program day that is up next, in rotation: the day after the one the latest workout "
         "followed (wrapping around), the first day if none, or the day of a still-open workout. "
-        "Planned exercises come with the double-progression suggestion (ADR 0018). `404` when "
-        "no program is active."
+        "Planned exercises come with the double-progression suggestion (ADR 0018), or once with "
+        "the weight a proposal set (ADR 0045). `404` when no program is active."
     ),
     response_model=NextDay,
     responses={**UNAUTHORIZED, 404: error("No active program", "no active program")},

@@ -44,6 +44,8 @@ All diagrams are Mermaid, so GitHub renders them inline. They describe the desig
 - [38. Sequence — Hevy body measurements](#38-sequence--hevy-body-measurements-p916)
 - [39. Sequence — Hevy routine push](#39-sequence--hevy-routine-push-p917)
 - [40. State — Hevy connection](#40-state--hevy-connection-p912-adr-0040)
+- [41. Sequence — weekly review and approval of a proposal](#41-sequence--weekly-review-and-approval-of-a-proposal-p95-adr-0045)
+- [42. State — proposal](#42-state--proposal-p95-adr-0045)
 
 ---
 
@@ -89,6 +91,7 @@ flowchart LR
             hooks["webhooks routers<br/>/webhooks/strava · /webhooks/hevy (P9.15)"]
             read["read API<br/>/v1/* · /v1/stats progress (ADR 0038)"]
             hevyr["hevy router<br/>/v1/me/hevy (PATCH: routine push switch, P9.17) · /v1/me/hevy/exercises<br/>/v1/me/hevy/webhook-secret (P9.15)"]
+            props["proposals router (P9.5)<br/>/v1/proposals: list, get, approve, reject"]
             ops["health + /metrics"]
         end
 
@@ -104,6 +107,7 @@ flowchart LR
             notifier["Notifier<br/>TelegramNotifier · NullNotifier"]
             hjobs["hevy_backfill · hevy_sync · hevy_reproject<br/>hevy_sync_templates · hevy_disconnect · hevy_match_activities (P9.15)<br/>hevy_sync_body (P9.16) · hevy_push_routines (P9.17)<br/>schedule_hevy_sync (cron every minute) · schedule_hevy_templates (cron :41)<br/>schedule_hevy_body (cron :23) · schedule_hevy_routines (cron :53)"]
             haccess["HevyAccess<br/>the user's key, active only"]
+            review["schedule_program_reviews (cron :37)<br/>review_program, one user's Sunday (P9.5)"]
         end
 
         subgraph sc["strava package"]
@@ -197,6 +201,11 @@ flowchart LR
     notify --> notifier
     notifier -- "sendMessage" --> telegram
     digest -- "claim, summary SQL" --> pg
+    principal --> props
+    props -- "proposals, an approval's program version (P9.5)" --> pg
+    review -- "reads training, check-ins, goals · writes proposals, minor changes (P9.5)" --> pg
+    props -- "enqueue hevy_push_routines by name (P9.5)" --> redis
+    review -- "enqueue hevy_push_routines by name (P9.5)" --> redis
     digest -- "sendMessage" --> telegram
 ```
 
@@ -333,6 +342,7 @@ erDiagram
         numeric sugar_limit_g "nullable"
         varchar country "ISO 3166, emergency number"
         boolean stats_digest_enabled "nullable, null = STATS_DIGEST_ENABLED"
+        boolean auto_apply_minor "nullable, null = AUTO_APPLY_MINOR (P9.5)"
         timestamptz updated_at
     }
     user_data_versions {
@@ -502,7 +512,9 @@ estimate is the latest daily weight of `body_measurements` (P9.1), exercise ener
 No `athlete_id`; every table has `user_id` (built-in exercises: NULL). `workouts.strava_activity_id`
 is a link, not a foreign key. `program_versions` (P9.4, ADR 0043, migration 0026) holds one row
 per change of a program's content; `programs.current_version` is the latest one's number, and a
-workout keeps the version that was current when it started.
+workout keeps the version that was current when it started. `proposals` (P9.5, ADR 0045, migration
+0028) holds what the weekly review proposes to change in a program, at most one pending per
+program; its `program_id` is null only for another `kind`, which nothing writes yet (P9.6).
 
 ```mermaid
 erDiagram
@@ -510,8 +522,10 @@ erDiagram
     users ||--o{ programs : "owns"
     users ||--o{ workouts : "logs"
     users ||--o{ daily_checkins : "reports"
+    users ||--o{ proposals : "decides"
     programs ||--o{ program_days : "has"
     programs ||--o{ program_versions : "versioned as"
+    programs |o--o{ proposals : "reviewed in"
     program_days ||--o{ program_exercises : "plans"
     exercises ||--o{ program_exercises : "used in"
     program_days |o--o{ workouts : "followed by"
@@ -553,9 +567,26 @@ erDiagram
         int version "UK with program_id, from 1"
         jsonb snapshot "the whole content, format 1, no ids"
         varchar change_source "user | engine | llm"
-        text reason "nullable"
+        text reason "nullable, an engine version: its rules' ids"
         int restored_version "nullable, the version a revert restored"
         timestamptz created_at
+    }
+    proposals {
+        bigint id PK
+        bigint user_id FK
+        varchar kind "program | nutrition"
+        bigint program_id FK "cascade, null for another kind"
+        int base_version "nullable, the version the changes were computed against"
+        varchar source "rules | llm"
+        varchar status "pending | approved | rejected | expired | applied"
+        jsonb payload "typed changes, each with its reason's index"
+        jsonb reasons "rule ids with their numbers"
+        date review_date "the user's local Sunday"
+        int applied_version "nullable, the version it wrote"
+        int_array applied_changes "nullable, the changes that version holds"
+        text note "nullable, the user's, on a rejection"
+        timestamptz created_at
+        timestamptz decided_at "null while pending"
     }
     program_days {
         bigint id PK
@@ -1915,6 +1946,8 @@ module may import any module's `models.py`. `stats` has its own layer between `c
 `admin | users` because it reads check-ins, nutrition rules and user settings (ADR 0038).
 `body` (P9.1, ADR 0042) has its own layer between `training` and `activities`, so every module
 that reads or writes a weight (`training`, `checkin`, `nutrition`, `stats`) sits above it.
+`proposals` (P9.5, ADR 0045) has its own layer between `chat` and `stats`, because it reads
+check-ins, goals and the trend weight and writes programs.
 Dotted arrows: a module that reads a table of a module it may not import otherwise (P9.14:
 `training` and `sync` read `hevy_workouts`).
 
@@ -1926,7 +1959,8 @@ flowchart TB
   end
   subgraph M["modules"]
     notifications --> chat
-    chat --> stats
+    chat --> proposals
+    proposals --> stats
     stats --> users & admin
     users & admin --> coach & checkin & nutrition & sync & hevy
     coach & checkin & nutrition --> training
@@ -2398,7 +2432,7 @@ sequenceDiagram
     participant DB as PostgreSQL
     participant H as Hevy API (shared budget, breaker)
 
-    Note over T,Q: training, while HEVY_ENABLED: an activation, a new version of the active program, a finish<br/>Hevy side, while my push is on: a sync or webhook apply that wrote, the finished first import,<br/>a re-projection that changed, PUT /v1/me/hevy, PATCH /v1/me/hevy true, the cron schedule_hevy_routines (:53)
+    Note over T,Q: training, while HEVY_ENABLED: an activation, a new version of the active program, a finish<br/>proposals, while HEVY_ENABLED (P9.5): an approval or applied minor changes of the active program<br/>Hevy side, while my push is on: a sync or webhook apply that wrote, the finished first import,<br/>a re-projection that changed, PUT /v1/me/hevy, PATCH /v1/me/hevy true, the cron schedule_hevy_routines (:53)
     T->>Q: enqueue hevy_push_routines(user_id), job id hevy-push:{user_id}, no kept result
     Q->>W: hevy_push_routines(user_id)
     W->>DB: read, no lock: connection, data version, switch, the active program's days with suggestions and templates, my rows, language
@@ -2468,3 +2502,93 @@ connection is called (`HevyAccess`, flow 1b, step 5). While `HEVY_ENABLED` is fa
 reaches a connection (404) and no job calls Hevy; the disconnect job, the re-projection and the
 Strava match still run, and a stored key stays until Hevy is on again or the account is deleted
 (`docs/operations.md`, "Hevy").
+
+## 41. Sequence — weekly review and approval of a proposal (P9.5, ADR 0045)
+
+One user's review on their Sunday evening and what they do with it, as flow 7g of
+[architecture.md](architecture.md) has it. The rules are pure functions over one read; every
+transaction that writes proposals and a program locks the program row first.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Worker: cron schedule_program_reviews (:37)
+    participant Q as Redis (arq)
+    participant W as Worker: review_program
+    participant DB as PostgreSQL
+    participant A as API: /v1/proposals
+    actor U as User (any API client)
+
+    C->>DB: users with an active program or a pending proposal, with their time zones
+    loop each whose local time is Sunday 20:00 or later
+        C->>Q: enqueue review_program(user_id, that Sunday),<br/>job id proposals-review:{user_id}, no kept result
+    end
+    Q->>W: review_program(user_id, review_date)
+    W->>DB: my pending proposals of earlier Sundays become expired, COMMIT
+    W->>DB: read, no lock: the active program and its versions, workouts and check-ins of 28 local days,<br/>goals, trend weight, the proposals of this Sunday and of the three reviews before
+    alt no active program
+        W-->>Q: no_program
+    else the program has a proposal of this Sunday
+        W-->>Q: already_reviewed
+    else no rule fires
+        W-->>Q: nothing, the next hour looks again
+    else rules fire
+        W->>DB: lock the program row (FOR UPDATE)
+        alt another version, deleted, or not active any more
+            W-->>Q: Retry in 5 s, nothing written
+        else as it was read
+            opt my auto_apply_minor is on and every change of a firing is minor
+                W->>DB: an applied proposal of these firings
+            end
+            opt something is left to ask
+                W->>DB: one pending proposal, on the version after the applied changes
+            end
+            W->>DB: the applied changes, if any, as one engine version, COMMIT
+            opt a version was written, while HEVY_ENABLED
+                W->>Q: enqueue hevy_push_routines(user_id)
+            end
+            W-->>Q: proposed, or applied when nothing waits
+        end
+    end
+    U->>A: GET /v1/proposals?status=pending
+    A-->>U: changes with their reasons, stale once the program has another version
+    alt approve all, or the changes named by index
+        U->>A: POST /v1/proposals/{id}/approve
+        A->>DB: lock the program row, then the proposal row
+        alt decided before
+            A-->>U: 409 proposal_decided
+        else the program has another version
+            A-->>U: 409 proposal_stale
+        else
+            A->>DB: one engine version with exactly these changes, the proposal approved, COMMIT
+            opt the program is active, while HEVY_ENABLED
+                A->>Q: enqueue hevy_push_routines(user_id)
+            end
+            A-->>U: 200, applied_version
+        end
+    else reject
+        U->>A: POST /v1/proposals/{id}/reject, an optional note
+        A->>DB: lock the proposal row alone, rejected, COMMIT
+        A-->>U: 200, the program unchanged
+    end
+```
+
+## 42. State — proposal (P9.5, ADR 0045)
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending : the weekly review, changes that wait for the user
+    [*] --> applied : the weekly review, minor changes of a user with auto_apply_minor on
+    pending --> approved : POST approve, all changes or a selection, as one engine version
+    pending --> rejected : POST reject, an optional note
+    pending --> expired : the review of a later Sunday
+    approved --> [*]
+    rejected --> [*]
+    expired --> [*]
+    applied --> [*]
+```
+
+A decided proposal never changes again (`409 proposal_decided`). `stale` is no state: it is
+computed on every read of a pending proposal whose program has another version by now, which an
+approval refuses (`409 proposal_stale`), a rejection still takes and the next review expires. A
+deleted program or account takes its proposals with it.

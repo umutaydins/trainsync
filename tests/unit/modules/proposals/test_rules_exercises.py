@@ -1135,7 +1135,8 @@ def test_a_swap_the_user_declined_is_left_alone() -> None:
 
 
 def test_a_rejected_deload_comes_back() -> None:
-    """It takes two new hard sessions, and the user should hear of them (A40)."""
+    """A no holds no deload back (A40): it comes again while the place's last two sessions say so,
+    the same two included (ADR 0045, "Consequences")."""
     made = review(squat(), two((5, 5, 4), (5, 5, 4)), past=(asked("deload", HERE),))
     assert proposed(made) == DELOADED
 

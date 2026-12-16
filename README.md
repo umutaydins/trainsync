@@ -27,6 +27,9 @@ log the gym and the food next to it in one place.
 - Strength training next to the runs: an exercise library, rule-based program generator,
   double progression with suggested weights, a phone-first workout screen (rest timer, plate
   calculator, installable PWA), progress charts and personal records
+- A weekly review of your active program (Phase 9, in the API only until P9.8 and P9.9): fixed
+  rules, no LLM, propose changes with the numbers behind them, and nothing in the program changes
+  until you approve, except minor changes if you turn that on
 - Food logging (own foods plus an optional Open Food Facts lookup) with daily and weekly
   summaries and a clearly labelled energy-balance estimate
 - An evening check-in in Telegram ("did you train?") that stores the workout or the reason, with
@@ -299,6 +302,20 @@ Gym training and food logging next to the Strava data (per user since Phase 8), 
   program, so an edit keeps the workouts of every day it keeps; a removed day's workouts lose the
   link ([ADR 0043](docs/decisions/0043-program-versions-snapshots-days-by-place-revert.md)). In the API
   only: the web's program timeline and diff view come with P9.8.
+- **Weekly proposals** (P9.5): on your Sunday evening, from 20:00 in your time zone, the worker
+  reviews the active program against the last 28 days of training (app and Hevy workouts),
+  check-ins and goals. Eight fixed rules look for a lift that stalled, two sessions that got
+  harder or fell short of the rep range, a lift far past it, a deload that is over, low
+  adherence, strength falling on the way to a lower weight, a strength goal on a hypertrophy
+  program, and a muscle with too few or too many weekly sets. What they find is one proposal: a
+  typed list of changes, each with its reason and the numbers behind it. You approve all of it or
+  a selection, which becomes one new version of the program (a revert takes it back), or reject it
+  with a note; one left unanswered expires at the next review. A weight you approved is the next
+  session's weight there, once, before the progression goes on. With `auto_apply_minor` in your
+  settings (off by default) the review applies minor changes without asking: a rest, or a weight
+  within 5 % of the working weight
+  ([ADR 0045](docs/decisions/0045-weekly-proposals-from-fixed-rules.md)). In the API only: the
+  web's proposals inbox comes with P9.8, the bot's weekly review with P9.9.
 - **Workout screen** (`/training/workout/<id>`, phone-first): planned sets with last time's
   numbers and the suggested weight (double progression: +2.5 kg, +5 kg for lower body, −10 %
   after two missed sessions), ✓ to log, workout and rest timers that stay right when the screen
@@ -574,6 +591,15 @@ check 49 in [docs/operations.md](docs/operations.md#owner-checks).
 | `HEVY_BODY_PAGES` | worker | `3` | Pages of 10 body measurements a daily read takes once one read of every page has finished, while Hevy lists them newest first; otherwise, and at 1000, every page (1–1000) |
 | `PUBLIC_API_BASE_URL` | API | `http://localhost:8000` | The API's public base, an `http` or `https` URL (a trailing `/` is dropped); the Hevy webhook URL the API hands out is `<base>/webhooks/hevy`. `compose.prod.yml` passes the value of `.env.prod` |
 
+## Configuration added for the adaptive training engine (Phase 9)
+P9.5 ([ADR 0045](docs/decisions/0045-weekly-proposals-from-fixed-rules.md)). Default in
+[.env.example](.env.example). No compose file passes it, so in the compose stacks each user's own
+setting decides (`PATCH /v1/me/settings` with `{"auto_apply_minor": true}`).
+
+| Variable | Used by | Default | Purpose |
+|---|---|---|---|
+| `AUTO_APPLY_MINOR` | API, worker | `false` | The default of each user's `auto_apply_minor`: the weekly review applies the changes of a reason without asking when every one of them is minor (a rest, or a weight within 5 % of the working weight). Everything else always waits for the user's approval |
+
 ## API
 Interactive docs at http://localhost:8000/docs; the OpenAPI document is committed as
 [docs/openapi.json](docs/openapi.json). `/v1` needs one of:
@@ -632,6 +658,16 @@ curl -s -H 'X-API-Key: dev-key-1' 'http://localhost:8000/v1/training/programs/<i
 curl -s -H 'X-API-Key: dev-key-1' -H 'Content-Type: application/json' \
   -d '{"version":2,"reason":"Back to the heavier start"}' \
   http://localhost:8000/v1/training/programs/<id>/revert
+
+# Proposals of the weekly review (P9.5, ADR 0045; in the API only, the web's inbox comes with P9.8).
+# What waits, at most one per program: typed changes as in a program's diff, each with its reason
+curl -s -H 'X-API-Key: dev-key-1' 'http://localhost:8000/v1/proposals?status=pending'
+# Approve the changes with index 0 and 2 as one new version of the program ({} approves them all)
+curl -s -H 'X-API-Key: dev-key-1' -H 'Content-Type: application/json' \
+  -d '{"changes":[0,2]}' http://localhost:8000/v1/proposals/<id>/approve
+# Or reject it: nothing in the program changes
+curl -s -H 'X-API-Key: dev-key-1' -H 'Content-Type: application/json' \
+  -d '{"note":"Not this week"}' http://localhost:8000/v1/proposals/<id>/reject
 
 # Hevy (with HEVY_ENABLED; the local stack's fake-hevy key, never a real one on a command line).
 # Connect: 201 new, 200 a new key; the first import, the template sync and the body read start
@@ -759,6 +795,7 @@ workflow (manual dispatch) runs the same on a GitHub-hosted runner and uploads t
 | [0042](docs/decisions/0042-body-measurements-trend-weight-and-goals.md) | Body measurements per sample, trend weight by EMA, goals in the statistics |
 | [0043](docs/decisions/0043-program-versions-snapshots-days-by-place-revert.md) | Program versions: whole snapshots, days by place, revert as a new version |
 | [0044](docs/decisions/0044-friendly-sync-errors-and-a-rolling-heatmap.md) | Sync error codes for people, a rolling heatmap (numbered 0040 on `main` until M2) |
+| [0045](docs/decisions/0045-weekly-proposals-from-fixed-rules.md) | Weekly proposals from fixed rules: typed changes with their reasons, approved by the user as one program version |
 
 ## Status
 - [x] Phase 1 — Foundation, OAuth, Strava client
@@ -769,4 +806,4 @@ workflow (manual dispatch) runs the same on a GitHub-hosted runner and uploads t
 - [x] Phase 6 — Strength training, programs and nutrition
 - [ ] Phase 7 — Deploy (Mac backend + Vercel web) — built and tested; waiting for the owner checks in [docs/operations.md](docs/operations.md#owner-checks) ([evidence](docs/phases/phase-7-deploy.md#evidence))
 - [x] Phase 8 — Multi-user (invite-only accounts, per-user data, Strava and Telegram) and progress statistics (P8.10 API, P8.11 bot `/stats` and weekly / monthly digests), and the new web UI (P8.12–P8.17: design tokens and primitives, tr/en, sign-up, onboarding, settings, admin, Today, Progress, Workout, Food, e2e + axe + Lighthouse gate, [ADR 0039](docs/decisions/0039-web-ui-stack.md)) — deployed together with Phase 7 once its owner checks pass
-- [ ] Phase 9 — Body composition, Apple Health and adaptive programs, and Hevy sync (workouts in, routines out; P9.11–P9.19, [ADR 0040](docs/decisions/0040-hevy-per-user-keys-event-sync-and-routine-push.md)) — Hevy (P9.11–P9.19) built and tested; waiting for the owner checks 39–54 in [docs/operations.md](docs/operations.md#owner-checks) ([evidence](docs/phases/phase-9-body-and-adaptive-programs.md#evidence)). Body measurements and goals (P9.1) and program versions (P9.4) done, in the API only; Apple Health, the adaptive engine and targets, the LLM layer, the progress hub and the bot's weekly review (P9.2, P9.3, P9.5–P9.10) not started
+- [ ] Phase 9 — Body composition, Apple Health and adaptive programs, and Hevy sync (workouts in, routines out; P9.11–P9.19, [ADR 0040](docs/decisions/0040-hevy-per-user-keys-event-sync-and-routine-push.md)) — Hevy (P9.11–P9.19) built and tested; waiting for the owner checks 39–54 in [docs/operations.md](docs/operations.md#owner-checks) ([evidence](docs/phases/phase-9-body-and-adaptive-programs.md#evidence)). Body measurements and goals (P9.1) and program versions (P9.4) done, the adaptive training engine (P9.5, [ADR 0045](docs/decisions/0045-weekly-proposals-from-fixed-rules.md)) built and tested, all in the API only; Apple Health, the adaptive nutrition targets, the LLM layer, the progress hub and the bot's weekly review (P9.2, P9.3, P9.6–P9.10) not started

@@ -246,7 +246,7 @@ class ProgramVersion(Base):
     # `ProgramSnapshot` of `program_snapshot.py` as JSON: format 1, no ids.
     snapshot: Mapped[dict[str, Any]]
     change_source: Mapped[str] = mapped_column(String(16))
-    # The user's or the engine's words: never logged.
+    # The user's words, or the ids of the rules an applied proposal came from: never logged.
     reason: Mapped[str | None] = mapped_column(Text)
     # A revert: the number whose content it restored.
     restored_version: Mapped[int | None] = mapped_column(Integer)

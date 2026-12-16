@@ -1392,7 +1392,7 @@ export interface paths {
         };
         /**
          * Next day of the active program
-         * @description The program day that is up next, in rotation: the day after the one the latest workout followed (wrapping around), the first day if none, or the day of a still-open workout. Planned exercises come with the double-progression suggestion (ADR 0018). `404` when no program is active.
+         * @description The program day that is up next, in rotation: the day after the one the latest workout followed (wrapping around), the first day if none, or the day of a still-open workout. Planned exercises come with the double-progression suggestion (ADR 0018), or once with the weight a proposal set (ADR 0045). `404` when no program is active.
          */
         get: operations["next_day_v1_training_programs_active_next_day_get"];
         put?: never;
@@ -1520,7 +1520,7 @@ export interface paths {
         };
         /**
          * List a program's versions
-         * @description Every version of the program, newest first, keyset-paginated by number: pass `next_before` back as `before`. Each change of the program's content is one version: its creation, an edit that changed something, a revert (ADR 0043).
+         * @description Every version of the program, newest first, keyset-paginated by number: pass `next_before` back as `before`. Each change of the program's content is one version: its creation, an edit that changed something, a revert (ADR 0043), or an approved or automatically applied proposal (ADR 0045).
          */
         get: operations["list_program_versions_v1_training_programs__program_id__versions_get"];
         put?: never;
@@ -6251,7 +6251,7 @@ export interface components {
         ProposalOut: {
             /**
              * Applied Version
-             * @description The program's version its approval wrote
+             * @description The program's version that its approval wrote, or the review itself when it applied the changes; null while nothing is applied
              */
             applied_version?: number | null;
             /**
