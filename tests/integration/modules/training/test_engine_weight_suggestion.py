@@ -40,7 +40,8 @@ SESSIONS = (datetime(2026, 12, 7, 18, 0, tzinfo=UTC), datetime(2026, 12, 10, 18,
 APPROVED = datetime(2026, 12, 13, 20, 37, 5, tzinfo=UTC)
 AFTER = datetime(2026, 12, 14, 18, 0, tzinfo=UTC)
 
-Suggested = tuple[str, float | None, float | None]  # action, weight, last weight
+# The action, the weight, the last weight, and whether a proposal set the weight.
+Suggested = tuple[str, float | None, float | None, bool]
 
 
 @pytest.fixture
@@ -182,7 +183,9 @@ async def _change(
 
 def _suggested(planned: list[dict[str, Any]]) -> list[Suggested]:
     found = [p["suggestion"] for p in planned]
-    return [(s["action"], s["weight_kg"], s["previous_weight_kg"]) for s in found]
+    return [
+        (s["action"], s["weight_kg"], s["previous_weight_kg"], s["from_proposal"]) for s in found
+    ]
 
 
 async def _plan(
@@ -240,13 +243,13 @@ async def test_an_approved_deload_is_the_next_suggestion_once(
             await _session(of.api, SESSIONS[1], of.days[0], squat, 100, 6, 6, 6)
         hers = trained[0]
         before = await _ok(await theirs.get(NEXT_DAY))
-        assert _suggested(before["planned"]) == [("hold", 100, 100)]
+        assert _suggested(before["planned"]) == [("hold", 100, 100, False)]
         proposal = await add_proposal(sessionmaker, alice.id, hers.program, *_deload(squat))
         await _ok(await mine.post(f"/v1/proposals/{proposal}/approve", json={}))
         await _dated(sessionmaker, hers.program, CREATED, APPROVED)
 
         (planned,) = (await _ok(await mine.get(NEXT_DAY)))["planned"]
-        assert _suggested([planned]) == [("deload", 90, 100)]
+        assert _suggested([planned]) == [("deload", 90, 100, True)]
         assert (planned["sets"], planned["start_weight_kg"]) == (2, 90)
 
         started = await _start(mine, AFTER, hers.days[0])
@@ -256,17 +259,17 @@ async def test_an_approved_deload_is_the_next_suggestion_once(
         answers.append((await _ok(await mine.get(NEXT_DAY)))["planned"])  # it is still open
         answers.append((await _finish(mine, started["id"], AFTER))["planned"])
         answers.append((await _ok(await mine.get(f"{WORKOUTS}/{started['id']}")))["planned"])
-        assert [_suggested(a) for a in answers] == [[("deload", 90, 100)]] * 5
+        assert [_suggested(a) for a in answers] == [[("deload", 90, 100, True)]] * 5
 
         after = await _ok(await mine.get(NEXT_DAY))
-        assert _suggested(after["planned"]) == [("increase", 95, 90)]
+        assert _suggested(after["planned"]) == [("increase", 95, 90, False)]
         assert await _ok(await theirs.get(NEXT_DAY)) == before
 
 
 # ---------------------------------------------------------------- which session ends it (A20)
 
-A_LIVE, B_LIVE = ("deload", 90, 95), ("deload", 85, 95)
-ENDED = ("hold", 95, 95)
+A_LIVE, B_LIVE = ("deload", 90, 95, True), ("deload", 85, 95, True)
+ENDED = ("hold", 95, 95, False)
 
 
 @pytest.mark.parametrize(
@@ -309,8 +312,8 @@ async def test_the_first_session_after_the_version_ends_it(
 
     for day, suggestion in zip((day_a, day_b), expected, strict=True):
         assert await _plan(sessionmaker, hers, day) == [suggestion]
-    assert await _plan(sessionmaker, his, his.days[0]) == [("deload", 90, 100)]
-    assert await _plan(sessionmaker, his, his.days[1]) == [("deload", 85, 100)]
+    assert await _plan(sessionmaker, his, his.days[0]) == [("deload", 90, 100, True)]
+    assert await _plan(sessionmaker, his, his.days[1]) == [("deload", 85, 100, True)]
 
 
 @pytest.mark.parametrize(
@@ -343,8 +346,8 @@ async def test_a_session_that_does_not_use_it(
         hers, his = trained
         await _session(mine, at, hers.days[0], squat, 95, 6, 6, 6, warmup=warmup)
 
-    assert await _plan(sessionmaker, hers, hers.days[0]) == [("deload", 90, last)]
-    assert await _plan(sessionmaker, his, his.days[0]) == [("deload", 90, 100)]
+    assert await _plan(sessionmaker, hers, hers.days[0]) == [("deload", 90, last, True)]
+    assert await _plan(sessionmaker, his, his.days[0]) == [("deload", 90, 100, True)]
 
 
 async def test_a_session_ends_only_what_it_trained(
@@ -377,10 +380,10 @@ async def test_a_session_ends_only_what_it_trained(
         hers, his = trained
         await _session(mine, AFTER, hers.days[0], bench, 65, 7, 7, 6)
 
-    waits = ("deload", 90, 100)
-    assert await _plan(sessionmaker, hers, hers.days[0]) == [waits, ("hold", 65, 65)]
-    assert await _plan(sessionmaker, his, his.days[0]) == [waits, ("deload", 65, 70)]
-    assert await _plan(sessionmaker, hers, hers.days[1]) == [("hold", 100, 100)]
+    waits = ("deload", 90, 100, True)
+    assert await _plan(sessionmaker, hers, hers.days[0]) == [waits, ("hold", 65, 65, False)]
+    assert await _plan(sessionmaker, his, his.days[0]) == [waits, ("deload", 65, 70, True)]
+    assert await _plan(sessionmaker, hers, hers.days[1]) == [("hold", 100, 100, False)]
 
 
 # ---------------------------------------------------------------- which version sets it
@@ -403,10 +406,16 @@ async def test_a_user_s_edit_keeps_its_meaning_and_ends_an_engine_s_weight(
         for of in (hers, his):
             await _session(of.api, SESSIONS[0], of.days[0], squat, 100, 7, 7, 6)
         edits = [
-            (ChangeSource.USER, _planned(squat, 80), ("hold", 100, 100)),
-            (ChangeSource.ENGINE, _planned(squat, 90), ("deload", 90, 100)),
-            (ChangeSource.USER, _planned(squat, 90, rep_min=6, sets=2), ("deload", 90, 100)),
-            (ChangeSource.USER, _planned(squat, 85, rep_min=6, sets=2), ("hold", 100, 100)),
+            (ChangeSource.USER, _planned(squat, 80), ("hold", 100, 100, False)),
+            (ChangeSource.ENGINE, _planned(squat, 90), ("deload", 90, 100, True)),
+            (ChangeSource.USER, _planned(squat, 90, rep_min=6, sets=2), ("deload", 90, 100, True)),
+            (ChangeSource.USER, _planned(squat, 85, rep_min=6, sets=2), ("hold", 100, 100, False)),
+            # The weight last lifted, as a stall with more reps can propose it.
+            (
+                ChangeSource.ENGINE,
+                _planned(squat, 100, rep_min=6, sets=2),
+                ("hold", 100, 100, True),
+            ),
         ]
         await _change(sessionmaker, his, _body([_planned(squat, 90)]), ChangeSource.ENGINE)
         await _dated(sessionmaker, his.program, CREATED, APPROVED)
@@ -419,7 +428,7 @@ async def test_a_user_s_edit_keeps_its_meaning_and_ends_an_engine_s_weight(
             times.append(APPROVED + timedelta(minutes=number))
             await _dated(sessionmaker, hers.program, *times)
             assert await _plan(sessionmaker, hers, hers.days[0]) == [expected], number
-            assert await _plan(sessionmaker, his, his.days[0]) == [("deload", 90, 100)]
+            assert await _plan(sessionmaker, his, his.days[0]) == [("deload", 90, 100, True)]
 
 
 async def test_an_exercise_an_engine_put_in_goes_on_from_its_own_history(
@@ -445,10 +454,10 @@ async def test_an_exercise_an_engine_put_in_goes_on_from_its_own_history(
         await _change(sessionmaker, hers, changed, ChangeSource.ENGINE)
         await _dated(sessionmaker, hers.program, CREATED, APPROVED)
 
-    start = ("start", 60, None)
-    assert await _plan(sessionmaker, hers, hers.days[0]) == [start, ("hold", 12, 12)]
-    assert await _plan(sessionmaker, hers, hers.days[1]) == [start, ("hold", 70, 70)]
-    assert await _plan(sessionmaker, his, his.days[0]) == [start, ("hold", 70, 70)]
+    start = ("start", 60, None, False)
+    assert await _plan(sessionmaker, hers, hers.days[0]) == [start, ("hold", 12, 12, False)]
+    assert await _plan(sessionmaker, hers, hers.days[1]) == [start, ("hold", 70, 70, False)]
+    assert await _plan(sessionmaker, his, his.days[0]) == [start, ("hold", 70, 70, False)]
 
 
 # ---------------------------------------------------------------- what it reads
@@ -468,6 +477,25 @@ def _statements(engine: AsyncEngine) -> Iterator[list[str]]:
         event.remove(engine.sync_engine, "before_cursor_execute", note)
 
 
+async def test_a_weight_of_a_proposal_is_one_without_a_history_too(
+    app: FastAPI,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    alice: Account,
+    bob: Account,
+    ids: dict[str, int],
+) -> None:
+    """The sessions a proposal answered can be deleted after it: what is left is a start weight the
+    engine set, and no session has used it. Bob's is his own."""
+    squat = ids[SQUAT]
+    async with signed_in(app, alice) as mine, signed_in(app, bob) as theirs:
+        hers = await _program(mine, alice, _body([_planned(squat, 60)]))
+        his = await _program(theirs, bob, _body([_planned(squat, 60)]))
+        await _change(sessionmaker, hers, _body([_planned(squat, 90)]), ChangeSource.ENGINE)
+        await _change(sessionmaker, his, _body([_planned(squat, 90)]), ChangeSource.USER)
+    assert await _plan(sessionmaker, hers, hers.days[0]) == [("start", 90, None, True)]
+    assert await _plan(sessionmaker, his, his.days[0]) == [("start", 90, None, False)]
+
+
 async def test_a_program_without_engine_versions_costs_one_more_query(
     app: FastAPI,
     engine: AsyncEngine,
@@ -477,9 +505,9 @@ async def test_a_program_without_engine_versions_costs_one_more_query(
     ids: dict[str, int],
 ) -> None:
     """The day's plan, its exercises, their last sets and that session were read before; the one
-    more asks for an engine's version, and only for an exercise that was trained: without history
-    the start weight stands. Alice's program has two versions of her own; Bob's has an engine's,
-    and it costs her nothing."""
+    more asks for an engine's version. Alice's program has two versions of her own; Bob's has an
+    engine's, and it costs her nothing. He has no history, so the first three are his too, and
+    beside that question he is asked for his last sessions and for the versions."""
     squat = ids[SQUAT]
     async with signed_in(app, alice) as mine, signed_in(app, bob) as theirs:
         hers = await _program(mine, alice, _body([_planned(squat, 60)]))
@@ -489,13 +517,13 @@ async def test_a_program_without_engine_versions_costs_one_more_query(
         await _change(sessionmaker, his, _body([_planned(squat, 90)]), ChangeSource.ENGINE)
 
     with _statements(engine) as seen:
-        assert await _plan(sessionmaker, hers, hers.days[0]) == [("hold", 100, 100)]
+        assert await _plan(sessionmaker, hers, hers.days[0]) == [("hold", 100, 100, False)]
     assert len(seen) == 5, seen
     assert len([s for s in seen if "program_versions" in s]) == 1
     assert not any("snapshot" in s for s in seen)
     with _statements(engine) as seen:
-        assert await _plan(sessionmaker, his, his.days[0]) == [("start", 90, None)]
-    assert len(seen) == 3, seen
+        assert await _plan(sessionmaker, his, his.days[0]) == [("start", 90, None, True)]
+    assert len(seen) == 6, seen
 
 
 async def test_the_versions_since_a_time(

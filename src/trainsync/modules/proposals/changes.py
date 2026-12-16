@@ -164,7 +164,7 @@ class AdherenceWeek(BaseModel):
     planned: int = Field(description="Planned days, without the sick and injured ones")
     done: int = Field(
         description="Trained days, at most `planned`: days with a check-in `done` or `partial`, "
-        "or with a logged workout"
+        "and days without a check-in that have a logged workout"
     )
 
 

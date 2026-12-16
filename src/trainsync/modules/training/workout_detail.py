@@ -92,7 +92,7 @@ async def planned_exercises(
         ids, SUGGESTION_SESSIONS, exclude_workout_id=workout.id
     )
     weights = await _engine_weights(
-        session, user_id, workout.program_day_id, list(recent), exclude_workout_id=workout.id
+        session, user_id, workout.program_day_id, ids, exclude_workout_id=workout.id
     )
     last = {exercise_id: sessions[0] for exercise_id, sessions in recent.items()}
     started = await _started_at(session, user_id, {sets[0].workout_id for sets in last.values()})
@@ -117,7 +117,8 @@ async def planned_exercises(
                     auto=p.progression == ProgressionKind.DOUBLE,
                     planned_kg=weights.get(place),
                     rules=rules,
-                )
+                ),
+                from_proposal=place in weights,
             ),
         )
         for p, place in zip(planned, places(ids), strict=True)
@@ -132,8 +133,7 @@ async def _engine_weights(
     exclude_workout_id: int | None,
 ) -> dict[Place, Decimal]:
     """The day's places that wait for a weight an approved proposal set (ADR 0045), of these
-    exercises: those with a history, since the start weight stands for any other. One query when
-    the program has no such version."""
+    exercises. One query when the program has no such version."""
     programs = ProgramRepository(session, user_id)
     changed = await programs.changed_by(program_day_id, PROPOSING) if exercise_ids else None
     if changed is None:

@@ -396,7 +396,7 @@
         ],
         "properties": {
           "done": {
-            "description": "Trained days, at most `planned`: days with a check-in `done` or `partial`, or with a logged workout",
+            "description": "Trained days, at most `planned`: days with a check-in `done` or `partial`, and days without a check-in that have a logged workout",
             "title": "Done",
             "type": "integer"
           },
@@ -6061,6 +6061,7 @@
                 "start_weight_kg": 60.0,
                 "suggestion": {
                   "action": "hold",
+                  "from_proposal": false,
                   "previous_weight_kg": 77.5,
                   "weight_kg": 77.5
                 }
@@ -6398,6 +6399,7 @@
             "start_weight_kg": 60.0,
             "suggestion": {
               "action": "hold",
+              "from_proposal": false,
               "previous_weight_kg": 77.5,
               "weight_kg": 77.5
             }
@@ -11270,10 +11272,15 @@
         "type": "object"
       },
       "SuggestionOut": {
-        "description": "Next weight by double progression (ADR 0018). `start`: no history yet, `weight_kg` is\nthe planned start weight (may be null); `increase`: every set hit `rep_max` last time;\n`deload`: two sessions in a row below `rep_min` (-10 %); `hold`: same weight, more reps.\nA start weight that a proposal changed is the `weight_kg` of the next session whatever the\nhistory says, once (ADR 0045); `action` then says how it compares with the last weight.",
+        "description": "Next weight by double progression (ADR 0018). `start`: no history yet, `weight_kg` is\nthe planned start weight (may be null); `increase`: every set hit `rep_max` last time;\n`deload`: two sessions in a row below `rep_min` (-10 %); `hold`: same weight, more reps.\nA start weight that a proposal changed is the `weight_kg` of the next session whatever the\nhistory says, once (ADR 0045): `from_proposal` is then true, and `action` only says how it\ncompares with the last weight.",
         "properties": {
           "action": {
             "$ref": "#/components/schemas/Action"
+          },
+          "from_proposal": {
+            "description": "`weight_kg` is a weight that an approved or automatically applied proposal set, and no session has used it yet",
+            "title": "From Proposal",
+            "type": "boolean"
           },
           "previous_weight_kg": {
             "anyOf": [
@@ -12191,6 +12198,7 @@
                 "start_weight_kg": 60.0,
                 "suggestion": {
                   "action": "hold",
+                  "from_proposal": false,
                   "previous_weight_kg": 77.5,
                   "weight_kg": 77.5
                 }

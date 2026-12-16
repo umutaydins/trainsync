@@ -1935,7 +1935,7 @@ export interface components {
         AdherenceWeek: {
             /**
              * Done
-             * @description Trained days, at most `planned`: days with a check-in `done` or `partial`, or with a logged workout
+             * @description Trained days, at most `planned`: days with a check-in `done` or `partial`, and days without a check-in that have a logged workout
              */
             done: number;
             /**
@@ -4983,6 +4983,7 @@ export interface components {
          *           "start_weight_kg": 60,
          *           "suggestion": {
          *             "action": "hold",
+         *             "from_proposal": false,
          *             "previous_weight_kg": 77.5,
          *             "weight_kg": 77.5
          *           }
@@ -5170,6 +5171,7 @@ export interface components {
          *       "start_weight_kg": 60,
          *       "suggestion": {
          *         "action": "hold",
+         *         "from_proposal": false,
          *         "previous_weight_kg": 77.5,
          *         "weight_kg": 77.5
          *       }
@@ -7960,10 +7962,16 @@ export interface components {
          *     the planned start weight (may be null); `increase`: every set hit `rep_max` last time;
          *     `deload`: two sessions in a row below `rep_min` (-10 %); `hold`: same weight, more reps.
          *     A start weight that a proposal changed is the `weight_kg` of the next session whatever the
-         *     history says, once (ADR 0045); `action` then says how it compares with the last weight.
+         *     history says, once (ADR 0045): `from_proposal` is then true, and `action` only says how it
+         *     compares with the last weight.
          */
         SuggestionOut: {
             action: components["schemas"]["Action"];
+            /**
+             * From Proposal
+             * @description `weight_kg` is a weight that an approved or automatically applied proposal set, and no session has used it yet
+             */
+            from_proposal?: boolean;
             /**
              * Previous Weight Kg
              * @description Working weight of the last session
@@ -8526,6 +8534,7 @@ export interface components {
          *           "start_weight_kg": 60,
          *           "suggestion": {
          *             "action": "hold",
+         *             "from_proposal": false,
          *             "previous_weight_kg": 77.5,
          *             "weight_kg": 77.5
          *           }
