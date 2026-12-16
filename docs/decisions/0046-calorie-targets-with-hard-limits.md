@@ -67,8 +67,9 @@ from three files in `docs/research/`, named where they are used.
 - **Locks**: the user's row shared, the profile row, then the proposal.
 - **The way back** is the approved proposal: it holds the old target and the new one, and the user sets
   the old one again like any target. There is no table of versions.
-- **No reason is given for silence.** Why a user got no proposal can be their age or their weight. It is
-  neither logged nor answered.
+- **No reason is given for silence.** Why the rule proposed nothing to a user can be their age or their
+  weight. It is neither logged nor answered: the job's line says `nothing` for all of them. Only what is
+  missing before the rule runs is named there, a profile, a weight goal or an estimate.
 
 ## Alternatives considered
 - The spec's formula word for word: see the context.
