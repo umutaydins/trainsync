@@ -78,7 +78,9 @@ from three files in `docs/research/`, named where they are used.
 - Under the line for a low BMI, the estimate as the floor and nothing more: it holds on paper only. A woman
   at a BMI of 19 who logs three quarters, then everything, was told to eat 1595 kcal while she burned 2120,
   and one who wanted to gain lost 0.5 % a week. An estimate for them only from 1.4 times the BMR on: the
-  real deficit was still 14 %.
+  real deficit was still 14 %. No calories at all under the line: never less food by the app, but someone at
+  a BMI of 19 who keeps to a target of 70 % of what they burn stays at a real deficit of 29 %, where the raise
+  brings them to 7 %.
 - Protein per kg of the whole weight at any BMI: 224 g for 140 kg, where the sources on obesity say that the
   actual weight overestimates the need. Lowering a target above 2.2 g/kg: lean people in a deficit have
   support for more.
@@ -97,6 +99,12 @@ from three files in `docs/research/`, named where they are used.
   up, which takes about four weeks**: 25 % (29 % at the 95th percentile) from 1.55 to 1.9 times the BMR,
   32 % (36 %) to 2.2 times. The same target kept without the app does worse (29 % and 38 %). The clients say
   so beside the calories (P9.8).
+- **Someone under the line for a low BMI can end up eating less by a raise**, if three things meet: a target
+  of their own below what they burn, a log that leaves out a tenth of their food or more, and a full log once
+  the raise is approved. The new target comes from the log, so it can lie below what they really ate: a real
+  deficit of up to 17 % (21.6 % at the 95th percentile) where it was 4.5 %. Had they begun to log everything
+  with their own target, it would be 31 %. The clients say that a target is worked out from the log and is too
+  low when food is missing from it (P9.8, P9.9).
 - Someone under the line for a low BMI who has no calorie target gets no calories proposed, also if they log
   everything and want to gain. They can type a target, and the app then only raises it.
 - Someone who weighs once a week, or who hardly eats on two days of every week, gets no estimate.
