@@ -382,9 +382,10 @@ class Settings(BaseSettings):
     stats_cache_ttl_s: int = Field(default=86400, ge=60, le=30 * 86400)
     # e1RM trend and PRs use sets of at most this many reps (Epley drifts above ~10).
     stats_e1rm_max_reps: int = Field(default=10, ge=1, le=30)
-    # Weekly (Monday) and monthly (1st) digests; empty = on when TELEGRAM_BOT_TOKEN is set.
+    # Weekly (Monday) and monthly (1st) digests, and the message of each proposal of the weekly
+    # reviews (ADR 0048); empty = on when TELEGRAM_BOT_TOKEN is set.
     stats_digest_enabled: bool | None = None
-    # Local time of the digests (each user's zone; quiet hours postpone them).
+    # Local time of the digests alone (each user's zone; quiet hours postpone them).
     stats_digest_time: time = time(9, 0)
 
     # ---- Adaptive training engine (P9.5, ADR 0045)

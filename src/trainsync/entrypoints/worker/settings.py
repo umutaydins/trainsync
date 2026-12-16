@@ -65,6 +65,7 @@ from trainsync.modules.notifications.digest import (
     digest_cron,
 )
 from trainsync.modules.notifications.hevy_summary import notify_hevy_workout_job
+from trainsync.modules.notifications.proposals import proposals_cron
 from trainsync.modules.notifications.tasks import (
     NOTIFY_CTX_KEY,
     NotifyDeps,
@@ -247,6 +248,7 @@ class WorkerSettings:
         alerts_cron,
         coach_cron,
         digest_cron,
+        proposals_cron,
         hevy_templates_cron,
         hevy_sync_cron,
         hevy_body_cron,

@@ -7,7 +7,7 @@ review and no part of its memory, so `of_reviews` leaves drafts out.
 from collections.abc import Sequence
 from datetime import date, datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from trainsync.modules.proposals.changes import ProposedChange, Reason
@@ -19,6 +19,7 @@ from trainsync.modules.proposals.models import (
 )
 from trainsync.modules.proposals.nutrition.changes import ProposedTarget
 from trainsync.modules.proposals.nutrition.targets import Target
+from trainsync.modules.training.models import Program
 
 
 class ProposalRepository:
@@ -81,6 +82,25 @@ class ProposalRepository:
                 Proposal.program_id == program_id,
                 Proposal.source == ProposalSource.RULES.value,
                 Proposal.review_date.between(first, last),
+            )
+            .order_by(Proposal.id)
+        )
+        return list(await self._session.scalars(stmt))
+
+    async def to_announce(self, first: date) -> list[Proposal]:
+        """What the weekly reviews of this day and later ones ask the user, or applied for them,
+        oldest first: for their targets, and for the program that is active now. Nothing that was
+        decided or has expired, and no draft: its user asked for it a moment ago (ADR 0048)."""
+        active = select(Program.id).where(Program.user_id == self._user_id, Program.active)
+        open_or_applied = (ProposalStatus.PENDING.value, ProposalStatus.APPLIED.value)
+        stmt = (
+            select(Proposal)
+            .where(
+                Proposal.user_id == self._user_id,
+                Proposal.source == ProposalSource.RULES.value,
+                Proposal.status.in_(open_or_applied),
+                Proposal.review_date >= first,
+                or_(Proposal.program_id.is_(None), Proposal.program_id == active.scalar_subquery()),
             )
             .order_by(Proposal.id)
         )
