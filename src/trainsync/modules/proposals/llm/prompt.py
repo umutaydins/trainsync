@@ -52,7 +52,7 @@ program numbers them, from 0, and is one of four kinds:
 - `swap`: another exercise in that place, by its `exercise_id` in `swaps`. It takes over the sets, \
 the reps and the rest.
 Exercises and days cannot be added, removed or moved. Weights are not yours to set: with a higher \
-rep range the app lowers the weight by itself.
+rep range the app sets a lower weight by itself where a recent session gives it one.
 
 Fixed rules judge the changes in your order, each together with those before it, and leave out \
 what breaks one of these:

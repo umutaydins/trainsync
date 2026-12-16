@@ -46,7 +46,10 @@ class SettingsOut(BaseModel):
     profanity: BotProfanity
     lang: BotLang
     checkin_enabled: bool
-    stats_digest_enabled: bool = Field(description="Weekly (Monday) and monthly (1st) digests")
+    stats_digest_enabled: bool = Field(
+        description="The messages of the weekly reviews in Telegram: each proposal "
+        "(`/v1/proposals`) and the digests, weekly (Monday) and monthly (1st)"
+    )
     # A factory, not a default: the generated web types keep it optional.
     auto_apply_minor: bool = Field(
         default_factory=lambda: False,

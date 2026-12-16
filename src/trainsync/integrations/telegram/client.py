@@ -92,20 +92,31 @@ class Button:
     data: str  # callback data, at most 64 bytes
 
 
+@dataclass(frozen=True, slots=True)
+class LinkButton:
+    """Opens an address in the browser; a press of it never reaches the bot."""
+
+    text: str
+    url: str
+
+
 # Rows of buttons.
-Keyboard = tuple[tuple[Button, ...], ...]
+Keyboard = tuple[tuple[Button | LinkButton, ...], ...]
 ALLOWED_UPDATES = '["message","callback_query"]'
 MAX_CALLBACK_DATA = 64
 
 
 def keyboard_markup(keyboard: Keyboard | None) -> dict[str, Any]:
     """`reply_markup` for an inline keyboard; an empty one removes the buttons."""
-    rows = [[{"text": b.text, "callback_data": b.data} for b in row] for row in (keyboard or ())]
-    for row in rows:
-        for button in row:
-            if len(button["callback_data"].encode()) > MAX_CALLBACK_DATA:
-                raise ValueError("callback data longer than 64 bytes")
-    return {"inline_keyboard": rows}
+    return {"inline_keyboard": [[_markup(button) for button in row] for row in (keyboard or ())]}
+
+
+def _markup(button: Button | LinkButton) -> dict[str, str]:
+    if isinstance(button, LinkButton):
+        return {"text": button.text, "url": button.url}
+    if len(button.data.encode()) > MAX_CALLBACK_DATA:
+        raise ValueError("callback data longer than 64 bytes")
+    return {"text": button.text, "callback_data": button.data}
 
 
 class _Envelope(BaseModel):

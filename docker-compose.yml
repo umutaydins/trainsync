@@ -170,6 +170,7 @@ services:
       TELEGRAM_ALLOWED_CHAT_IDS: ${TELEGRAM_ALLOWED_CHAT_IDS:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}  # empty = no natural-language questions
       ASSISTANT_MODEL: ${ASSISTANT_MODEL:-claude-sonnet-5-5}
+      ASSISTANT_DAILY_LIMIT: ${ASSISTANT_DAILY_LIMIT:-50}  # questions per user per local day
       BOT_TONE: ${BOT_TONE:-neutral}  # reply wording and assistant persona (ADR 0016)
       BOT_LANG: ${BOT_LANG:-en}
       BOT_INTENSITY: ${BOT_INTENSITY:-normal}  # coach (P6.11, ADR 0030)

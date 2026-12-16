@@ -216,5 +216,12 @@ PACK = MessagePack(
         Key.COACH_ACTION_PLANNED: NEUTRAL.texts[Key.COACH_ACTION_PLANNED],
         Key.COACH_ACTION_FALLBACK: NEUTRAL.texts[Key.COACH_ACTION_FALLBACK],
         Key.COACH_FREE_WORKOUT: NEUTRAL.texts[Key.COACH_FREE_WORKOUT],
+        Key.PROPOSAL_TITLE: ("Haftalık değerlendirme. Programında şunları değiştirirdim",),
+        Key.PROPOSAL_APPLIED: (
+            "Haftalık değerlendirme. Ufak işler; ayarlarında yazdığı gibi programına işledim",
+        ),
+        Key.PROPOSAL_FOOTER: (
+            "Sen onaylamadan hiçbir şey değişmez. Onaylarsan hepsi birden uygulanır.",
+        ),
     },
 )

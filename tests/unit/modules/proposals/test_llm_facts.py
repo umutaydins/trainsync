@@ -207,6 +207,7 @@ def test_the_instructions_state_the_bounds_the_rules_hold() -> None:
         "`general` 15 for a compound and 15 for an accessory.",
         "A rest is 60 to 180 seconds, in steps of 15.",
         'A "custom exercise" stays where it is.',
+        "the app sets a lower weight by itself where a recent session gives it one.",
     ):
         assert bound in DRAFT_PROMPT, bound
     assert "{" not in DRAFT_PROMPT

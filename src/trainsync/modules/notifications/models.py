@@ -31,6 +31,8 @@ class NotificationKind(StrEnum):
     STATS_DIGEST_MONTH = "stats_digest_month"
     # The summary of a new Hevy workout (P9.15, ADR 0040); object_id = its workouts.id.
     HEVY_WORKOUT = "hevy_workout"
+    # The message of a weekly review's proposal (P9.9, ADR 0048); object_id = its proposals.id.
+    PROPOSAL = "proposal"
 
 
 class Notification(Base):

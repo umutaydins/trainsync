@@ -170,7 +170,7 @@ def scenarios(msg: Messages) -> dict[str, str]:
 
 
 def training_scenarios(msg: Messages) -> dict[str, str]:
-    """Every training and check-in key once, with sample numbers (P6.8, P6.9)."""
+    """Every training, check-in and proposal key once, with sample numbers (P6.8, P6.9, P9.9)."""
     sample: dict[str, object] = {
         "program": "Upper/Lower",
         "day_name": "Upper A",
@@ -207,7 +207,17 @@ def training_scenarios(msg: Messages) -> dict[str, str]:
     }
 
 
-TRAINING_GROUPS = {"today", "usage", "plates", "log", "done", "prs", "pr", "checkin"}
+TRAINING_GROUPS = {
+    "today",
+    "usage",
+    "plates",
+    "log",
+    "done",
+    "prs",
+    "pr",
+    "checkin",
+    "proposal",
+}
 
 
 def render_snapshot(pack: MessagePack) -> str:

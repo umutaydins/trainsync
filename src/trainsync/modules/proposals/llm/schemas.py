@@ -137,11 +137,11 @@ class LeftOutChange(BaseModel):
         "muscle seven days ago; `held_back`: more sets while the rules of the weekly review hold "
         "them back; `reps_out_of_range`: the range starts under 3 reps, ends above the highest "
         "for the goal and the exercise, is the wrong way round, or its ends are less than 3 or "
-        "more than 5 reps apart; `no_recent_session`: a higher range without a session of the last "
-        "28 days to take its weight from; `rest_out_of_range`: not 60 to 180 seconds in steps of "
-        "15; `exercise_not_offered`: not a built-in exercise for the same muscle and in the same "
-        "role, with equipment the program uses or none, that no day plans; also for a swap of an "
-        "exercise of your own"
+        "more than 5 reps apart; `no_recent_session`: a higher range at a place that has a start "
+        "weight, without a session there in the last 28 days to take the new weight from; "
+        "`rest_out_of_range`: not 60 to 180 seconds in steps of 15; `exercise_not_offered`: not a "
+        "built-in exercise for the same muscle and in the same role, with equipment the program "
+        "uses or none, that no day plans; also for a swap of an exercise of your own"
     )
 
 

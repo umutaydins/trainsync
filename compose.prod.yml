@@ -161,6 +161,7 @@ services:
       BOT_API_BASE_URL: http://api:8000
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       ASSISTANT_MODEL: ${ASSISTANT_MODEL:-claude-sonnet-5-5}
+      ASSISTANT_DAILY_LIMIT: ${ASSISTANT_DAILY_LIMIT:-50}  # questions per user per local day
     volumes:
       - ./config:/app/config:ro  # the owner's own coach lines (optional)
     mem_limit: 256m

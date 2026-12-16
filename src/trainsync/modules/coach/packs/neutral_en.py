@@ -187,5 +187,10 @@ PACK = MessagePack(
         Key.COACH_ACTION_PLANNED: ("Today: {day}, {time}.",),
         Key.COACH_ACTION_FALLBACK: ("Today: a 20-minute walk, now.",),
         Key.COACH_FREE_WORKOUT: ("free workout",),
+        Key.PROPOSAL_TITLE: ("Weekly review: proposed changes to your program",),
+        Key.PROPOSAL_APPLIED: (
+            "Weekly review: small changes made to your program, as your settings say",
+        ),
+        Key.PROPOSAL_FOOTER: ("Nothing changes until you approve. Approving applies all of it.",),
     },
 )

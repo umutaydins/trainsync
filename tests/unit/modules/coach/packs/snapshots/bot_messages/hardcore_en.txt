@@ -281,3 +281,12 @@ Check-in streak: 6 days. Don't break it.
 ## checkin.stale
 That button belongs to an earlier question. Send /report to start the check-in again.
 
+## proposal.title
+Weekly review. Here's what I'd change in your program
+
+## proposal.applied
+Weekly review. Small stuff, already in your program, as your settings say
+
+## proposal.footer
+Nothing moves until you approve. Approving applies all of it.
+

@@ -281,3 +281,12 @@ Rapor serisi: 6 gün. Bozma.
 ## checkin.stale
 Bu düğme önceki bir soruya ait. Raporu yeniden başlatmak için /report gönder.
 
+## proposal.title
+Haftalık değerlendirme. Programında şunları değiştirirdim
+
+## proposal.applied
+Haftalık değerlendirme. Ufak işler; ayarlarında yazdığı gibi programına işledim
+
+## proposal.footer
+Sen onaylamadan hiçbir şey değişmez. Onaylarsan hepsi birden uygulanır.
+

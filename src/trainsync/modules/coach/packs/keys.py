@@ -159,6 +159,11 @@ class Key(StrEnum):
     COACH_ACTION_PLANNED = "coach.action.planned"
     COACH_ACTION_FALLBACK = "coach.action.fallback"
     COACH_FREE_WORKOUT = "coach.free_workout"
+    # A proposal of the weekly review (P9.9, ADR 0048): its reasons and changes are in the neutral
+    # layer. `PROPOSAL_APPLIED` is the title over minor changes the review applied by itself.
+    PROPOSAL_TITLE = "proposal.title"
+    PROPOSAL_APPLIED = "proposal.applied"
+    PROPOSAL_FOOTER = "proposal.footer"
 
 
 def _fields(*names: str) -> frozenset[str]:
@@ -296,6 +301,9 @@ FIELDS: Mapping[Key, frozenset[str]] = {
     Key.COACH_ACTION_PLANNED: _fields("day", "time"),
     Key.COACH_ACTION_FALLBACK: _fields(),
     Key.COACH_FREE_WORKOUT: _fields(),
+    Key.PROPOSAL_TITLE: _fields(),
+    Key.PROPOSAL_APPLIED: _fields(),
+    Key.PROPOSAL_FOOTER: _fields(),
 }
 
 # Answers that stay calm in every tone: no pushing on rest or on being sick or injured

@@ -219,5 +219,10 @@ PACK = MessagePack(
         Key.COACH_ACTION_PLANNED: NEUTRAL.texts[Key.COACH_ACTION_PLANNED],
         Key.COACH_ACTION_FALLBACK: NEUTRAL.texts[Key.COACH_ACTION_FALLBACK],
         Key.COACH_FREE_WORKOUT: NEUTRAL.texts[Key.COACH_FREE_WORKOUT],
+        Key.PROPOSAL_TITLE: ("Weekly review. Here's what I'd change in your program",),
+        Key.PROPOSAL_APPLIED: (
+            "Weekly review. Small stuff, already in your program, as your settings say",
+        ),
+        Key.PROPOSAL_FOOTER: ("Nothing moves until you approve. Approving applies all of it.",),
     },
 )

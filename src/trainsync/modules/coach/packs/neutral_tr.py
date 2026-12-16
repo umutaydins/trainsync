@@ -188,5 +188,13 @@ PACK = MessagePack(
         Key.COACH_ACTION_PLANNED: ("Bugün: {day}, {time}.",),
         Key.COACH_ACTION_FALLBACK: ("Bugün: 20 dakika yürüyüş, şimdi.",),
         Key.COACH_FREE_WORKOUT: ("serbest antrenman",),
+        Key.PROPOSAL_TITLE: ("Haftalık değerlendirme: programın için önerilen değişiklikler",),
+        Key.PROPOSAL_APPLIED: (
+            "Haftalık değerlendirme: ayarlarında yazdığı gibi programına işlenen küçük "
+            "değişiklikler",
+        ),
+        Key.PROPOSAL_FOOTER: (
+            "Sen onaylayana kadar hiçbir şey değişmez. Onaylarsan hepsi birden uygulanır.",
+        ),
     },
 )

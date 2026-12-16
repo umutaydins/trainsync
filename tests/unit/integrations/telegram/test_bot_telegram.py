@@ -20,6 +20,7 @@ from tests.support.telegram import (
 )
 from trainsync.integrations.telegram.client import (
     Button,
+    LinkButton,
     TelegramApi,
     TelegramDeliveryUnknownError,
     TelegramError,
@@ -210,6 +211,18 @@ async def test_inline_keyboard_answer_and_removal(http: httpx.AsyncClient) -> No
         "chat_id": 42,
         "message_id": 9,
         "reply_markup": {"inline_keyboard": []},
+    }
+
+
+def test_a_link_button_has_an_address_and_no_callback_data() -> None:
+    keyboard = ((Button("Yes", "y"), LinkButton("Web", "https://dash.example/proposals")),)
+    assert keyboard_markup(keyboard) == {
+        "inline_keyboard": [
+            [
+                {"text": "Yes", "callback_data": "y"},
+                {"text": "Web", "url": "https://dash.example/proposals"},
+            ]
+        ]
     }
 
 
