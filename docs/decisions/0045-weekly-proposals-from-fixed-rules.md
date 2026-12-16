@@ -46,7 +46,8 @@ without the user. The plan and the lead's answers are in `docs/log/P9.5-brief.md
   `template_switch`, `volume_rebalance`. `low_adherence` and `template_switch` stand alone; for
   the others the first that fires on a place wins.
   - The load rules judge a place of the program by its own sessions, and only by those since its
-    rep range and start weight last changed, so one set of sessions is answered once.
+    rep range and start weight last changed, so an approved weight or rep range is not proposed
+    again from the same sessions.
   - A lift is stalled when, over three sessions at one load, neither its best set nor its total
     reps grew. Reps added across the sets are progress in double progression. Only sessions with
     the planned number of sets are compared, and a lift whose last session earned the
@@ -91,6 +92,8 @@ without the user. The plan and the lead's answers are in `docs/log/P9.5-brief.md
 - A program that existed before migration 0026 has its first version dated by that migration, so
   the load rules count its sessions from then on.
 - A rejected deload comes back the next week while the sessions still say the same.
+- A user who approves only the set of a deload or a stall, and not its weight or rep range, is asked
+  for one more set the next week from the same sessions.
 - A lifter who trains one day of three every week is asked for less three times in ten weeks, down
   to two short days: one of two is under 60 % again.
 - After "fewer days" the volume balance waits three reviews and then adds its sets all the same.
