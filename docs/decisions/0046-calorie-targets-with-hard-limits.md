@@ -57,7 +57,11 @@ from three files in `docs/research/`, named where they are used.
   to raise: 1.6 g/kg for a target below it or for none. A higher target is the user's and stays.
 - **The proposal** is a row of ADR 0045's table with `kind = nutrition`: typed changes of its own
   (calories, protein), each with a reason that holds its numbers, approved apart or together. It is
-  stale when the target, the weight goal or the profile behind the BMR changed since. A second weekly job
+  stale, and can only be rejected, when the user could get no proposal any more (no profile, no active
+  weight goal, or a birth year by which they may be under 18); when a target it replaces is another one;
+  for the calories when the goal or the BMR behind them changed, for the protein when a new height moves the
+  weight that counts; and from the eighth day after its Sunday on, also where no review ran since. Weights
+  and the food log do not make it stale: they move every day, and the next review reads them. A second weekly job
   makes it, for users with a profile and a weight goal, program or not. One may be pending per user.
   It is never applied without the user, and the table refuses it: `auto_apply_minor` is about training.
 - **Locks**: the user's row shared, the profile row, then the proposal.
@@ -119,5 +123,13 @@ from three files in `docs/research/`, named where they are used.
 - 0.75 % a week is more than 1 kg above about 133 kg, over the NHS's pace. The limit of 25 % stops nearly
   everyone earlier.
 - A present target less than 150 kcal beyond a limit stays until the next change.
+- The limits are those of the proposal's Sunday, and an approval does not work them out again. In the
+  simulation 0.07 % of the first or lower targets approved one to six days late lay more than 150 kcal below
+  the floor of that day (293 kcal at most), no more than of those approved on the Sunday and looked at as
+  many days later (0.09 %). The exception is a weight that falls under the line for a low BMI in the same
+  week, because the floor then jumps to the estimate: 7 late answers of 180 and 8 at once, by 821 kcal at
+  most. The next review then asks for a raise.
+- After a yes only a lower target rests. A raise that the user takes back is therefore asked again on the next
+  Sunday.
 - ADR 0019's factor of 1.2 for a sedentary day has no support for people who live freely (1.35 to 1.40);
   changing it is a task of its own.
