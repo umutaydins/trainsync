@@ -101,4 +101,5 @@ without the user. The plan and the lead's answers are in `docs/log/P9.5-brief.md
   user changes it or goes back to an older version. A swapped exercise keeps the dose.
 - `volume_rebalance` fires on programs the generator itself made with fewer than 6 weekly sets
   for a muscle, one set per muscle and week, until the bound is met.
-- P9.6 and P9.7 add `kind = nutrition` and `source = llm` to this table and reuse the change list.
+- P9.6 and P9.7 add `kind = nutrition` and `source = llm` to this table and reuse the change list. The
+  nutrition proposals have their own changes, reasons, staleness and weekly job: ADR 0046.

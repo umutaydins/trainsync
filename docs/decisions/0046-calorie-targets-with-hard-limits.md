@@ -1,0 +1,100 @@
+# 0046 — Calorie and protein targets: an estimate from the log and the weight, hard limits first, the user approves
+
+- Status: accepted by the lead under the Hevy delegation (`docs/conventions/agent-workflow.md`, "Owner delegation"); the owner reviews it at the Phase 9 checkpoint (P9.10)
+- Date: 2026-12-16
+
+## Context
+P9.6 estimates what a user burns from what they logged and how their weight moved, and proposes a
+calorie and a protein target toward their own weight goal. ADR 0019 says "The API never proposes
+targets or deficits"; the Phase 9 plan, which is later, asks for exactly that, with limits. People may
+eat by these numbers, so a wrong one can harm. The spec's own formula, simulated over months, breaks
+the spec's own limits: an estimate that is too low passes every limit on paper while the person's real
+deficit is far larger (27 % with two weights a week and 34 % with one, under a limit of 25 %). The
+plan, the simulation and the lead's answers are in `docs/log/P9.6-brief.md`; the health numbers come
+from three files in `docs/research/`, named where they are used.
+
+## Decision
+- **One sentence of ADR 0019 is replaced**: the API proposes targets, through the proposals of ADR 0045.
+  Everything else there stays: the formulas, every gap shown and never guessed, and a target the user
+  types below the BMR stored as entered with a neutral warning.
+- **The estimate** is `mean logged intake − slope of the weight × 7700 kcal`, over the longest window of
+  21 to 14 local days that ends yesterday.
+  - The slope is the median of the slopes between every two daily weights, not the change of the trend
+    weight: the trend lags by nine weighings, and that lag made the spec's estimate too low.
+  - A day counts as logged when its entries reach 80 % of the BMR, and 80 % of the window's days must.
+    The window holds six weights or more over at least twelve days.
+  - Four windows a week apart are smoothed, each new one counting one third. The estimate is computed
+    from the history at every call and never stored, so it never depends on when it was asked for.
+  - Outside 1.2 to 2.5 times the BMR there is no estimate (`energy-expenditure-range.md`). 1.2 marks what
+    nobody who is up and about burns; it does not show that a log is complete. Stricter choices (1.27,
+    1.35, a logged day at 87 %) were simulated: they protected nobody more and left small and less
+    active people without an estimate.
+- **Who gets no proposal, and no deficit.**
+  - No proposal at all for a user who may be under 18, judged by the birth year
+    (`energy-deficit-limits.md`).
+  - No target below the estimate while the trend weight or the weight goal lies below a BMI of 20, or 22
+    from the age of 70. These are the lines for a low BMI of the GLIM consensus. They are stricter than
+    underweight (18.5) and more permissive than the guidelines on weight loss, which start at 25.
+  - No calories and no protein without an active weight goal, without an estimate, or with fewer than
+    five logged days in the last seven.
+- **The limits, in this order.** Safety comes before the goal and before the step.
+  1. The floor: the highest of the BMR, 1200 kcal (female) or 1500 kcal (male)
+     (`energy-deficit-limits.md`), 75 % of the estimate, and a loss of 0.75 % of the trend weight a week.
+     The ceiling: 115 % of the estimate.
+  2. The rate the goal asks for, by its date. Without one, 0.5 % of the trend weight a week for a loss
+     and 0.25 % for a gain, a gain being at least the 150 kcal a proposal needs: below about 54.5 kg
+     0.25 % is less than that, and someone light who wants to gain would never get one
+     (`weight-change-rate-and-protein.md`). Toward the estimate once the goal is reached.
+  3. One step of at most 150 kcal from the present target. A target outside floor and ceiling is brought
+     to them at once: the step gives way, not the limit.
+- **The rhythm.** Nothing is proposed for a difference under 150 kcal. After an approved change no lower
+  target for two reviews, a higher one at any time. After a no, that question rests for two reviews.
+  Nobody who already eats less than a lower target is asked for it.
+- **Protein**: 1.6 to 2.2 g per kg of the trend weight, which counts up to the weight of a BMI of 30,
+  because the need does not grow with body fat (`weight-change-rate-and-protein.md`). The app proposes only
+  to raise: 1.6 g/kg for a target below it or for none. A higher target is the user's and stays.
+- **The proposal** is a row of ADR 0045's table with `kind = nutrition`: typed changes of its own
+  (calories, protein), each with a reason that holds its numbers, approved apart or together. It is
+  stale when the target, the weight goal or the profile behind the BMR changed since. A second weekly job
+  makes it, for users with a profile and a weight goal, program or not. One may be pending per user.
+  It is never applied without the user, and the table refuses it: `auto_apply_minor` is about training.
+- **Locks**: the user's row shared, the profile row, then the proposal.
+- **The way back** is the approved proposal: it holds the old target and the new one, and the user sets
+  the old one again like any target. There is no table of versions.
+- **No reason is given for silence.** Why a user got no proposal can be their age or their weight. It is
+  neither logged nor answered.
+
+## Alternatives considered
+- The spec's formula word for word: see the context.
+- A least-squares slope: one mistyped weight or five sick days move it by 600 kcal.
+- Any entry makes a logged day: someone who half-logs three days in ten reaches a real deficit of 31 %.
+- Ending the window today: an open day lowers the intake.
+- A stored weekly estimate: one missed run changes every later value.
+- No deficit below a BMI of 25, as the NHS app does: fully backed, but it leaves out most lean people who
+  train. 18.5: the line of harm itself, with no distance to it.
+- The step before the limits: the API would propose targets below the BMR, week after week.
+- Protein per kg of the whole weight at any BMI: 224 g for 140 kg, where the sources on obesity say that the
+  actual weight overestimates the need. Lowering a target above 2.2 g/kg: lean people in a deficit have
+  support for more.
+- A version table or a revert route for one number.
+- One weekly job for program and nutrition: an error in one half would cost the user the other.
+
+## Consequences
+- **Someone who logs about three quarters of what they eat, and everything once a target is approved,
+  reaches a real deficit of about 28 % (up to 34 % if they are very active) and loses about 1 % a week
+  for some four weeks, until the estimate has caught up.** The log cannot show it, and no bound that was
+  tried catches it without shutting out people who log well.
+- Someone who weighs once a week, or who hardly eats on two days of every week, gets no estimate.
+- An endurance athlete in heavy training can truly burn more than 2.5 times the BMR and gets none either.
+- The BMR is itself an estimate, off by more than 10 % for one person in five to one in three, and the
+  equation was made from people of 19 to 78.
+- The app does not know about a pregnancy, breastfeeding, an eating disorder, a kidney disease or another
+  illness. The one guard is that nothing is proposed without a weight goal the user set. The clients say who
+  should talk to a doctor or a dietitian first (P9.8, P9.9), beside the calories and beside the protein: in
+  kidney disease the guidelines give half of what is proposed here.
+- No guideline gives a rate for gaining weight; 0.25 % is the low end of what two reviews by one group say.
+- 0.75 % a week is more than 1 kg above about 133 kg, over the NHS's pace. The limit of 25 % stops nearly
+  everyone earlier.
+- A present target less than 150 kcal beyond a limit stays until the next change.
+- ADR 0019's factor of 1.2 for a sedentary day has no support for people who live freely (1.35 to 1.40);
+  changing it is a task of its own.
