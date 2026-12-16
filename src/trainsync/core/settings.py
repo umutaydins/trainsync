@@ -243,7 +243,9 @@ class Settings(BaseSettings):
     # Message pack for bot replies, notifications and the assistant prompt (ADR 0016).
     bot_tone: BotTone = "neutral"
     bot_lang: BotLang = "en"
-    # Natural-language questions in the bot (P5.7, ADR 0014); off while the key is empty.
+    # Natural-language questions in the bot (P5.7, ADR 0014); off while the key is empty. Key and
+    # model also serve the drafts and explanations of proposals, which have a switch of their own
+    # (`proposals_llm_enabled`).
     anthropic_api_key: SecretStr = SecretStr("")
     assistant_model: str = "claude-sonnet-5-5"
     assistant_rate_limit_per_hour: int = Field(default=20, ge=1)

@@ -98,7 +98,7 @@ class ChangeSource(StrEnum):
 
     USER = "user"  # the user: create, edit, revert
     ENGINE = "engine"  # a proposal of the weekly review, approved or applied as minor (P9.5)
-    LLM = "llm"  # an approved proposal of the LLM layer (P9.7)
+    LLM = "llm"  # a draft of the language model that the user approved (P9.7, ADR 0047)
 
 
 # A version's free text, and the stored snapshot's size in bytes of its JSON text (P9.4).

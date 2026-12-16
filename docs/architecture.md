@@ -13,7 +13,9 @@ active program can go back to Hevy as routines (ADR 0040). Once a week fixed rul
 user's active program and propose changes with their reasons, which the user approves or rejects
 (ADR 0045). For a user who logs food and weight the API estimates what they burn, and the same
 evening proposes a calorie and a protein target toward their own weight goal, within fixed limits;
-no target changes until that user approves (ADR 0046).
+no target changes until that user approves (ADR 0046). Where the owner switches it on, a user can
+also ask a language model for changes to their program and for an explanation of a proposal: the
+rules judge what it drafts, and what stands is a proposal like any other (ADR 0047).
 
 ## Components
 
@@ -32,7 +34,9 @@ no target changes until that user approves (ADR 0046).
 ```
 
 - **API process**: accounts and sessions (`/v1/auth`, `/v1/me`, owner-only `/v1/admin`), OAuth
-  endpoints, webhook endpoints, read API, health, metrics.
+  endpoints, webhook endpoints, read API, health, metrics. Since P9.7 it calls Anthropic's Messages
+  API for a draft or an explanation of a proposal, within the user's request and only while
+  `PROPOSALS_LLM_ENABLED` is on with a key (flow 7i, ADR 0047).
 - **Worker process**: backfill, incremental sync, webhook event processing, scheduled jobs
   (including the evening check-in prompt and the Monday / 1st-of-month progress digests, per user
   in each user's time zone), account purge; since Phase 9 the Hevy jobs of each connected user
@@ -134,7 +138,7 @@ flowchart TB
 | `integrations/hevy/` | HTTP client (key per call, never kept), models, errors, 5-minute budget, telemetry, `build_hevy_client` (P9.11, ADR 0040) | `core`, `integrations.resilience` |
 | `integrations/resilience/` | retry policy, circuit breaker class, breaker state in Redis per key prefix (ADR 0005, ADR 0040) | `core` |
 | `integrations/telegram/` | Bot API client, Telegram notifier | `core`, `integrations` |
-| `integrations/anthropic/` | the Messages API call, the assistant's tool definitions | — |
+| `integrations/anthropic/` | the assistant's turn and its tool definitions (`planner.py`, `tools.py`, ADR 0014); one request for a draft or an explanation of a proposal, with what became of it and its tokens (`structured.py`), and the schema of a draft (`draft_schema.py`) (P9.7, ADR 0047); the count per user and local day of both (`quota.py`) | `core` |
 | `integrations/openfoodfacts/` | product lookup | `core` |
 | `modules/auth/` | users, sessions, invites, password resets: argon2id hashing, login limits (Redis), `CurrentUser` dependency (Bearer / API key / service key + `X-Acting-User`), `/v1/auth` | `core` |
 | `modules/strava/` | OAuth routes bound to the signed-in user, athletes, encrypted tokens, `TokenManager`, `/v1/me/strava` | `auth`, `core`, `integrations` |
@@ -149,8 +153,8 @@ flowchart TB
 | `modules/users/` | `/v1/me`: profile, password, sessions, per-user settings (`user_settings`), export, deletion and the `purge_user` job | every module below it |
 | `modules/admin/` | owner-only `/v1/admin`: invites, account list, reset links | every module below it |
 | `modules/stats/` | `/v1/stats`: weekly totals and progress statistics (periods, endurance, strength, adherence, consistency, food, body, series, heatmap, PRs), the versioned cache and `user_data_versions` (ADR 0038); goals (P9.1, ADR 0042, flow 7f): the `goals` table, `/v1/goals` (`goal_router.py`, `goals.py`), a goal's series (`goal_series.py`) and its projection (`projection.py`, pure) | every module below it (reads check-ins, nutrition rules, user settings, body measurements) |
-| `modules/proposals/` | proposed program changes (P9.5, ADR 0045, flow 7g) and proposed calorie and protein targets (P9.6, ADR 0046, flow 7h): the `proposals` table (`models.py`), the typed changes and reasons it holds (`changes.py`), `/v1/proposals` (`router.py`, `schemas.py`), an approval and a rejection (`approval.py`), a list of changes applied to a content (`apply.py`, pure, the other direction of `program_diff.py`), what counts as minor (`minor.py`); the weekly review of a program: the run and who is due for it or for the review of the targets (`review.py`), its one read (`inputs.py`), the eight rules (`rules/`, pure), their firings as one list of changes (`build.py`, pure); in `nutrition/` the targets (P9.6): their typed changes and reasons (`changes.py`), the rule with its limits (`targets.py`, pure), its reads (`inputs.py`), when a proposal is stale (`approval.py`, pure) and the weekly run (`review.py`); the `review_program` and `review_nutrition` jobs and the one hourly cron that queues both, `schedule_program_reviews` (`tasks.py`). A layer of its own between `chat` and `stats`: it reads check-ins, goals, the trend weight, the training and the expenditure estimate, and writes programs through `ProgramRepository.change` and targets through `NutritionRepository.set_targets` | every module below it (training, check-in adherence, nutrition, goals, trend weight, user settings, the user's row) |
-| `modules/chat/` | the Telegram conversation over the read API: command features, parsing, formatting, assistant loop (daily limit per user), chat links (`telegram_chats`), `/v1/me/telegram` and the service-key-only `/v1/telegram/chats` | every module below it |
+| `modules/proposals/` | proposed program changes (P9.5, ADR 0045, flow 7g) and proposed calorie and protein targets (P9.6, ADR 0046, flow 7h): the `proposals` table (`models.py`), the typed changes and reasons it holds (`changes.py`), `/v1/proposals` (`router.py`, `schemas.py`), an approval and a rejection (`approval.py`), a list of changes applied to a content (`apply.py`, pure, the other direction of `program_diff.py`), what counts as minor (`minor.py`); the weekly review of a program: the run and who is due for it or for the review of the targets (`review.py`), its one read (`inputs.py`), the eight rules (`rules/`, pure), their firings as one list of changes (`build.py`, pure); in `nutrition/` the targets (P9.6): their typed changes and reasons (`changes.py`), the rule with its limits (`targets.py`, pure), its reads (`inputs.py`), when a proposal is stale (`approval.py`, pure) and the weekly run (`review.py`); the `review_program` and `review_nutrition` jobs and the one hourly cron that queues both, `schedule_program_reviews` (`tasks.py`); in `llm/` the language model's part (P9.7, ADR 0047, flow 7i): the two routes and the switch (`router.py`, `schemas.py`, `refusals.py`), a draft from the wish to the stored proposal (`draft.py`), the changes it may ask for (`changes.py`) and the rules that judge them (`bounds.py`, both pure), what is sent (`facts.py`, `explanation_facts.py`) with the constant instructions (`prompt.py`), an explanation and its checks (`explain.py`, `numbers.py`); the fixed text for a target (`nutrition/explanation.py`). A layer of its own between `chat` and `stats`: it reads check-ins, goals, the trend weight, the training and the expenditure estimate, and writes programs through `ProgramRepository.change` and targets through `NutritionRepository.set_targets` | every module below it (training, check-in adherence, nutrition, goals, trend weight, user settings, the user's row; of `coach` the guard rails, the neutral texts and the weekday of a day without one), `integrations/anthropic` |
+| `modules/chat/` | the Telegram conversation over the read API: command features, parsing, formatting, assistant loop (its limit per chat and hour; the one per user and day is `integrations/anthropic/quota.py` since P9.7), chat links (`telegram_chats`), `/v1/me/telegram` and the service-key-only `/v1/telegram/chats` | every module below it |
 | `modules/notifications/` | worker senders: new activity, the Hevy workout summary (`hevy_summary.py`, P9.15), check-in, coach, progress digests, stack alerts | everything below it |
 | `entrypoints/` | `api/app.py`, `worker/settings.py`, `bot/main.py`, `demo/`, `cli/` (owner tools: `invite`, `owner`) | everything |
 | `ops/` | backup CLI, retention, alert delivery | standard library only |
@@ -246,7 +250,7 @@ Accounts (Phase 8, ADR 0034, ADR 0036):
 | `sessions` | `id`, `user_id`, `token_hash` (SHA-256, unique), `user_agent`, `created_at`, `last_seen_at`, `expires_at`, `revoked_at` | expiry slides by `SESSION_TTL_DAYS` on use, capped at `SESSION_MAX_AGE_DAYS` from `created_at` |
 | `invites` | `id`, `code_hash` (unique), `note`, `created_by`, `created_at`, `expires_at`, `used_at`, `used_by`, `revoked_at` | single use, `INVITE_TTL_DAYS` |
 | `password_resets` | `id`, `user_id`, `token_hash` (unique), `created_at`, `expires_at`, `used_at` | owner-generated links, `RESET_TTL_MINUTES` |
-| `user_settings` | `user_id` (PK), `tone`, `intensity`, `profanity`, `lang`, `checkin_enabled`, `checkin_time`, `checkin_reminder_minutes`, `quiet_hours`, `workout_reminder_time`, `sugar_limit_g`, `country`, `stats_digest_enabled`, `auto_apply_minor` (migration 0028, P9.5), `updated_at` | NULL = the environment default (`BOT_TONE`, `CHECKIN_TIME`, `STATS_DIGEST_ENABLED`, `AUTO_APPLY_MINOR`, …); `country` picks the emergency number; `auto_apply_minor` lets the weekly review of the program apply minor changes without asking (flow 7g), never a calorie or protein target (flow 7h); replaces `chat_settings` |
+| `user_settings` | `user_id` (PK), `tone`, `intensity`, `profanity`, `lang`, `checkin_enabled`, `checkin_time`, `checkin_reminder_minutes`, `quiet_hours`, `workout_reminder_time`, `sugar_limit_g`, `country`, `stats_digest_enabled`, `auto_apply_minor` (migration 0028, P9.5), `updated_at` | NULL = the environment default (`BOT_TONE`, `CHECKIN_TIME`, `STATS_DIGEST_ENABLED`, `AUTO_APPLY_MINOR`, …); `country` picks the emergency number; `auto_apply_minor` lets the weekly review of the program apply minor changes without asking (flow 7g), never a calorie or protein target (flow 7h) and never a draft (flow 7i); replaces `chat_settings` |
 | `user_data_versions` | `user_id` (PK, FK cascade), `version` (bigint) | one row per user, created by a trigger on `users`; bumped by the `bump_user_data_version` row trigger on every table in `stats/models.py` `VERSIONED_TABLES` (activities, training, food, check-ins: migration 0018; body measurements and goals: migration 0024); the statistics cache key (ADR 0038) |
 | `telegram_chats` | `chat_id` (PK), `user_id` (unique), `linked_at` | one chat per user; `/link CODE` writes it, the code itself lives in Redis |
 
@@ -283,7 +287,7 @@ Training (Phase 6, per user since Phase 8, no `athlete_id`; every table below ha
 | `programs` | `id`, `name`, `goal` (strength / hypertrophy / general), `days_per_week`, `weeks`, `active`, `created_at`, `current_version` (migration 0026) | partial unique index: at most one active program per user. `current_version` is the latest version's number (at least 1, check) and the counter a writer raises under this row's lock (flow 7b); it has no default, so a program is inserted only by `ProgramRepository.add`, which writes its version 1 with it |
 | `program_days` | `id`, `program_id` (FK cascade), `day_index`, `name`, `weekday` (0–6, nullable), `start_time` (nullable); unique (`program_id`, `day_index`) | `weekday`/`start_time` drive the coach's reminders; null = default spread and `WORKOUT_REMINDER_TIME` (ADR 0030) |
 | `program_exercises` | `id`, `program_day_id` (FK cascade), `exercise_id`, `position`, `sets`, `rep_min`, `rep_max`, `rest_seconds`, `start_weight_kg`, `progression` | `start_weight_kg` is the weight of the first session; one that an approved or applied proposal changed is also the next session's, once (P9.5, flow 7b, "Planning") |
-| `program_versions` | `id`, `user_id`, `program_id` (FK cascade), `version` (unique with `program_id`), `snapshot` (jsonb), `change_source` (user / engine / llm), `reason` (nullable), `restored_version` (nullable), `created_at`; index (`user_id`, `program_id`) | P9.4, ADR 0043, migration 0026: one row per change of a program's content, never changed once written; it goes with its program or its account. `snapshot` is the whole content after the change, format 1 (`training/program_snapshot.py`): name, goal, weeks and the days in place order, each with its weekday, start time and planned exercises in position order; no id and no `active`. Checks: `version` at least 1, `restored_version` (set by a revert, the number it restored) at least 1 and below `version`, `reason` at most 500 characters, `snapshot` a JSON object of at most 64 KiB. Version 1 is written with the program (`ProgramRepository.add`: `POST /programs`, the demo seed), and by migration 0026 for every program that existed before it, of its content then, dated by the migration; both as `user` without a reason. Every later version comes from `ProgramRepository.change`. Not in `VERSIONED_TABLES` (the statistics do not read it); exported with the user's data. `user`: the user created, edited or reverted the program. `engine` (P9.5): a proposal the user approved, or minor changes the weekly review applied; its `reason` is the ids of the rules, such as `deload, stalled_lift` (flow 7g). Nothing writes `llm` yet (P9.7) |
+| `program_versions` | `id`, `user_id`, `program_id` (FK cascade), `version` (unique with `program_id`), `snapshot` (jsonb), `change_source` (user / engine / llm), `reason` (nullable), `restored_version` (nullable), `created_at`; index (`user_id`, `program_id`) | P9.4, ADR 0043, migration 0026: one row per change of a program's content, never changed once written; it goes with its program or its account. `snapshot` is the whole content after the change, format 1 (`training/program_snapshot.py`): name, goal, weeks and the days in place order, each with its weekday, start time and planned exercises in position order; no id and no `active`. Checks: `version` at least 1, `restored_version` (set by a revert, the number it restored) at least 1 and below `version`, `reason` at most 500 characters, `snapshot` a JSON object of at most 64 KiB. Version 1 is written with the program (`ProgramRepository.add`: `POST /programs`, the demo seed), and by migration 0026 for every program that existed before it, of its content then, dated by the migration; both as `user` without a reason. Every later version comes from `ProgramRepository.change`. Not in `VERSIONED_TABLES` (the statistics do not read it); exported with the user's data. `user`: the user created, edited or reverted the program. `engine` (P9.5): a proposal the user approved, or minor changes the weekly review applied; its `reason` is the ids of the rules, such as `deload, stalled_lift` (flow 7g). `llm` (P9.7): a draft of the language model that the user approved, whole or in part; its `reason` is `llm_draft` (flow 7i) |
 | `workouts` | `id`, `client_id` (uuid, unique per user), `program_day_id` (nullable, set null), `program_version_id` (nullable, FK `program_versions` set null, partial index; migration 0026), `started_at`, `ended_at`, `notes`, `strava_activity_id` (link, no FK), `source` (`app` / `hevy`, default `app`; migration 0022) | started with `PUT` by `client_id`: a retried start is one workout (ADR 0017); a start from a program day stores the version of the day's program current at the start (flow 7b), which a repeated start, a later change and a revert never move; a Hevy workout started from a routine of the user's `hevy_routines` gets that day and the version the routine was pushed with, once (P9.17, flow 1g, step 12); a free workout, any other Hevy one and one from before migration 0026 have none, and no answer shows the version yet; a `hevy` workout is imported from Hevy (`hevy_workouts`) and read-only here (ADR 0040). A `hevy` workout's `strava_activity_id` is written by the match (P9.15, flow 1e): its Strava strength twin, no unique index; an app workout's is never written by it. The demo seed writes the links of its own workouts of both sources, and its `hevy` workouts have a program day and version but no `hevy_workouts` row (P9.19). The consistency statistics leave out an activity that any workout of the user links to (flow 7e) |
 | `workout_sets` | `id`, `client_id` (uuid, unique per user), `workout_id` (FK cascade), `exercise_id`, `set_index`, `reps`, `weight_kg` numeric(6,2), `rpe`, `is_warmup`, `completed_at`, `rest_seconds` | upsert on `client_id`: a retried log is one row |
 | `daily_checkins` | `id`, `date` (unique per user, local day), `status` (done / partial / skipped / rest / sick_or_injured), `workout_id` (nullable, set null), `reason_note`, `sleep_hours`, `energy_1_5`, `body_weight_kg`, `created_at`, `updated_at` | upsert on (`user_id`, `date`); a body weight is also written as that date's day entry in `body_measurements` (source `checkin`, in the user's zone), the row `PUT /v1/training/body-metrics/{day}` writes too (P6.9, ADR 0020, ADR 0042) |
@@ -311,11 +315,11 @@ weight the service shows is such a daily value: `GET /v1/training/body-metrics`,
 statistics' body block and weight series, the trend and goal progress.
 
 Proposals (Phase 9; P9.5, ADR 0045, migration 0028, flow 7g; P9.6, ADR 0046, migration 0029,
-flow 7h):
+flow 7h; P9.7, ADR 0047, no migration, flow 7i):
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `proposals` | `id`, `user_id`, `kind` (program / nutrition), `program_id` (nullable, FK `programs` cascade), `base_version` (nullable), `source` (rules / llm), `status` (pending / approved / rejected / expired / applied), `payload` (jsonb), `reasons` (jsonb), `review_date`, `applied_version` (nullable), `applied_changes` (integer[], nullable), `note` (nullable), `created_at`, `decided_at` (nullable); indexes (`user_id`, `id`) and (`program_id`, `review_date`); partial unique indexes `uq_proposals_pending_program`: at most one pending proposal per program, and `uq_proposals_pending_nutrition` (migration 0029): at most one pending `nutrition` proposal per user | one row per proposal, read, approved and rejected as one list. `payload` is the list of changes, each with the index of its reason and whether it is minor: for a program an entry of the version diff's vocabulary (ADR 0043), for `nutrition` a target with its `before` and `after` (`nutrition/changes.py`); `reasons` the rules that fired with the numbers they saw, no sentence (`changes.py`, `nutrition/changes.py`); each a JSON array that is not empty, of at most 128 KiB (checks). `base_version` is the program's version the changes were computed against, `review_date` the local Sunday of the review, `applied_version` the version an approval or the review itself wrote (null for `nutrition`: the profile has none), and `applied_changes` the indexes of the changes that went in. Checks: a `program` proposal has a program and a version and another kind neither; `decided_at` null exactly while it is pending; `applied_changes` exactly on an approved or applied one, and `applied_version` exactly on such a `program` one; a `nutrition` proposal never `applied` (migration 0029); `note` (1 to 500 characters, the user's words, never logged) only on a rejected one. Both keys are cascades, so the purge needs no deferred key. Not in `VERSIONED_TABLES`; exported with the user's data. Nothing writes `llm` yet (P9.7) |
+| `proposals` | `id`, `user_id`, `kind` (program / nutrition), `program_id` (nullable, FK `programs` cascade), `base_version` (nullable), `source` (rules / llm), `status` (pending / approved / rejected / expired / applied), `payload` (jsonb), `reasons` (jsonb), `review_date`, `applied_version` (nullable), `applied_changes` (integer[], nullable), `note` (nullable), `created_at`, `decided_at` (nullable); indexes (`user_id`, `id`) and (`program_id`, `review_date`); partial unique indexes `uq_proposals_pending_program`: at most one pending proposal per program, and `uq_proposals_pending_nutrition` (migration 0029): at most one pending `nutrition` proposal per user | one row per proposal, read, approved and rejected as one list. `payload` is the list of changes, each with the index of its reason and whether it is minor: for a program an entry of the version diff's vocabulary (ADR 0043), for `nutrition` a target with its `before` and `after` (`nutrition/changes.py`); `reasons` the rules that fired with the numbers they saw, no sentence (`changes.py`, `nutrition/changes.py`); each a JSON array that is not empty, of at most 128 KiB (checks). `base_version` is the program's version the changes were computed against, `review_date` the local Sunday of the review, of a draft the local day the user asked for it, `applied_version` the version an approval or the review itself wrote (null for `nutrition`: the profile has none), and `applied_changes` the indexes of the changes that went in. Checks: a `program` proposal has a program and a version and another kind neither; `decided_at` null exactly while it is pending; `applied_changes` exactly on an approved or applied one, and `applied_version` exactly on such a `program` one; a `nutrition` proposal never `applied` (migration 0029); `note` (1 to 500 characters, the user's words, never logged) only on a rejected one. Both keys are cascades, so the purge needs no deferred key. Not in `VERSIONED_TABLES`; exported with the user's data. `source` `llm` (P9.7, ADR 0047, flow 7i) is a draft the user asked a language model for: of a program alone, with one reason `llm_draft` per place it changes, no sentence of the model and nothing of what the rules left out. It is never `applied`; code and tests hold that, no check of the table does |
 
 Nutrition (Phase 6, P6.4, per user since Phase 8, no `athlete_id`; ADR 0019):
 
@@ -1083,7 +1087,8 @@ RPE 1–10 in 0.5 steps) and JSON numbers in responses.
     (`ProgramRepository.add`), and so does the demo seed. `PUT /programs/{id}` (the program looked
     up first, so `404` comes before the `400` of an unknown exercise) and `POST
     /programs/{id}/revert` go through `change`, and so do, outside these routes, the approval of a
-    proposal and the weekly review's minor changes (`engine`; P9.5, flow 7g). Activation, delete
+    proposal (`engine`, or `llm` for a draft; P9.5, P9.7, flows 7g and 7i) and the weekly review's
+    minor changes (`engine`). Activation, delete
     and generate write none:
     `activate` changes a state, not content; a delete takes the program's versions with it
     (cascade), and its workouts stay with both links null; generate is a preview.
@@ -1130,8 +1135,7 @@ RPE 1–10 in 0.5 steps) and JSON numbers in responses.
     timeline and diff view come with P9.8, the bot's approvals with P9.9. Since P9.18 the web's
     program editor keeps each day's weekday and start time when it saves (A11 of
     `docs/log/P9.4-brief.md`; ADR 0043, "Consequences", names the fault), so a save no longer
-    writes `day_rescheduled` entries for days whose schedule the user left alone. The LLM layer's
-    versions (`llm`) come with P9.7, through `change`.
+    writes `day_rescheduled` entries for days whose schedule the user left alone.
   - **To Hevy (P9.17).** After the commit, an activation, and a `PUT` or a revert whose `change`
     wrote a version of the active program, queue the routine push by job name, and so do a
     finish that finished a workout, whose sets change the suggestions, and since P9.5 the approval
@@ -1167,7 +1171,7 @@ RPE 1–10 in 0.5 steps) and JSON numbers in responses.
   /programs` to save it. Each `planned` exercise of a workout has a `suggestion` from double
   progression (`progression.py`: `start` / `increase` / `hold` / `deload`, with `weight_kg`).
   One weight comes before the progression's, once (P9.5, ADR 0045): a start weight that an
-  `engine` (or `llm`) version changed is the suggestion for that place of the program, a day and
+  `engine` or `llm` version changed is the suggestion for that place of the program, a day and
   the occurrence of the exercise in it, with `from_proposal` true; `action` then only compares it
   with the last weight. It ends with the first session started after that version that has a set
   of the exercise beyond the warm-up, unless that session followed another day of the program that
@@ -1354,7 +1358,8 @@ Once a week eight fixed rules review each user's active program against their tr
 typed changes with a reason for each. Nothing in the program changes until that user approves,
 except minor changes for a user who chose so. `modules/proposals`; diagrams 41 and 42. No provider
 is called and no LLM takes part. The table, the routes and the cron also serve the proposals of
-calorie and protein targets, whose review, rule and approval are flow 7h's.
+calorie and protein targets, whose review, rule and approval are flow 7h's; the table and an approval
+also serve the drafts a user asks a language model for (flow 7i).
 - **Who is due** (`review.py`, `reviews_due`): the cron `schedule_program_reviews`, hourly at
   minute 37, takes the users who are not deleted and due for one of the two weekly reviews, and
   keeps those whose local time (`users.timezone`) is Sunday 20:00 or later. The review of the program
@@ -1370,21 +1375,24 @@ calorie and protein targets, whose review, rule and approval are flow 7h's.
   it queued, `users` for programs and `nutrition_users` for targets; a review still queued or running
   counts in neither.
 - **The run** (`run_review`; the job has no kept result, so a later hour can queue it again):
-  1. In a transaction of its own every pending `program` proposal of the user from an earlier Sunday
-     becomes `expired`, whatever its program. A deleted account ends the run before that
-     (`no_user`).
+  1. In a transaction of its own every pending `program` proposal of the user from before the Sunday
+     becomes `expired`, whatever its program: the rules' of an earlier Sunday, and a draft of an
+     earlier day (flow 7i). A deleted account ends the run before that (`no_user`).
   2. The read, in one session without a lock (`inputs.py`): the active program with its versions
      since the window began, the workouts with a logged set (app and Hevy) and the check-ins of the
-     28 local days that end on the Sunday, the program's proposals of the three reviews before,
-     the active `weight` and `e1rm` goals, the trend weight on the Sunday (flow 7f) and the
+     28 local days that end on the Sunday, the rules' proposals for the program of the three reviews
+     before, the active `weight` and `e1rm` goals, the trend weight on the Sunday (flow 7f) and the
      exercises the user can see. No active program: `no_program`. A program that has a proposal of
-     this Sunday, whatever became of it, was reviewed: `already_reviewed`.
+     the rules of this Sunday, whatever became of it, was reviewed: `already_reviewed`. A draft is
+     read nowhere here, so a run writes the same with and without one.
   3. The rules (below), pure functions over those values. Nothing fires: `nothing`, and the next
      hour looks again, so a session logged in between still counts.
   4. The write, one transaction that locks the program row first. A program with another version
      than the one read, or deleted, or not the active one any more: nothing is written and the job
-     goes again after 5 s by arq `Retry` (line `program_review_rerun`, at most 3 tries). Else one
-     `pending` proposal holds what fired, on the version read (`proposed`).
+     goes again after 5 s by arq `Retry` (line `program_review_rerun`, at most 3 tries). Else a
+     draft that waits for the program expires, also where the run only applies minor changes
+     (point 5): the rules go first. And one `pending` proposal holds what fired, on the version
+     read (`proposed`).
   5. Auto-apply: with the user's `auto_apply_minor` on (null: `AUTO_APPLY_MINOR`, default false) a
      firing whose changes are all minor is written into the program in that transaction, all of
      them as one `engine` version, and recorded as an `applied` proposal; the rest is one pending
@@ -1395,8 +1403,8 @@ calorie and protein targets, whose review, rule and approval are flow 7h's.
   6. After the commit a version the run wrote queues the routine push (flow 1g, step 2).
 
   Line `program_review`: `user_id`, `program_id`, `review_date`, `outcome`, `proposal_id`, `rules`,
-  `pending_changes`, `applied_changes`, `applied_version`, `expired`: ids, rule ids and counts,
-  never a weight, a change or a note.
+  `pending_changes`, `applied_changes`, `applied_version`, `expired` (what point 1 expired, and the
+  draft that gave way in point 4): ids, rule ids and counts, never a weight, a change or a note.
 - **The rules** (`rules/`; the order is `rules/__init__.py`'s). A session of an exercise is a
   workout of either source with at least one working set of it that has a rep. A working set logged
   with 0 reps is a set of that session, below any minimum, as the progression counts it (P9.6); a
@@ -1441,37 +1449,39 @@ calorie and protein targets, whose review, rule and approval are flow 7h's.
   index, or `{}` for all, and `POST /{id}/reject` with an optional `{"note": …}`. Each change says
   whether it was `applied`, `stale` marks a pending proposal that an approval would refuse, for a
   program's because the program has another version by now (for targets: flow 7h), and `exercises`
-  holds every exercise the changes and reasons name.
+  holds every exercise the changes and reasons name. The list's answer also has `llm_enabled`,
+  whether the two routes of flow 7i answer on this server.
 - **An approval** of a program's proposal (`approval.py`) writes the selected changes as one version
-  (`engine`, its reason the ids of their rules) and records it on the proposal (`applied_version`,
-  `applied_changes`).
+  (`engine`, or `llm` for a draft, its reason the ids of their rules) and records it on the proposal
+  (`applied_version`, `applied_changes`).
   Refused, with nothing written: `409 proposal_decided` for one that is not pending; `409
   proposal_stale` once the program has another version, since a proposal is never rebased; `422
   unknown_change` for an index it does not hold; `422 incomplete_group` for a part of the changes
-  that go together (the regenerated program of `low_adherence`); `422 selection_not_applicable`
-  when the diff of the result is not exactly the selection or the program routes would refuse it,
-  which no proposal of the rules reaches; `400 unknown exercise ids` for an exercise that is gone.
-  A revert (flow 7b) takes an `engine` version back like any other. **A rejection** changes nothing
+  that go together (the regenerated program of `low_adherence`, or what a draft changes at one
+  place); `422 selection_not_applicable` when the diff of the result is not exactly the selection or
+  the program routes would refuse it, which no proposal of the rules and no draft reaches;
+  `400 unknown exercise ids` for an exercise that is gone. A revert (flow 7b) takes an `engine` or
+  `llm` version back like any other. **A rejection** changes nothing
   in the program, and a stale proposal can still be rejected. Lines `proposal_decided` (`outcome`,
   `changes`, `version`) and `proposal_refused` (`status`, `outcome`).
 - **Locks**: the program row (`FOR UPDATE`), then proposal rows, then the program's content, in
   every transaction that writes both, so approvals, reviews, hand edits and the user's Hevy writers
-  (flow 1g, step 13) take turns at the program row. The expiry and a rejection touch proposal rows
+  (flow 1g, step 13) take turns at the program row, and so does the write of a draft, which holds the
+  user's row shared before it (flow 7i). The expiry of point 1 and a rejection touch proposal rows
   only and take no program row.
 - **Isolation, export, deletion**: `proposals` carries `user_id` with `ON DELETE CASCADE`; every
   statement is scoped to the user, and another user's proposal answers `404` like a missing one.
   `GET /v1/me/export` holds the rows, the note included; they go with the program or the account.
 - **Not built yet**: no screen and no bot command shows a proposal of either kind (the web's inbox
   with its diff view and the switch for `auto_apply_minor` are P9.8, the bot's weekly review with
-  its buttons is P9.9), and the demo seeds none and its worker runs no review (P9.10). The LLM layer
-  (`llm`) comes with P9.7.
+  its buttons is P9.9), and the demo seeds none and its worker runs no review (P9.10).
 
 ### 7h. Expenditure estimate and calorie targets (Phase 9, P9.6, ADR 0046)
 For a user who logs food and weight the API estimates what they really burn. Once a week it may
 propose a calorie and a protein target toward their own weight goal, within fixed limits. No target
 changes without that user's approval. `modules/nutrition` holds the estimate,
 `modules/proposals/nutrition` the rest; diagrams 41 and 42. No provider is called and no LLM takes
-part.
+part, also not in the explanation of such a proposal, which is a fixed text (flow 7i).
 - **The estimate** (`GET /v1/nutrition/tdee`, signed in, the caller's own; `expenditure.py`, pure;
   `tdee.py`, the reads of one user) is `mean logged intake − slope of the weight × 7700 kcal per kg`.
   - *Days* are local days up to yesterday, because today's log is still open: a food log by the
@@ -1594,6 +1604,126 @@ part.
   none has the texts on what the limits do not hold (the web is P9.8, the bot P9.9). An approved
   target shows where a typed one does: the Food page, the profile, the statistics and `/kcal`.
 
+### 7i. Drafts and explanations by a language model (Phase 9, P9.7, ADR 0047)
+A user can ask a language model for changes to their active program, in their own words, and for a
+short explanation of a proposal. The model only asks for changes: fixed rules judge each one, and what
+stands is a proposal like any other (flow 7g), which changes nothing until the user approves.
+`modules/proposals/llm` and `integrations/anthropic/structured.py`; the third picture of diagram 41,
+and 42.
+- **Off by default, and only when a user asks.** The two routes answer while `PROPOSALS_LLM_ENABLED`
+  is on and `ANTHROPIC_API_KEY` is set. Else both answer `404 llm_disabled`, whatever the fields of
+  the body hold, and `llm_enabled` of `GET /v1/proposals` is false. The key alone, which may be there
+  for the bot's questions, turns nothing on. The API process asks the model (`ASSISTANT_MODEL`) within
+  the user's request; it makes the client at its start, and only while the feature is on. No cron and
+  no weekly review asks it.
+- **A draft** (`POST /v1/proposals/draft`, `{"request": …}` of 1 to 300 characters; `draft.py`), in an
+  order in which nothing is held while the model answers and no refusal costs a call:
+  1. The words of the wish. One in which the word lists of `coach/guardrails.py` find distress or pain
+     is not sent: `422 mentions_distress` or `mentions_pain`, for which a client has a calm text
+     (P9.8).
+  2. One session reads and is closed: what a weekly review reads (flow 7g, point 2), as of the user's
+     local day (`read_for_draft`). Its past goes up to that day, so a draft on a Monday knows the set
+     that Sunday's deload took. No active program: `404 no active program`. A proposal that waits for
+     the program, the rules' or a draft: `409 proposal_pending`; the user decides on it first.
+  3. The count of the day: `429 llm_daily_limit` once `PROPOSALS_LLM_DAILY_LIMIT` (10) is used up.
+  4. One request to the Messages API, without tools, its answer bound by a constant schema
+     (`draft_schema.py`), with no session, transaction or lock. It ends after 25 seconds, a second try
+     by the SDK included. What the model declines, Anthropic runs again on its own fallback model
+     within the same request, as for the bot's questions.
+  5. The rules judge what came (below).
+  6. Where something stands, one transaction holds the user's row `FOR KEY SHARE`, locks the program
+     and looks again at its version, at whether it is the active one and at what waits (`409
+     program_changed`, `409 proposal_pending`). It stores one `pending` proposal with `source` `llm`.
+     Where nothing stands nothing is stored, and `proposal` of the answer is null.
+- **What leaves for a draft** (`facts.py`): the program's goal and its weekly sets per muscle; of each
+  day its number, its weekday and, only where it is one of the generator's own names, its name; of each
+  place the exercise, its muscle, equipment and role, the sets, the rep range and the rest; the
+  exercises offered for a swap, with their ids; and the wish, the one text of the user's that does. A
+  day without a weekday is sent with the one of the default spread on which the app expects it, since
+  "Thursday" in a wish means nothing without it. **What stays here**: body weight, everything about
+  food, the weights lifted, the name of the program, a day's name the user chose, dates, notes and ids
+  of the user; an exercise of their own is sent as "custom exercise".
+- **What the model may ask for, and the bounds** (`changes.py`, `bounds.py`, both pure): another number
+  of sets, another rep range, another rest, or another exercise, each with a place of the program and
+  the new value. Days, names, the goal, the order and the weights are not among them. The changes are
+  judged in the model's order, each together with those that stand already, so of two that do not go
+  together the later one is left out.
+  - *Places*: at most 8 in a draft, one change of a kind at each and a swap beside none; none where the
+    day plans the exercise twice.
+  - *Sets*: 1 to 5. No raise takes a muscle above 24 planned sets a week, and no cut leaves it under 6.
+    A muscle gets at most 2 more than the program planned for it seven days before, and none while a
+    `goal_volume_cut` or a `low_adherence` of the last three weeks, or a deload whose set is still off,
+    holds them back.
+  - *Reps*: from 3 up, the ends 3 to 5 apart, no higher than a stall may lead to at that place. A range
+    that goes up at either end needs a session there in the last 28 days, where the program has a
+    start weight; for an exercise with progression `double` it comes with the weight the e1RM of the
+    last one predicts, as with `stalled_lift`, never above the one lifted there.
+  - *Rest*: 60 to 180 seconds in steps of 15.
+  - *Exercise*: a built-in one with the same primary muscle and role, with equipment the program uses or
+    none, that no day plans. An exercise of the user's own is neither offered nor swapped out.
+
+  Raises and cuts of a muscle are added up apart, so a part of the draft that the user approves stays
+  inside the bounds too. The 2 sets and the 8 places come from a simulation, not from a source
+  (ADR 0047). What does not stand is named in `left_out` of the answer, with one of fifteen codes
+  (`LeftOutCode`, `llm/schemas.py`), and counted in the line; it is stored nowhere.
+- **A draft beside the weekly review** (flow 7g). Its `review_date` is the local day it was asked for:
+  one from Monday to Saturday expires with the next Sunday's review in any case, one from a Sunday
+  can wait until the Sunday after it. A review that proposes or applies anything expires a draft that
+  waits for the program, in the same transaction. To the rules a draft is no review of its Sunday and
+  no part of their memory, and an approved one is what an edit by hand is. No change of a draft is
+  ever `minor`, so nothing applies one without the user. Its approval is flow 7g's: each place is a
+  reason of its own, taken or left as a whole, and the version has `change_source` `llm`.
+- **An explanation** (`POST /v1/proposals/{id}/explanation`, for the caller's proposal of any status).
+  - *Of a program's proposal* the model writes it, in the user's language and the same in every tone
+    (`explain.py`), in the order above: the read, the count, which it shares with the drafts, the call.
+    What leaves (`explanation_facts.py`): for each reason a fixed sentence on what its rule saw, the
+    numbers it saw and those that can be counted from them (the sessions, the sets in each, the days a
+    week after); and the first 20 changes with the value before, the value after and, of a number, the
+    difference (of a rename, a schedule, an order or a whole day only that there is one).
+    The weight before a change is the one last lifted, where the reason holds it, and not the start
+    weight the program stores, which can be months old. No place, index, id or date is among them, no name the
+    user gave, and of a `goal_volume_cut` neither the trend weight nor that there is such a goal.
+  - *Its checks*: at most 1200 characters; no number but one that was sent, as it is or rounded
+    (`numbers.py` reads digits and the number words of the language); none of the guard rails of
+    ADR 0030 broken. A text that fails one is not shown (`503 llm_no_answer`), and no second call is
+    made.
+  - *Of calorie and protein targets* it is a fixed text from the typed reasons
+    (`nutrition/explanation.py`, the `target.*` texts of `coach/packs/neutral.py`), one paragraph for
+    the calories and one for the protein. No call, no count and no line. It says what each limit holds
+    and never whom a limit is for, and does not show `aimed_kcal`.
+
+  `source` of the answer says who wrote the text, `llm` or `rules`. It is neither stored nor logged:
+  each request makes it anew.
+- **What the checks do not see** (ADR 0047, "Consequences", with how it was counted).
+  - *A wrong sentence with right numbers*, and "half" or "twice". In 71 made-up good texts in which each
+    number was moved by a plausible step, 9 % of the wrong weights passed and 52 % of the wrong small
+    counts (sets, reps, sessions off by 1 or 2), because a small number nearly always stands somewhere
+    in the request; 3 of the 71 were refused as they were. So a client shows the proposal's own reasons
+    beside the text, never the text alone (P9.8, P9.9).
+  - *Most words on one's health.* Of 20 made-up sentences the lists knew 3; "I am pregnant" or "I have a
+    heart condition" would be sent, and a draft made. Of 28 plain wishes they refused 2, both with "pull
+    back". Better lists are proposed (M6, `docs/tasks/M6-words-for-pain-and-illness.md`).
+  - *Whether a draft is any good.* The bounds say what it may change, not whether it serves the wish. No
+    real model was asked: the tests script one.
+- **No answer**: `503` with `llm_timeout`, `llm_unavailable` (not reached, or an error status), or
+  `llm_no_answer` (refused, cut off, empty, not readable, or a text that failed a check). Nothing is
+  written, and the call counts in the day's limit.
+- **The limit, and the lines.** Drafts and the model's explanations share one count per user and local
+  day in Redis (`proposals_llm:daily:…`, two days), apart from the bot's questions. It is raised before
+  the call; the owner is exempt from it and from nothing else. Line `proposal_draft`: `user_id`,
+  `program_id`, `proposal_id`, `outcome`, `changes`, `left_out_codes` (how many per code), `model`,
+  `llm_in`, `llm_out`, `duration_ms`; `proposal_explained` the same without the program and the counts,
+  with `lang`. `model` is the one that answered, and `llm_in` and `llm_out` are the tokens of every
+  attempt, under names that the redaction leaves readable. A timeout or a provider that fails is also a
+  `warning` `llm_unavailable` with the class of the error and nothing else of it, since the SDK's error
+  holds the request with the key. No line holds the wish, a change or a text, and a refusal before the
+  call writes none: that a wish spoke of pain is about the person.
+- **Isolation, export, deletion**: as in flow 7g; a draft is a row of `proposals`. What Anthropic
+  receives it keeps for up to 30 days, longer when it flags it (ADR 0047).
+- **Not built yet**: no screen and no bot command asks for a draft or shows an explanation (the web is
+  P9.8, the bot P9.9), and the privacy page does not say yet what is sent (P9.8). The feature stays off
+  until it does (`docs/operations.md`, "Drafts and explanations by a language model").
+
 ### 8. Operations
 - `GET /health/live` (process up), `GET /health/ready` (DB + Redis reachable).
 - `GET /metrics` Prometheus endpoint on the API; each worker serves its own on
@@ -1608,6 +1738,10 @@ part.
   and off, a key stored while it is off, what a rollback of each Phase 9 migration loses, and the
   owner checks 39 to 54: `docs/operations.md`, "Hevy" and "Deploy and rollback"; a user's steps:
   `docs/hevy-setup.md`.
+- Drafts and explanations by a language model (P9.7, ADR 0047, flow 7i): off unless
+  `PROPOSALS_LLM_ENABLED` is on with `ANTHROPIC_API_KEY`; both compose files pass the two to the
+  `api` service, which the bot's key alone does not turn on. What has to be there first, what it
+  costs and what its lines say: `docs/operations.md`, "Drafts and explanations by a language model".
 - Public demo (P7.9, ADR 0028): `compose.demo.yml` runs the same image with `DEMO_MODE=true`.
   `DemoReadOnlyMiddleware` answers every non-GET request and `/auth/strava/*` with
   `403 This is a read-only demo.` (header `X-Trainsync-Demo: read-only`) before routing; the only
@@ -1664,7 +1798,7 @@ part.
 | A pushed routine deleted in the Hevy app (P9.17) | Hevy answers `404` to its update: the row forgets it, it no longer counts as made, and the day's routine is made again in the same run, so it is not reported as unmanaged | no fault test; integration: `test_a_routine_deleted_in_hevy_is_made_again` in [`tests/integration/modules/hevy/test_hevy_routine_push.py`](../tests/integration/modules/hevy/test_hevy_routine_push.py) |
 | Hevy refuses a routine or a template the push sends (P9.17) | a refused routine keeps the day's hash (flow 1g, step 7) and `hevy_refused:<status>` and is not sent again until the day changes; a refused template leaves its exercise out of the routine (`template_failed:<ids>`, or `no_exercises` when nothing is left to send) and stays in the day's hash, so that create is sent again only once the day changes; each a `warning` with the status, never Hevy's text, and the run goes on with the next day | no fault test; integration: `test_a_refused_payload_is_not_sent_again_until_it_changes`, `test_a_template_hevy_refuses_leaves_its_exercise_out`, `test_a_refused_template_is_not_sent_again_while_the_day_is_unchanged`, `test_a_changed_day_sends_its_refused_template_again` and `test_a_changed_day_refused_again_is_not_sent_again` in [`tests/integration/modules/hevy/test_hevy_routine_push.py`](../tests/integration/modules/hevy/test_hevy_routine_push.py) |
 | The routine push switched off, or switched off during a run (P9.17) | nothing is sent: the job checks the switch at its read and again in the transaction before every write, so a switch turned off after the folder was made sends no routine; the rows of days outside the active program still go; the mapping stays, so a workout from a routine sent before keeps getting its day; the `off` line counts what the run removed and made before it stopped | no fault test; integration: `test_with_push_off_nothing_is_ever_sent` (activation, edit, revert, finish, a Hevy apply and the cron with the push off, and the switch turned off after the folder) and `test_the_off_line_holds_what_the_run_did` (the rows removed, and the folder made before the switch went off) in [`tests/integration/modules/hevy/test_hevy_routine_push.py`](../tests/integration/modules/hevy/test_hevy_routine_push.py) |
-| A weekly review run twice for one Sunday: a later hour of the evening, or a job queued again (P9.5, P9.6) | a program with a proposal of that Sunday, whatever became of it, was reviewed (`already_reviewed`, nothing written), and so were the targets of a user with a nutrition proposal of it; the partial unique indexes (one pending proposal per program, one of targets per user) are the backstop. Two runs for the same targets at once take turns at the profile's row. A run that found nothing leaves no mark, so the next hour reviews again, with what was logged in between | no fault test; integration: `test_a_second_run_proposes_nothing_more` and `test_a_program_with_a_proposal_of_this_sunday_was_reviewed` (every status) in [`tests/integration/modules/proposals/test_program_review.py`](../tests/integration/modules/proposals/test_program_review.py); for the targets `test_targets_with_a_proposal_of_this_sunday_were_reviewed` (every status) and `test_the_next_run_of_the_evening_looks_again` in [`tests/integration/modules/proposals/test_nutrition_review.py`](../tests/integration/modules/proposals/test_nutrition_review.py), `test_two_reviews_of_the_same_targets_take_turns` in [`tests/integration/modules/proposals/test_proposal_locks.py`](../tests/integration/modules/proposals/test_proposal_locks.py), `test_the_table_holds_one_pending_nutrition_proposal_a_user` in [`tests/integration/modules/proposals/test_nutrition_proposals.py`](../tests/integration/modules/proposals/test_nutrition_proposals.py) |
+| A weekly review run twice for one Sunday: a later hour of the evening, or a job queued again (P9.5, P9.6) | a program with a proposal of the rules of that Sunday, whatever became of it, was reviewed (`already_reviewed`, nothing written; a draft of that Sunday does not count, P9.7), and so were the targets of a user with a nutrition proposal of it; the partial unique indexes (one pending proposal per program, one of targets per user) are the backstop. Two runs for the same targets at once take turns at the profile's row. A run that found nothing leaves no mark, so the next hour reviews again, with what was logged in between | no fault test; integration: `test_a_second_run_proposes_nothing_more` and `test_a_program_with_a_proposal_of_this_sunday_was_reviewed` (every status) in [`tests/integration/modules/proposals/test_program_review.py`](../tests/integration/modules/proposals/test_program_review.py); for the targets `test_targets_with_a_proposal_of_this_sunday_were_reviewed` (every status) and `test_the_next_run_of_the_evening_looks_again` in [`tests/integration/modules/proposals/test_nutrition_review.py`](../tests/integration/modules/proposals/test_nutrition_review.py), `test_two_reviews_of_the_same_targets_take_turns` in [`tests/integration/modules/proposals/test_proposal_locks.py`](../tests/integration/modules/proposals/test_proposal_locks.py), `test_the_table_holds_one_pending_nutrition_proposal_a_user` in [`tests/integration/modules/proposals/test_nutrition_proposals.py`](../tests/integration/modules/proposals/test_nutrition_proposals.py) |
 | A program edited, deleted or switched during its weekly review (P9.5) | the write locks the program row and compares it with what was read: nothing is proposed or applied over a version the review has not seen; the job goes again after 5 s by arq `Retry` (at most 3 tries) and reads anew; once the tries run out, the next hour of the evening queues it again | no fault test; integration: `test_a_program_that_moves_during_the_run_is_reviewed_again` (edited, deleted, another one activated) in [`tests/integration/modules/proposals/test_program_review.py`](../tests/integration/modules/proposals/test_program_review.py), `test_a_review_beside_a_hand_edit_runs_again` in [`tests/integration/modules/proposals/test_proposal_locks.py`](../tests/integration/modules/proposals/test_proposal_locks.py) |
 | The nutrition profile saved, or a proposal of targets decided, during the weekly review of the targets (P9.6) | the review holds the profile's row from before its first read to its commit, so the two take turns and nothing is asked over a target it has not seen; there is no `Retry`. An approval that came first stays approved and is not asked again; one that waited for the review finds its proposal `expired` (`409 proposal_decided`) and writes no target. The goal's row is not locked: a goal changed within the run leaves a proposal that is stale from the start, and that Sunday gets no second one | no fault test; integration: `test_a_review_of_targets_beside_a_saved_profile_reads_the_new_target`, `test_a_review_of_targets_beside_an_approval_waits_for_it`, `test_an_approval_beside_a_review_finds_its_proposal_expired` and `test_a_review_of_targets_holds_the_user_and_the_profile_then_writes_the_proposals` (the recorded statements) in [`tests/integration/modules/proposals/test_proposal_locks.py`](../tests/integration/modules/proposals/test_proposal_locks.py); none for the goal |
 | A weekly review that fails on an unexpected error, such as a database that is down (P9.5, P9.6) | arq ends the job and does not try it again. For a program nothing of its write transaction stays, and what it expired stays expired; the review of the targets is one transaction, so nothing of it stays and last Sunday's proposal still waits. Each is a job of its own: an error in one does not cost the user the other. No result is kept, so the next hour's run queues it again: that run is the retry. After the last of the four runs between 20:00 and midnight, the user's time, that Sunday has no review; the next one reads its own days, and a proposal of targets that still waits is stale from the eighth day after its Sunday on | no fault test, and none of a failing review: `test_the_burst_worker_runs_the_review` (the same job id can be queued again after a run) in [`tests/integration/modules/proposals/test_program_review.py`](../tests/integration/modules/proposals/test_program_review.py) and `test_the_burst_worker_runs_both_reviews` in [`tests/integration/modules/proposals/test_nutrition_review.py`](../tests/integration/modules/proposals/test_nutrition_review.py); who is due at which hour: `test_each_user_s_review_is_queued_on_their_sunday_evening` in [`tests/integration/modules/proposals/test_review_schedule.py`](../tests/integration/modules/proposals/test_review_schedule.py) |
@@ -1673,3 +1807,8 @@ part.
 | A proposal of targets approved after a target, the goal or the profile behind it changed, beside a save of the profile, or more than a week late (P9.6) | the approval compares them under the profile's row lock: `409 proposal_stale`, nothing written; one that meets a save in progress waits for it and then answers the same. From the eighth day after its Sunday in the user's zone it is refused in any case, also where the worker stood still and no review expired it. New weights and food do not make it stale; its limits are those of its Sunday (flow 7h, "Stale") | no fault test; integration: `test_a_stale_proposal_can_only_be_rejected`, `test_what_the_targets_do_not_rest_on_leaves_a_proposal_as_it_was` and `test_a_proposal_is_stale_from_the_eighth_day_of_the_user_s` in [`tests/integration/modules/proposals/test_nutrition_proposals.py`](../tests/integration/modules/proposals/test_nutrition_proposals.py), `test_an_approval_beside_a_saved_profile_finds_the_target_changed` in [`tests/integration/modules/proposals/test_proposal_locks.py`](../tests/integration/modules/proposals/test_proposal_locks.py); unit: [`tests/unit/modules/proposals/test_targets_stale.py`](../tests/unit/modules/proposals/test_targets_stale.py) |
 | A proposal approved or rejected twice: a second tap, two approvals at once (P9.5, P9.6) | the second reads the status under the row locks and answers `409 proposal_decided`; one version is written, or the targets once | no fault test; integration: `test_a_proposal_is_decided_once` and `test_two_approvals_at_once_apply_once` in [`tests/integration/modules/proposals/test_proposals_api.py`](../tests/integration/modules/proposals/test_proposals_api.py); for targets `test_a_proposal_is_decided_once` in [`tests/integration/modules/proposals/test_nutrition_proposals.py`](../tests/integration/modules/proposals/test_nutrition_proposals.py) and `test_an_approval_of_targets_beside_another_decision_writes_nothing` in [`tests/integration/modules/proposals/test_proposal_locks.py`](../tests/integration/modules/proposals/test_proposal_locks.py) |
 | A food log with gaps, or one that cannot be true (P9.6) | a day whose entries stay below 80 % of the BMR is left out of the mean; with fewer than 80 % of the days logged, or with too few weights, there is no estimate, and the gap is named; nor is there one outside 1.2 to 2.5 times the BMR. Without an estimate, or with fewer than five logged days in the last seven, nothing is proposed. One mistyped weight hardly moves the slope. **Not caught**: a log that leaves out about a quarter of the food every day looks like a true one, and the estimate and the target are then too low until about four weeks after it became complete (flow 7h, "What the limits do not hold") | no fault test; unit: [`tests/unit/modules/nutrition/test_expenditure.py`](../tests/unit/modules/nutrition/test_expenditure.py); integration: `test_what_is_missing_is_named_and_nothing_is_guessed` in [`tests/integration/modules/nutrition/test_tdee.py`](../tests/integration/modules/nutrition/test_tdee.py), `test_a_user_who_gets_no_proposal` in [`tests/integration/modules/proposals/test_nutrition_review.py`](../tests/integration/modules/proposals/test_nutrition_review.py) |
+| The language model is slow, not reached, refuses, is cut off or answers what cannot be read (P9.7) | the call ends after 25 seconds, a second try by the SDK included, and the route answers `503` with `llm_timeout`, `llm_unavailable` or `llm_no_answer`. Nothing is written and no database connection was held; the call counts in the day's limit. The line of the call has the outcome, and a timeout or a provider that fails also a `warning` `llm_unavailable`, without the error's text. The weekly reviews, the approvals and the fixed text for a target never ask the model | no fault test; integration: `test_a_model_that_gives_nothing_to_use_is_a_503_and_writes_nothing` and `test_no_connection_is_out_while_the_model_answers` in [`tests/integration/modules/proposals/test_llm_draft.py`](../tests/integration/modules/proposals/test_llm_draft.py), `test_a_model_that_gives_no_text_is_a_503` in [`tests/integration/modules/proposals/test_llm_explanation.py`](../tests/integration/modules/proposals/test_llm_explanation.py), `test_no_weekly_job_asks_the_model` in [`tests/integration/modules/proposals/test_llm_beside_review.py`](../tests/integration/modules/proposals/test_llm_beside_review.py); unit: [`tests/unit/integrations/anthropic/test_structured.py`](../tests/unit/integrations/anthropic/test_structured.py) |
+| The language model asks for something the rules would refuse (P9.7) | each change is judged by itself together with those that stand, and what does not stand is left out with a code; the rest becomes the proposal, and where nothing stands there is none. Nothing the rules would refuse can be approved from a draft, as a whole or in part | no fault test; unit: `test_no_part_of_a_draft_holds_what_the_rules_refuse` (20,000 random programs, histories and lists) in [`tests/unit/modules/proposals/test_llm_property.py`](../tests/unit/modules/proposals/test_llm_property.py), [`tests/unit/modules/proposals/test_llm_bounds.py`](../tests/unit/modules/proposals/test_llm_bounds.py); integration: `test_where_nothing_stands_nothing_is_stored` in [`tests/integration/modules/proposals/test_llm_draft.py`](../tests/integration/modules/proposals/test_llm_draft.py) |
+| The program edited, switched or deleted, its account deleted, or another proposal stored while the language model answers (P9.7) | the write looks again under the program's lock: `409 program_changed` or `409 proposal_pending`, and nothing is stored; of two drafts asked for at once one is. A weekly review that runs during the call goes first | no fault test; integration: `test_what_moves_during_the_call_is_never_written_over` in [`tests/integration/modules/proposals/test_llm_draft.py`](../tests/integration/modules/proposals/test_llm_draft.py), `test_a_review_while_the_model_answers_goes_first` in [`tests/integration/modules/proposals/test_llm_beside_review.py`](../tests/integration/modules/proposals/test_llm_beside_review.py), `test_a_draft_beside_a_hand_edit_finds_the_program_changed`, `test_a_draft_beside_a_review_s_write_finds_its_proposal`, `test_of_two_drafts_at_once_one_is_stored`, `test_a_draft_beside_the_account_s_deletion_writes_nothing` and `test_a_draft_holds_the_user_then_the_program_and_writes_the_proposal_alone` (the recorded statements) in [`tests/integration/modules/proposals/test_proposal_locks.py`](../tests/integration/modules/proposals/test_proposal_locks.py); none of a purge that begins while the draft's write holds the user's row |
+| A draft that waits, is approved or was rejected when the weekly review of its program runs (P9.7) | the review writes what it would write without one: a draft of that Sunday is no review of it and no draft is part of the rules' memory. A draft that waits expires when the review proposes or applies anything, and one of an earlier day in any case. Nothing of a draft is applied without the user, also with `auto_apply_minor` on | no fault test; integration: `test_a_review_writes_the_same_beside_a_draft_which_gives_way`, `test_a_draft_of_the_sunday_is_no_review_of_it`, `test_an_approved_draft_is_to_the_rules_what_an_edit_by_hand_is`, `test_a_review_that_only_applies_minor_changes_expires_the_draft_too` and `test_where_no_rule_fires_a_draft_waits_on_until_the_next_week` in [`tests/integration/modules/proposals/test_llm_beside_review.py`](../tests/integration/modules/proposals/test_llm_beside_review.py) |
+| An explanation names a number that was not sent, is too long or breaks a guard rail (P9.7) | the text is not shown: `503 llm_no_answer`, the line names the check, and the call counts. **Not caught**: a right number in a wrong sentence, and about half of the wrong small counts, since the number stands elsewhere in the request (flow 7i, "What the checks do not see") | no fault test; integration: `test_a_text_that_breaks_a_check_is_not_shown` and `test_a_text_on_the_edge_of_the_checks_is_shown` in [`tests/integration/modules/proposals/test_llm_explanation.py`](../tests/integration/modules/proposals/test_llm_explanation.py); unit: [`tests/unit/modules/proposals/test_llm_explanation_texts.py`](../tests/unit/modules/proposals/test_llm_explanation_texts.py) (`test_a_right_number_in_a_wrong_sentence_passes` among them), [`tests/unit/modules/proposals/test_llm_numbers.py`](../tests/unit/modules/proposals/test_llm_numbers.py) |

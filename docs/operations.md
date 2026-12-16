@@ -221,6 +221,12 @@ way.
 | 0021 Hevy exercise links (P9.13) | drops `hevy_exercise_links` | the exercises the links made stay as the user's own; a reconnect finds them again by their slug (ADR 0040, "Leaving") |
 | 0020 Hevy connections (P9.12) | drops `hevy_connections` and `hevy_api_keys` | every stored Hevy key, connection and webhook secret is lost; each user connects again and sets the webhook up again on Hevy's site |
 
+P9.7, the drafts by a language model, has no migration. The rollback of the first Phase 9 deploy drops
+the table with them. A later rollback, to a deploy that has 0028 and not P9.7, would leave drafts in
+`proposals` that the older code cannot read (it does not know the reason `llm_draft`): that user's list
+of proposals and the weekly review of that program would fail. It concerns only a deployment where a
+draft was made.
+
 The rollback reads the migration files of the checkout, so the checkout must be at the deployed
 SHA (the script refuses otherwise and says which `git switch --detach` to run).
 
@@ -500,6 +506,69 @@ requests per 5 minutes. Checks 43, 47, 49, 50, 52 and 53 write to your real Hevy
 workout, a webhook, routines, body entries or a template. Whether your account may hold such test
 data is yours to decide when you run the check.
 
+## Drafts and explanations by a language model
+
+Design: [ADR 0047](decisions/0047-llm-drafts-judged-by-the-rules.md), task P9.7; flow 7i in
+[architecture.md](architecture.md), which says what is sent. A user asks for changes to their program in
+their own words, or for an explanation of a proposal. Each is one paid request to Anthropic with the
+owner's key. Off by default, and switching it on is the owner's: it costs money and sends users' data to
+a third party.
+
+- **Before it goes on**:
+  1. The privacy page of the web says what is sent and how long Anthropic keeps it. That text comes with
+     P9.8 and is not there yet: until it is, the switch stays off.
+  2. Recommended: better word lists (M6, [the task](tasks/M6-words-for-pain-and-illness.md)). A wish that
+     speaks of pain, illness or distress is not sent, as far as the lists know the words, and they know
+     few: 3 of 20 made-up sentences on one's health. "I am pregnant" and "I have a heart condition" would
+     be sent, and a draft made.
+  3. A monthly spend limit at Anthropic, on a workspace of its own for this key: Claude Console → Spend
+     limits → "Workspace limits" (`platform.claude.com/docs/en/manage-claude/workspaces`, "Setting
+     workspace limits", read on 2026-12-16). The app limits calls and not money.
+- **On**: `ANTHROPIC_API_KEY` and `PROPOSALS_LLM_ENABLED=true` in `.env.prod`, then
+  `scripts/mac-prod.sh up` (`restart` would keep the old values). Both are needed, and the switch goes to the `api` service
+  alone. **The key goes to the bot too, where it turns the bot's natural-language questions on** (ADR
+  0014): the two share one variable. Check: `scripts/mac-prod.sh logs api | grep proposals_llm_enabled`
+  shows a line with the `model`, and `ts_get /v1/proposals` ("Owner checks 39 to 54: keys" above) has
+  `"llm_enabled":true`. The switch is for every account: there is no setting per user.
+- **Try it first yourself**: no test shows whether a real model's drafts make sense, how often its
+  explanations pass the checks, how its Turkish reads or how long it takes (the gate task P9.10 asks for
+  these tries). The owner has no daily limit.
+- **Off** (the default): `PROPOSALS_LLM_ENABLED=false`, then `scripts/mac-prod.sh up`. Both routes answer
+  `404 llm_disabled`. A draft that waits stays and can be approved or rejected, and what was approved
+  stays in the program. The weekly reviews are the same either way.
+- **What it costs at most**, estimated and not measured: about 0.05 USD a request, with 4,000 tokens in
+  and the highest 4,096 out, on `claude-sonnet-5-5` at 2 and 10 USD per million tokens (Anthropic's
+  price page, read on 2026-12-16). The SDK may try a second time, so about 0.10 USD a call and, at the
+  limit of 10 calls, 1 USD per user and day. The program with the most exercises the API takes sends
+  more than twice as many tokens in. Another `ASSISTANT_MODEL` has another price, and so has the model
+  Anthropic falls back to when the first one declines. The owner's own calls have no limit.
+- **The daily limit**: `PROPOSALS_LLM_DAILY_LIMIT` (10), drafts and explanations together, per user and local
+  day; a call that failed counts. With 0 only the owner can ask. The explanation of a calorie or protein
+  target is a fixed text: it costs nothing and counts for nothing.
+- **"It did not answer"**: a first draft after a quiet day can end in `503 llm_timeout`, and asking again is
+  the answer. Anthropic prepares the form of the answer at its first use and forgets it about a day after
+  the last one, and a call has 25 seconds in all; how much of them that takes was not measured. An
+  explanation that ends in `503 llm_no_answer` can have been refused by our own checks (`ungrounded`
+  below) or by the model; asking again makes another text, and counts again.
+- **Watch**: `scripts/mac-prod.sh logs api | grep -e proposal_draft -e proposal_explained -e llm_unavailable`.
+  Every line that follows a call has `user_id`, `outcome`, `model` (the one that answered), `llm_in` and
+  `llm_out` (tokens, of every attempt) and `duration_ms`; a draft's also `changes` and `left_out_codes`, how
+  many changes the rules left out per code. None holds the wish, a change or a text.
+
+  | Line | `outcome` | What it means |
+  | --- | --- | --- |
+  | `proposal_draft` | `proposed` | a draft waits for the user |
+  | | `nothing` | no change stood (`left_out_codes` says why), or the model asked for none |
+  | | `program_changed`, `proposal_pending` | the program was edited, or another proposal came, while the model answered; nothing was stored |
+  | `proposal_explained` | `explained` | the text was shown |
+  | | `ungrounded`, `too_long`, `body`, `slur`, `calorie_punishment` | the text was not shown: a number that was not sent, more than 1200 characters, or a guard rail of ADR 0030 |
+  | both | `timeout`, `unavailable` | no answer within 25 seconds, or Anthropic not reached or an error from it; beside it a `warning` `llm_unavailable` with the class of the error, such as `AuthenticationError` for a key it does not take |
+  | both | `refused`, `cut_off`, `empty`, `no_json`, `other_form` | the model declined, stopped before the end, or gave nothing that can be read |
+
+  No line is written for the explanation of a target, nor for a refusal before the call (`404`, `409`, `422`,
+  `429`): that a wish spoke of pain or distress is about the person.
+- **If the key leaks**: "Rotating secrets".
+
 ## Accounts
 
 Design: [ADR 0034](decisions/0034-accounts-and-opaque-sessions.md),
@@ -643,6 +712,7 @@ All secrets live in `.env.prod` (and, for the web app, in Vercel's environment).
 | `STRAVA_WEBHOOK_VERIFY_TOKEN` | change it, `mac-prod.sh up`, then `strava-subscription.py delete` and `create` (Strava checks it only when subscribing) | none |
 | `POSTGRES_PASSWORD` | `scripts/mac-prod.sh compose exec postgres psql -U trainsync -c "ALTER USER trainsync PASSWORD '<new>'"`, then set it in `.env.prod`, `mac-prod.sh up` | the app reconnects with the new password |
 | `TELEGRAM_BOT_TOKEN` | BotFather → `/revoke`, new token into `.env.prod` (and the GitHub secret for uptime alerts: `gh secret set TELEGRAM_BOT_TOKEN`), `mac-prod.sh up` | the bot is silent until the new token is in |
+| `ANTHROPIC_API_KEY` | a new key in the Claude Console into `.env.prod`, `mac-prod.sh up`, then delete the old one there | the bot's questions and, where they are on, the drafts and explanations fail until the new value is in. Two services hold it, `bot` and, since P9.7, `api`, the one the internet reaches |
 | `DASHBOARD_SESSION_SECRET` (Vercel) | change in Vercel → redeploy | every browser cookie becomes unreadable: everyone signs in again (the API sessions behind them expire on their own) |
 | A user's password or sessions | the user: change the password (`POST /v1/me/password`, ends every other session) or sign out one session (`DELETE /v1/me/sessions/{id}`); the owner: a reset link (Accounts) | a reset ends every session of that account |
 | Backup age key (`BACKUP_AGE_RECIPIENT` / identity) | see "Backups and restore": new key pair, new recipient in `.env.prod`; **keep the old identity** as long as backups made with it are within retention (6 months) | old backups still need the old identity to restore |

@@ -44,8 +44,8 @@ All diagrams are Mermaid, so GitHub renders them inline. They describe the desig
 - [38. Sequence — Hevy body measurements](#38-sequence--hevy-body-measurements-p916)
 - [39. Sequence — Hevy routine push](#39-sequence--hevy-routine-push-p917)
 - [40. State — Hevy connection](#40-state--hevy-connection-p912-adr-0040)
-- [41. Sequence — weekly reviews and approval of a proposal](#41-sequence--weekly-reviews-and-approval-of-a-proposal-p95-p96-adr-0045-adr-0046)
-- [42. State — proposal](#42-state--proposal-p95-p96-adr-0045-adr-0046)
+- [41. Sequence — weekly reviews, a draft, and approval of a proposal](#41-sequence--weekly-reviews-a-draft-and-approval-of-a-proposal-p95-to-p97-adr-0045-to-adr-0047)
+- [42. State — proposal](#42-state--proposal-p95-to-p97-adr-0045-to-adr-0047)
 
 ---
 
@@ -91,7 +91,7 @@ flowchart LR
             hooks["webhooks routers<br/>/webhooks/strava · /webhooks/hevy (P9.15)"]
             read["read API<br/>/v1/* · /v1/stats progress (ADR 0038)<br/>/v1/nutrition/tdee: expenditure estimate (P9.6)"]
             hevyr["hevy router<br/>/v1/me/hevy (PATCH: routine push switch, P9.17) · /v1/me/hevy/exercises<br/>/v1/me/hevy/webhook-secret (P9.15)"]
-            props["proposals router (P9.5, P9.6)<br/>/v1/proposals: list, get, approve, reject"]
+            props["proposals routers (P9.5 to P9.7)<br/>/v1/proposals: list, get, decide, draft, explain"]
             ops["health + /metrics"]
         end
 
@@ -189,6 +189,7 @@ flowchart LR
     dispatch -- "plain text" --> assistant
     assistant -- "plan tool calls" --> anthropic
     assistant -- "rate limit per chat, daily limit per user" --> redis
+    props -. "drafts, explanations (P9.7)" .-> anthropic
     cmds --> readapi
     assistant --> readapi
     readapi -- "X-API-Key (service) + X-Acting-User" --> principal
@@ -215,7 +216,9 @@ In the web, routes compose features; the language and time zone of every render 
 The web holds no API key: each browser's API session token travels sealed in its httpOnly cookie
 (ADR 0034). The bot acts as the user its chat is linked to, with a service key the public gateway
 cannot impersonate because it strips `X-Acting-User` (ADR 0036). New-activity notifications run in the worker with its own
-Telegram client, so they do not depend on the bot process.
+Telegram client, so they do not depend on the bot process. Anthropic's API is asked by the bot for
+a question and, while `PROPOSALS_LLM_ENABLED` is on, by the API process for a draft or an explanation
+of a proposal that the user asks for (P9.7, ADR 0047, diagram 41).
 
 ## 2. Deployment diagram (docker compose)
 
@@ -262,13 +265,15 @@ flowchart TB
     bot -- "getUpdates / sendMessage" --> telegram
     worker -- "notifications" --> telegram
     bot -. "questions" .-> anthropic
+    api -. "drafts (P9.7)" .-> anthropic
 ```
 
 Without `TELEGRAM_BOT_TOKEN` the bot does not poll (it only serves its metrics and stays healthy)
 and the worker uses the `NullNotifier`, so the stack and `make compose-smoke` behave the same with
 or without a token. Hevy is off unless `HEVY_ENABLED` is set (in `.env` or the shell); then the
 api and the worker call `fake-hevy` (`HEVY_API_BASE_URL`), with the seeded keys
-`fake-hevy-key-1` and `fake-hevy-key-2`.
+`fake-hevy-key-1` and `fake-hevy-key-2`. There is no fake of Anthropic's API in the stack: the key
+alone turns the bot's questions on, and the key with `PROPOSALS_LLM_ENABLED` the drafts (P9.7).
 
 ## 3. Data model (ER)
 
@@ -517,7 +522,9 @@ workout keeps the version that was current when it started. `proposals` (P9.5, A
 0028) holds what the weekly review proposes to change in a program, at most one pending per
 program. Since P9.6 (ADR 0046, migration 0029) it also holds proposed calorie and protein targets
 (`kind` `nutrition`): no program and no version, at most one pending per user and never `applied`;
-an approval writes them into `nutrition_profile` (section "Strava, sync and nutrition").
+an approval writes them into `nutrition_profile` (section "Strava, sync and nutrition"). Since P9.7
+(ADR 0047, no migration) a draft that the user asked a language model for is a row of it too, with
+`source` `llm`: of a program alone, and under the same limit of one pending per program.
 
 ```mermaid
 erDiagram
@@ -570,7 +577,7 @@ erDiagram
         int version "UK with program_id, from 1"
         jsonb snapshot "the whole content, format 1, no ids"
         varchar change_source "user | engine | llm"
-        text reason "nullable, an engine version: its rules' ids"
+        text reason "nullable, an engine or llm version: its reasons' ids"
         int restored_version "nullable, the version a revert restored"
         timestamptz created_at
     }
@@ -580,11 +587,11 @@ erDiagram
         varchar kind "program | nutrition"
         bigint program_id FK "cascade, null for another kind"
         int base_version "nullable, the version the changes were computed against"
-        varchar source "rules | llm"
+        varchar source "rules | llm, a draft the user asked for"
         varchar status "pending | approved | rejected | expired | applied"
         jsonb payload "typed changes, each with its reason's index"
         jsonb reasons "rule ids with their numbers"
-        date review_date "the user's local Sunday"
+        date review_date "the user's local Sunday, of a draft the day asked for"
         int applied_version "nullable, the program version it wrote"
         int_array applied_changes "nullable, the indexes of the changes that went in"
         text note "nullable, the user's, on a rejection"
@@ -831,6 +838,9 @@ classDiagram
         +str dashboard_public_url
         +SecretStr anthropic_api_key
         +str assistant_model
+        +bool proposals_llm_enabled
+        +int proposals_llm_daily_limit
+        +bool proposals_llm_active
         +notify_chat_id() int|None
     }
 
@@ -2507,11 +2517,12 @@ reaches a connection (404) and no job calls Hevy; the disconnect job, the re-pro
 Strava match still run, and a stored key stays until Hevy is on again or the account is deleted
 (`docs/operations.md`, "Hevy").
 
-## 41. Sequence — weekly reviews and approval of a proposal (P9.5, P9.6, ADR 0045, ADR 0046)
+## 41. Sequence — weekly reviews, a draft, and approval of a proposal (P9.5 to P9.7, ADR 0045 to ADR 0047)
 
 One user's Sunday evening and what they do with it, as flows 7g and 7h of
 [architecture.md](architecture.md) have it. One cron queues two reviews, each a job of its own: of the
-active program (the first picture) and of the calorie and protein targets (the second). The rules are
+active program (the first picture) and of the calorie and protein targets (the second). The third
+picture is a draft, which the user asks for on any day (flow 7i). The rules are
 pure functions over one read; every transaction that writes proposals and a program locks the program
 row first.
 
@@ -2535,11 +2546,11 @@ sequenceDiagram
         end
     end
     Q->>W: review_program(user_id, review_date)
-    W->>DB: my pending program proposals of earlier Sundays become expired, COMMIT
-    W->>DB: read, no lock: the active program and its versions, workouts and check-ins of 28 local days,<br/>goals, trend weight, the proposals of this Sunday and of the three reviews before
+    W->>DB: my pending program proposals of earlier days become expired, COMMIT
+    W->>DB: read, no lock: the active program and its versions, workouts and check-ins of 28 local days,<br/>goals, trend weight, the rules' proposals of this Sunday and of the three reviews before
     alt no active program
         W-->>Q: no_program
-    else the program has a proposal of this Sunday
+    else the rules have a proposal of this Sunday for it
         W-->>Q: already_reviewed
     else no rule fires
         W-->>Q: nothing, the next hour looks again
@@ -2548,6 +2559,9 @@ sequenceDiagram
         alt another version, deleted, or not active any more
             W-->>Q: Retry in 5 s, nothing written
         else as it was read
+            opt a draft waits for the program (P9.7)
+                W->>DB: the draft becomes expired
+            end
             opt my auto_apply_minor is on and every change of a firing is minor
                 W->>DB: an applied proposal of these firings
             end
@@ -2571,7 +2585,7 @@ sequenceDiagram
         else the program has another version
             A-->>U: 409 proposal_stale
         else
-            A->>DB: one engine version with exactly these changes,<br/>the proposal approved, COMMIT
+            A->>DB: one engine version (llm for a draft) with exactly<br/>these changes, the proposal approved, COMMIT
             opt the program is active, while HEVY_ENABLED
                 A->>Q: enqueue hevy_push_routines(user_id)
             end
@@ -2636,15 +2650,68 @@ sequenceDiagram
 The limits hold for the estimate, not for the person: what they do not catch is in flow 7h, "What the
 limits do not hold".
 
-## 42. State — proposal (P9.5, P9.6, ADR 0045, ADR 0046)
+A draft (P9.7), as flow 7i has it: the user asks for changes in their own words while the feature is on.
+Nothing is held while the language model answers, so what the changes were judged against is looked at
+again before they are stored.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as User (any API client)
+    participant A as API: /v1/proposals
+    participant R as Redis
+    participant DB as PostgreSQL
+    participant M as Anthropic Messages API
+
+    U->>A: POST /v1/proposals/draft, the wish
+    alt the feature is off
+        A-->>U: 404 llm_disabled
+    else the word lists find pain or distress in the wish
+        A-->>U: 422 mentions_pain or mentions_distress,<br/>nothing sent, nothing logged
+    end
+    A->>DB: read, no lock: what a weekly review reads,<br/>as of today, then the session is closed
+    opt no active program, or a proposal waits for it
+        A-->>U: 404 no active program or 409 proposal_pending
+    end
+    A->>R: count one more for my local day
+    opt above the daily limit, and not the owner
+        A-->>U: 429 llm_daily_limit
+    end
+    A->>M: the plan and the wish: no weight, no food,<br/>no name I gave, no date
+    alt no usable answer within 25 s
+        A-->>U: 503 llm_timeout, llm_unavailable or llm_no_answer
+    else typed changes
+        M-->>A: sets, reps, rests, other exercises, each at a place
+        Note over A: the rules judge each change,<br/>together with those that stand
+        alt nothing stands
+            A-->>U: 200, no proposal, a code for each change left out
+        else
+            A->>DB: hold my row, lock the program
+            alt the program moved, or a proposal waits by now
+                A-->>U: 409 program_changed or proposal_pending
+            else as it was read
+                A->>DB: one pending proposal, source llm, COMMIT
+                A-->>U: 200, the proposal and what was left out
+            end
+        end
+    end
+    Note over U,DB: approved or rejected as in the first picture,<br/>as a version with change_source llm
+```
+
+An explanation of a program's proposal takes the same way without the last transaction: read, count,
+ask, then check the text's length, its numbers and the guard rails, and answer it or `503
+llm_no_answer`. One of calorie and protein targets is a fixed text, without a call and without a count.
+
+## 42. State — proposal (P9.5 to P9.7, ADR 0045 to ADR 0047)
 
 ```mermaid
 stateDiagram-v2
     [*] --> pending : a weekly review, changes that wait for the user
+    [*] --> pending : a draft the user asked a language model for (P9.7)
     [*] --> applied : the review of a program, minor changes of a user with auto_apply_minor on
-    pending --> approved : POST approve, all changes or a selection, as one engine version or as targets
+    pending --> approved : POST approve, all changes or a selection, as one engine or llm version or as targets
     pending --> rejected : POST reject, an optional note
-    pending --> expired : the review of its kind on a later Sunday
+    pending --> expired : the review of its kind on a later Sunday, a draft also when a review of its program proposes or applies anything
     approved --> [*]
     rejected --> [*]
     expired --> [*]
@@ -2652,7 +2719,8 @@ stateDiagram-v2
 ```
 
 A decided proposal never changes again (`409 proposal_decided`). A proposal of calorie and protein
-targets is never `applied`: the table refuses it. `stale` is no state: it is computed on every read of
+targets is never `applied`: the table refuses it. Nor is a draft, which code and tests hold and no check
+of the table. `stale` is no state: it is computed on every read of
 a pending proposal. An approval refuses a stale one (`409 proposal_stale`), a rejection still takes it,
 and the next review expires it. A program's is stale once the program has another version. One of
 targets is stale once a target it replaces, the weight goal or the profile behind its reasons changed,

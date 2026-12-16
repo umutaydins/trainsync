@@ -34,6 +34,9 @@ log the gym and the food next to it in one place.
   whether your calorie or protein target should move toward your own weight goal (Phase 9, in the
   API only until P9.8 and P9.9). No target changes without you, and it is no medical advice
   ([what the limits do not see](#training-and-nutrition-phase-6))
+- Changes to your program in your own words, drafted by Claude and judged by the rules, and an
+  explanation of any proposal (Phase 9, off by default, in the API only until P9.8 and P9.9). It can
+  change nothing without you ([what is sent, and what is not](#training-and-nutrition-phase-6))
 - Food logging (own foods plus an optional Open Food Facts lookup) with daily and weekly
   summaries and a clearly labelled energy-balance estimate
 - An evening check-in in Telegram ("did you train?") that stores the workout or the reason, with
@@ -153,7 +156,8 @@ pytest · testcontainers · Docker Compose · GitHub Actions
 Web: Next.js 16 (App Router) · React 19 · TypeScript · Tailwind CSS v4 (design tokens) ·
 Radix primitives (shadcn-style) · vaul · motion · Recharts · next-intl (tr/en) · PWA · Vitest ·
 Playwright + axe.
-Bot: Telegram Bot API over plain httpx · Anthropic SDK (optional questions).
+Bot: Telegram Bot API over plain httpx.
+Anthropic SDK (optional): questions in the bot, drafts and explanations of proposals in the API.
 
 ## Run locally
 The compose stack runs postgres, redis, fake_strava (a Strava imitation), fake_hevy (a Hevy
@@ -334,6 +338,19 @@ Gym training and food logging next to the Strava data (per user since Phase 8), 
   activity takes weeks to show, and the app does not know about a pregnancy, an eating disorder or
   an illness. If one of these is yours, ask a doctor or a dietitian first. In the API only, as
   above.
+- **Drafts and explanations by a language model** (P9.7, off unless the owner switches it on): write
+  what you want changed in your active program ("Thursday has to be shorter, and more for my back").
+  Claude answers with changes to sets, rep ranges, rests or exercises, fixed rules judge each one, and
+  what stands waits as a proposal that you approve or reject. You can also have a proposal explained.
+  Both happen only when you ask, and each is one paid request to Anthropic. A draft sends your text as
+  you wrote it and the program's plan: its goal and weekdays, and each exercise with its muscle,
+  equipment, sets, reps and rest. An explanation sends the exercises and the numbers of the proposal,
+  the weights you lifted among them; a calorie or protein target is explained by a fixed text, without
+  a request. Your body weight, your food, dates and the names you gave are not sent. **Read the
+  proposal's own reasons beside an explanation**: its numbers are checked, but about half of the wrong
+  small counts in made-up texts passed. And write nothing about your health in the request: one that
+  speaks of pain or illness is meant to stay here, but the app knows few of those words
+  ([ADR 0047](docs/decisions/0047-llm-drafts-judged-by-the-rules.md)). In the API only, as above.
 - **Workout screen** (`/training/workout/<id>`, phone-first): planned sets with last time's
   numbers and the suggested weight (double progression: +2.5 kg, +5 kg for lower body, −10 %
   after two missed sessions), ✓ to log, workout and rest timers that stay right when the screen
@@ -454,8 +471,8 @@ optional for the API and the worker. The web app's variables (one required,
 | `BOT_API_KEY` | bot | first of `SERVICE_API_KEYS` | The key the bot sends; must be a service key to act as linked users |
 | `BOT_METRICS_PORT` | bot | `9101` | Bot `/metrics` port |
 | `DASHBOARD_PUBLIC_URL` | worker | empty | Notifications link to `<url>/activities/<id>`; empty = no link |
-| `ANTHROPIC_API_KEY` | bot | empty | Enables natural-language questions; empty = off |
-| `ASSISTANT_MODEL` | bot | `claude-sonnet-5-5` | Claude model for questions |
+| `ANTHROPIC_API_KEY` | bot, API | empty | Enables natural-language questions in the bot; empty = off. The API uses it for drafts and explanations only with `PROPOSALS_LLM_ENABLED` ([below](#configuration-added-for-drafts-by-a-language-model-phase-9)) |
+| `ASSISTANT_MODEL` | bot, API | `claude-sonnet-5-5` | Claude model for questions, drafts and explanations |
 | `ASSISTANT_RATE_LIMIT_PER_HOUR` | bot | `20` | Questions per chat per hour (counted in Redis) |
 | `BOT_TONE`, `BOT_LANG` | bot, worker | `neutral`, `en` | Wording of replies, notifications and the assistant: `neutral` or `hardcore` (a blunt coach, mild profanity, pushes on effort only), `en` or `tr`; compose passes both through ([ADR 0016](docs/decisions/0016-bot-message-packs-and-tone.md)). `BOT_LANG` is the default: `/lang` stores a language per chat ([ADR 0031](docs/decisions/0031-runtime-bot-language.md)) |
 | `BOT_INTENSITY` | bot, worker | `normal` | `savage`: the owner's opt-in to an unrestricted, roasting coach (with `hardcore`, either language); guardrails always hold ([ADR 0030](docs/decisions/0030-coach-intensity-and-guardrails.md)) |
@@ -467,7 +484,8 @@ optional for the API and the worker. The web app's variables (one required,
 | `COACH_MESSAGES_ENABLED`, `COACH_MESSAGES_FILE` | worker, bot | on with a bot token, `config/messages.local.yaml` | Timed coach messages; your own extra lines (git-ignored, example in `config/`) |
 
 In compose, the `bot` service takes `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_CHAT_IDS`,
-`ANTHROPIC_API_KEY` and `ASSISTANT_MODEL` from your shell or `.env`, and the `worker` takes the Telegram variables and
+`ANTHROPIC_API_KEY` and `ASSISTANT_MODEL` from your shell or `.env` (the last two go to the `api` service too, since
+P9.7), and the `worker` takes the Telegram variables and
 `DASHBOARD_PUBLIC_URL`; add any other variable to that service's `environment` in
 `docker-compose.yml`.
 
@@ -618,6 +636,19 @@ setting decides (`PATCH /v1/me/settings` with `{"auto_apply_minor": true}`).
 |---|---|---|---|
 | `AUTO_APPLY_MINOR` | API, worker | `false` | The default of each user's `auto_apply_minor`: the weekly review of the program applies the changes of a reason without asking when every one of them is minor (a rest, or a weight within 5 % of the working weight). Everything else, and every calorie and protein target, always waits for the user's approval |
 
+## Configuration added for drafts by a language model (Phase 9)
+P9.7 ([ADR 0047](docs/decisions/0047-llm-drafts-judged-by-the-rules.md)); what the feature does and
+what it sends is in [Training and nutrition](#training-and-nutrition-phase-6). Defaults in
+[.env.example](.env.example); `docker-compose.yml` and `compose.prod.yml` pass both to the API, and
+the demo leaves it off. What has to be there before it is switched on in production, what it costs
+and what its log lines say:
+[docs/operations.md](docs/operations.md#drafts-and-explanations-by-a-language-model).
+
+| Variable | Used by | Default | Purpose |
+|---|---|---|---|
+| `PROPOSALS_LLM_ENABLED` | API | `false` | Drafts and explanations of proposals on or off. With an empty `ANTHROPIC_API_KEY` they stay off, and the key alone does not turn them on |
+| `PROPOSALS_LLM_DAILY_LIMIT` | API | `10` | Drafts and explanations together, per user per local day (0–1000); the owner is exempt |
+
 ## API
 Interactive docs at http://localhost:8000/docs; the OpenAPI document is committed as
 [docs/openapi.json](docs/openapi.json). `/v1` needs one of:
@@ -692,6 +723,13 @@ curl -s -H 'X-API-Key: dev-key-1' -H 'Content-Type: application/json' \
 # Or reject it: nothing changes in the program or the targets
 curl -s -H 'X-API-Key: dev-key-1' -H 'Content-Type: application/json' \
   -d '{"note":"Not this week"}' http://localhost:8000/v1/proposals/<id>/reject
+# Drafts and explanations (P9.7, ADR 0047; 404 "llm_disabled" unless PROPOSALS_LLM_ENABLED is on with
+# a key). Each is a paid request and sends your text to Anthropic. What stood comes back as a pending
+# proposal, what the rules took out in "left_out"
+curl -s -H 'X-API-Key: dev-key-1' -H 'Content-Type: application/json' \
+  -d '{"request":"Thursday has to be shorter, and more for my back."}' \
+  http://localhost:8000/v1/proposals/draft
+curl -s -X POST -H 'X-API-Key: dev-key-1' http://localhost:8000/v1/proposals/<id>/explanation
 
 # Hevy (with HEVY_ENABLED; the local stack's fake-hevy key, never a real one on a command line).
 # Connect: 201 new, 200 a new key; the first import, the template sync and the body read start
@@ -821,6 +859,7 @@ workflow (manual dispatch) runs the same on a GitHub-hosted runner and uploads t
 | [0044](docs/decisions/0044-friendly-sync-errors-and-a-rolling-heatmap.md) | Sync error codes for people, a rolling heatmap (numbered 0040 on `main` until M2) |
 | [0045](docs/decisions/0045-weekly-proposals-from-fixed-rules.md) | Weekly proposals from fixed rules: typed changes with their reasons, approved by the user as one program version |
 | [0046](docs/decisions/0046-calorie-targets-with-hard-limits.md) | Calorie and protein targets: an estimate from the food log and the weight, hard limits first, the user approves |
+| [0047](docs/decisions/0047-llm-drafts-judged-by-the-rules.md) | LLM drafts: one request when the user asks, four kinds of change, judged by the rules; body and food data never leave |
 
 ## Status
 - [x] Phase 1 — Foundation, OAuth, Strava client
