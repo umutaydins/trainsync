@@ -3,6 +3,7 @@ on and a key is set, and the process has no client of the provider until then.""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -11,8 +12,9 @@ from fastapi import FastAPI
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from tests.support.accounts import client, create_user, signed_in
-from tests.support.llm import MODEL
+from tests.support.accounts import Account, client, create_user, signed_in
+from tests.support.lifters import add_lifter
+from tests.support.llm import MODEL, FakeAnthropic, drafts, says
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.api import app as api_app
 from trainsync.entrypoints.api.app import create_app
@@ -74,6 +76,35 @@ async def test_on_the_request_is_looked_at(
         async with client(app) as anonymous:
             assert (await anonymous.post(DRAFT, json=WISH)).status_code == 401
             assert (await anonymous.post("/v1/proposals/1/explanation")).status_code == 401
+
+
+async def test_on_both_routes_do_their_work(
+    integration_settings: Settings, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    """Neither is a stub that answers 501, for a user with something to work on or without."""
+    alice = await add_lifter(sessionmaker, "alice@example.com", ZoneInfo("UTC"))
+    carol = await create_user(sessionmaker, "carol@example.com")
+    async with _running(integration_settings, **ON) as app:
+        app.state.llm = FakeAnthropic(
+            drafts({"type": "rest", "day": 0, "place": 0, "rest_seconds": 120}),
+            says("The rest gets longer."),
+        ).model(app.state.settings)
+        async with signed_in(app, Account(alice.id, "alice@example.com")) as api:
+            drafted = await api.post(DRAFT, json=WISH)
+            assert drafted.status_code == 200, drafted.text
+            proposal = drafted.json()["proposal"]["id"]
+            explained = await api.post(f"/v1/proposals/{proposal}/explanation")
+            assert explained.status_code == 200, explained.text
+            assert explained.json()["text"] == "The rest gets longer."
+        async with signed_in(app, carol) as api:
+            without = [
+                await api.post(DRAFT, json=WISH),
+                await api.post(f"/v1/proposals/{proposal}/explanation"),
+            ]
+        assert [(r.status_code, r.json()["detail"]) for r in without] == [
+            (404, "no active program"),
+            (404, "proposal not found"),
+        ]
 
 
 async def test_only_with_both_there_is_a_client_and_it_is_closed_at_the_end(

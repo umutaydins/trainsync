@@ -56,13 +56,13 @@ def build(
 
 def _is_minor(change: DiffEntry, reason: Reason) -> bool:
     """Nothing of a draft is, not even a rest: nothing applies one without the user (ADR 0047)."""
-    return not isinstance(reason, LlmDraftReason) and is_minor(change, _working_kg(reason))
+    return not isinstance(reason, LlmDraftReason) and is_minor(change, working_kg(reason))
 
 
-def _working_kg(reason: Reason) -> Decimal | None:
-    """The weight last lifted at the place, for the rules that propose another one."""
+def working_kg(reason: Reason) -> Decimal | None:
+    """The weight last lifted at the place, for the reasons that propose another one."""
     match reason:
-        case DeloadReason() | OverperformanceReason():
+        case DeloadReason() | OverperformanceReason() | LlmDraftReason():
             return reason.from_kg
         case StalledLiftReason():
             return reason.weight_kg

@@ -1,4 +1,5 @@
-"""Tone-free wording: nutrition, body weight, sleep and energy (P6.8, P6.9).
+"""Tone-free wording: nutrition, body weight, sleep and energy (P6.8, P6.9), and why a calorie or
+protein target is proposed (P9.7).
 
 These texts are the same in every `BOT_TONE`: the scale is never commented on, and food only by the
 savage coach's roast of a choice (ADR 0032), which sits next to these lines, not in them. They are
@@ -75,6 +76,23 @@ class NeutralKey(StrEnum):
     FOOD_SUGAR_DAY = "food.sugar_day"
     # The note of a routine trainsync keeps in the user's Hevy account (P9.17): tone-free.
     HEVY_ROUTINE_NOTE = "hevy.routine_note"
+    # Why a target is proposed (P9.7, ADR 0046), sentence by sentence
+    # (`proposals/nutrition/explanation.py`). A limit says what it holds and never whom it is for.
+    TARGET_BASIS = "target.basis"
+    TARGET_BELOW = "target.below"
+    TARGET_ABOVE = "target.above"
+    TARGET_SAME = "target.same"
+    TARGET_LIMIT_BMR = "target.limit.bmr"
+    TARGET_LIMIT_LEAST_INTAKE = "target.limit.least_intake"
+    TARGET_LIMIT_DEFICIT = "target.limit.deficit"
+    TARGET_LIMIT_WEEKLY_LOSS = "target.limit.weekly_loss"
+    TARGET_LIMIT_NO_DEFICIT = "target.limit.no_deficit"
+    TARGET_LIMIT_SURPLUS = "target.limit.surplus"
+    TARGET_LIMIT_STEP = "target.limit.step"
+    TARGET_LIMIT_FIRST_STEP = "target.limit.first_step"
+    TARGET_LIMIT_STEP_PASSED = "target.limit.step_passed"
+    TARGET_LOG_GAPS = "target.log_gaps"
+    TARGET_PROTEIN = "target.protein"
 
 
 def _fields(*names: str) -> frozenset[str]:
@@ -129,6 +147,21 @@ NEUTRAL_FIELDS: Mapping[NeutralKey, frozenset[str]] = {
     NeutralKey.FOOD_NO_TARGET: _fields(),
     NeutralKey.FOOD_SUGAR_DAY: _fields("sugar", "limit"),
     NeutralKey.HEVY_ROUTINE_NOTE: _fields(),
+    NeutralKey.TARGET_BASIS: _fields(),
+    NeutralKey.TARGET_BELOW: _fields("estimate", "target", "distance"),
+    NeutralKey.TARGET_ABOVE: _fields("estimate", "target", "distance"),
+    NeutralKey.TARGET_SAME: _fields("estimate", "target"),
+    NeutralKey.TARGET_LIMIT_BMR: _fields("value"),
+    NeutralKey.TARGET_LIMIT_LEAST_INTAKE: _fields(),
+    NeutralKey.TARGET_LIMIT_DEFICIT: _fields("percent"),
+    NeutralKey.TARGET_LIMIT_WEEKLY_LOSS: _fields("value"),
+    NeutralKey.TARGET_LIMIT_NO_DEFICIT: _fields(),
+    NeutralKey.TARGET_LIMIT_SURPLUS: _fields("percent"),
+    NeutralKey.TARGET_LIMIT_STEP: _fields("step", "before"),
+    NeutralKey.TARGET_LIMIT_FIRST_STEP: _fields("step", "logged"),
+    NeutralKey.TARGET_LIMIT_STEP_PASSED: _fields("step"),
+    NeutralKey.TARGET_LOG_GAPS: _fields(),
+    NeutralKey.TARGET_PROTEIN: _fields("target", "low", "high", "counted"),
 }
 
 _EN: Mapping[NeutralKey, str] = {
@@ -209,6 +242,45 @@ _EN: Mapping[NeutralKey, str] = {
     NeutralKey.HEVY_ROUTINE_NOTE: (
         "Managed by trainsync: it sends this routine from your program, with the suggested "
         "loads. Edits made here are overwritten when the program or a suggestion changes."
+    ),
+    NeutralKey.TARGET_BASIS: (
+        "The calories are worked out from your food log, your scale readings and the goal you set "
+        "for the scale."
+    ),
+    NeutralKey.TARGET_BELOW: (
+        "You burn an estimated {estimate} a day. The proposed target is {target} a day, "
+        "{distance} below that estimate."
+    ),
+    NeutralKey.TARGET_ABOVE: (
+        "You burn an estimated {estimate} a day. The proposed target is {target} a day, "
+        "{distance} above that estimate."
+    ),
+    NeutralKey.TARGET_SAME: (
+        "You burn an estimated {estimate} a day. The proposed target is {target} a day, "
+        "the same as that estimate."
+    ),
+    NeutralKey.TARGET_LIMIT_BMR: ("It is not below {value}, about what you burn at rest."),
+    NeutralKey.TARGET_LIMIT_LEAST_INTAKE: ("It is not below the least the app proposes for a day."),
+    NeutralKey.TARGET_LIMIT_DEFICIT: "It is at most {percent}% below that estimate.",
+    NeutralKey.TARGET_LIMIT_WEEKLY_LOSS: "The app plans no loss of more than {value} a week.",
+    NeutralKey.TARGET_LIMIT_NO_DEFICIT: "It is not below that estimate.",
+    NeutralKey.TARGET_LIMIT_SURPLUS: "It is at most {percent}% above that estimate.",
+    NeutralKey.TARGET_LIMIT_STEP: (
+        "A target moves by at most {step} at a time, and it was {before}."
+    ),
+    NeutralKey.TARGET_LIMIT_FIRST_STEP: (
+        "A first target lies at most {step} from what you logged, {logged} a day on average."
+    ),
+    NeutralKey.TARGET_LIMIT_STEP_PASSED: (
+        "A target moves by at most {step} at a time, but another of these limits asked "
+        "for a larger change."
+    ),
+    NeutralKey.TARGET_LOG_GAPS: (
+        "When food is missing from the log, the estimate is too low, and so is the target."
+    ),
+    NeutralKey.TARGET_PROTEIN: (
+        "The proposed protein target is {target} a day. That is the low end of the range the app "
+        "uses for {counted}, {low} to {high}, rounded up."
     ),
 }
 
@@ -296,6 +368,46 @@ _TR: Mapping[NeutralKey, str] = {
     NeutralKey.HEVY_ROUTINE_NOTE: (
         "trainsync yönetir: bu rutini programından, önerilen ağırlıklarla gönderir. Burada "
         "yapılan değişiklikler program ya da bir öneri değişince üzerine yazılır."
+    ),
+    NeutralKey.TARGET_BASIS: (
+        "Kaloriler yiyecek kaydından, tartı ölçümlerinden ve tartı için koyduğun hedeften "
+        "hesaplanır."
+    ),
+    NeutralKey.TARGET_BELOW: (
+        "Günde tahminen {estimate} yakıyorsun. Önerilen hedef günde {target}: bu tahminin "
+        "{distance} altında."
+    ),
+    NeutralKey.TARGET_ABOVE: (
+        "Günde tahminen {estimate} yakıyorsun. Önerilen hedef günde {target}: bu tahminin "
+        "{distance} üstünde."
+    ),
+    NeutralKey.TARGET_SAME: (
+        "Günde tahminen {estimate} yakıyorsun. Önerilen hedef günde {target}: bu tahminle aynı."
+    ),
+    NeutralKey.TARGET_LIMIT_BMR: ("Dinlenirken yaktığın yaklaşık {value} değerinin altında değil."),
+    NeutralKey.TARGET_LIMIT_LEAST_INTAKE: (
+        "Uygulamanın bir gün için önerdiği en düşük değerin altında değil."
+    ),
+    NeutralKey.TARGET_LIMIT_DEFICIT: "Bu tahminin en fazla %{percent} altında.",
+    NeutralKey.TARGET_LIMIT_WEEKLY_LOSS: "Uygulama haftada {value} üstünde bir kayıp planlamaz.",
+    NeutralKey.TARGET_LIMIT_NO_DEFICIT: "Bu tahminin altında değil.",
+    NeutralKey.TARGET_LIMIT_SURPLUS: "Bu tahminin en fazla %{percent} üstünde.",
+    NeutralKey.TARGET_LIMIT_STEP: (
+        "Bir hedef tek seferde en fazla {step} değişir; önceki hedef {before} idi."
+    ),
+    NeutralKey.TARGET_LIMIT_FIRST_STEP: (
+        "İlk hedef, kaydettiğin günlerin ortalamasından ({logged}) en fazla {step} uzakta olur."
+    ),
+    NeutralKey.TARGET_LIMIT_STEP_PASSED: (
+        "Bir hedef tek seferde en fazla {step} değişir, ama bu sınırlardan bir başkası daha "
+        "büyük bir değişiklik gerektirdi."
+    ),
+    NeutralKey.TARGET_LOG_GAPS: (
+        "Kayıtta eksik yiyecek varsa tahmin olduğundan düşük çıkar, hedef de öyle."
+    ),
+    NeutralKey.TARGET_PROTEIN: (
+        "Önerilen protein hedefi günde {target}. Bu, uygulamanın {counted} için kullandığı "
+        "{low} ile {high} aralığının yukarı yuvarlanmış alt ucudur."
     ),
 }
 

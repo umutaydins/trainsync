@@ -24,6 +24,7 @@ from tests.support.factories import create_athlete, strava_activity
 from tests.support.hevy_connections import connect_hevy, connection_of, key_of
 from tests.support.hevy_links import link_template, links_of
 from tests.support.hevy_workouts import hevy_workout_json, store_hevy_workout
+from tests.support.llm import FakeAnthropic, says
 from tests.support.proposals import (
     add_nutrition_proposal,
     add_proposal,
@@ -90,15 +91,28 @@ class Owned:
 @pytest.fixture
 def settings(integration_settings: Settings) -> Settings:
     # Hevy on, so `/v1/me/hevy` answers (P9.12); its address points nowhere, nothing calls it.
+    # Drafts and explanations on (P9.7): switched off, they answer 404 to everybody.
     return integration_settings.model_copy(
-        update={"hevy_enabled": True, "hevy_api_base_url": "http://hevy.invalid"}
+        update={
+            "hevy_enabled": True,
+            "hevy_api_base_url": "http://hevy.invalid",
+            "proposals_llm_enabled": True,
+            "anthropic_api_key": SecretStr("sk-test"),
+        }
     )
 
 
 @pytest.fixture
-async def app(settings: Settings) -> AsyncIterator[FastAPI]:
+def model() -> FakeAnthropic:
+    """In place of Anthropic (P9.7), with a text that names no number."""
+    return FakeAnthropic(says("One set more."))
+
+
+@pytest.fixture
+async def app(settings: Settings, model: FakeAnthropic) -> AsyncIterator[FastAPI]:
     app = create_app(settings)
     async with LifespanManager(app):
+        app.state.llm = model.model(settings)
         yield app
 
 
@@ -303,7 +317,7 @@ def _user_routes(spec: dict[str, Any]) -> list[tuple[str, str]]:
 
 
 async def test_user_b_gets_404_on_every_one_of_user_a_s_ids(
-    app: FastAPI, sessionmaker: async_sessionmaker[AsyncSession]
+    app: FastAPI, sessionmaker: async_sessionmaker[AsyncSession], model: FakeAnthropic
 ) -> None:
     alice = await create_user(sessionmaker, "alice@example.com")
     bob = await create_user(sessionmaker, "bob@example.com")
@@ -316,7 +330,6 @@ async def test_user_b_gets_404_on_every_one_of_user_a_s_ids(
         targets = replace(owned, proposal_id=owned.nutrition_proposal_id)
         walk = [(owned, *route) for route in routes]
         walk += [(targets, *route) for route in routes if "{proposal_id}" in route[1]]
-        # P9.7: one of the four, the explanation, is off here and answers 404 to everybody.
         assert len(walk) == len(routes) + 4
         for ids, method, template in walk:
             values = _path_values(ids, method, template)
@@ -368,6 +381,15 @@ async def test_user_b_gets_404_on_every_one_of_user_a_s_ids(
         assert [c["change"] for c in proposal["changes"]] == [
             sets_change(owned.bench_id, 3, 4)["change"]
         ]
+        # P9.7: nothing of hers was sent to the model for B, and to her both are explained: the
+        # 404 above is about whose they are.
+        assert model.requests == []
+        for proposal_id, source in (
+            (owned.proposal_id, "llm"),
+            (owned.nutrition_proposal_id, "rules"),
+        ):
+            explained = await _ok(await as_alice.post(f"/v1/proposals/{proposal_id}/explanation"))
+            assert explained["source"] == source
         # P9.6: nor the one of her protein, which stays as it was.
         proposal = await _ok(await as_alice.get(f"/v1/proposals/{owned.nutrition_proposal_id}"))
         assert (proposal["status"], proposal["note"]) == ("pending", None)

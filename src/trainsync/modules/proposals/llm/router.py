@@ -15,6 +15,7 @@ from trainsync.integrations.anthropic.structured import LanguageModel
 from trainsync.modules.auth.dependencies import CurrentUser
 from trainsync.modules.auth.service import Principal
 from trainsync.modules.proposals.llm.draft import draft
+from trainsync.modules.proposals.llm.explain import explain
 from trainsync.modules.proposals.llm.refusals import (
     DAILY_LIMIT,
     LLM_DISABLED,
@@ -57,11 +58,6 @@ ModelDep = Annotated[LanguageModel, Depends(get_model)]
 QuotaDep = Annotated[DailyQuota, Depends(get_quota)]
 
 router = APIRouter(prefix="/v1/proposals", tags=["proposals"], responses=UNAUTHORIZED)
-
-
-def _not_built() -> HTTPException:
-    """Stands in for the explanation until part 4 of P9.7: no answer of its route."""
-    return HTTPException(status.HTTP_501_NOT_IMPLEMENTED, "not built yet")
 
 
 @router.post(
@@ -148,5 +144,12 @@ async def draft_changes(
         ),
     },
 )
-async def explain_proposal(principal: LlmUser, proposal_id: ProposalId) -> ExplanationOut:
-    raise _not_built()
+async def explain_proposal(
+    principal: LlmUser,
+    proposal_id: ProposalId,
+    sessionmaker: SessionmakerDep,
+    settings: SettingsDep,
+    model: ModelDep,
+    quota: QuotaDep,
+) -> ExplanationOut:
+    return await explain(sessionmaker, settings, model, quota, principal, proposal_id)
