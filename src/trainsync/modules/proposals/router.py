@@ -173,7 +173,7 @@ async def get_proposal(
         404: NOT_FOUND,
         409: error(
             "It was decided before (`proposal_decided`), or what it was computed from has changed "
-            "since it was made, as `stale` says (`proposal_stale`)",
+            "since it was made, or it is too old, as `stale` says (`proposal_stale`)",
             STALE,
         ),
         422: error(

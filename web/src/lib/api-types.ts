@@ -13473,7 +13473,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description It was decided before (`proposal_decided`), or what it was computed from has changed since it was made, as `stale` says (`proposal_stale`) */
+            /** @description It was decided before (`proposal_decided`), or what it was computed from has changed since it was made, or it is too old, as `stale` says (`proposal_stale`) */
             409: {
                 headers: {
                     [name: string]: unknown;

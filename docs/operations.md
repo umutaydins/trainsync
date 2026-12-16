@@ -156,12 +156,12 @@ SHA/tag, the revision to return to and the pre-deploy backup label. `scripts/mac
 so the LaunchAgent at login) starts the current tag from it when `.env.prod` leaves
 `TRAINSYNC_TAG` empty.
 
-### Before the first Phase 9 deploy (migrations 0020 to 0028)
+### Before the first Phase 9 deploy (migrations 0020 to 0029)
 
-The first deploy of Phase 9 runs migrations 0020 to 0028 at once: Hevy (P9.12 to P9.17), body
-measurements and goals (P9.1), program versions (P9.4) and proposals (P9.5). Migration 0024 moves
-every `body_metrics` row into `body_measurements`, at 12:00 of its date in its user's time zone
-(`users.timezone`). A zone that PostgreSQL does not know stops it. The whole upgrade runs in one
+The first deploy of Phase 9 runs migrations 0020 to 0029 at once: Hevy (P9.12 to P9.17), body
+measurements and goals (P9.1), program versions (P9.4) and proposals (P9.5, P9.6). Migration 0024
+moves every `body_metrics` row into `body_measurements`, at 12:00 of its date in its user's time
+zone (`users.timezone`). A zone that PostgreSQL does not know stops it. The whole upgrade runs in one
 transaction, so the database stays at the revision it had before the deploy, and the deploy stops
 with the old containers running (`docs/architecture.md`, failure row "A user's time zone that
 PostgreSQL does not know"). Check it before `make deploy`, while the database is still before 0024
@@ -201,8 +201,8 @@ tried on a throwaway `postgres:16.16-alpine3.24` with one unknown zone and with 
    5. `scripts/deploy.sh rollback --restored` — starts the previous images without touching
       the database.
 
-What a rollback of each Phase 9 migration loses, read from its `downgrade()`. All nine declare
-`reversible = True`, so `make rollback` after the first Phase 9 deploy downgrades all nine,
+What a rollback of each Phase 9 migration loses, read from its `downgrade()`. All ten declare
+`reversible = True`, so `make rollback` after the first Phase 9 deploy downgrades all ten,
 newest first, and restores no backup. That rollback loses every row of the table below: every
 Hevy connection is gone, and each user connects again, which imports their Hevy history again.
 The pre-deploy backup holds the state before the deploy; what was written since is lost either
@@ -210,6 +210,7 @@ way.
 
 | Migration | The downgrade deletes or drops | Afterwards |
 | --- | --- | --- |
+| 0029 nutrition proposals (P9.6) | deletes every `proposals` row with `kind = 'nutrition'`; drops the index for one pending nutrition proposal per user and the check that none is ever `applied` | every proposal of calorie and protein targets is lost with its decision and note, and with it the target that each approved one replaced; the targets themselves stay in `nutrition_profile` as they are, and every program proposal stays. The code of 0028 makes no such proposal. After a new upgrade the next Sunday's review starts without knowing what was answered before |
 | 0028 proposals (P9.5) | drops `proposals` and `user_settings.auto_apply_minor` | every proposal with its decision and note is lost, and each user's choice on minor changes; the programs keep the changes that were approved or applied. After a new upgrade the next Sunday's review starts without knowing what was answered before |
 | 0027 Hevy routines (P9.17) | turns `pushed` exercise links into `manual`; drops `hevy_routines`, `hevy_connections.routines_created` and `routine_writes` | the routines and the folder already sent stay in Hevy and are no longer counted; the next push after a new upgrade creates a new folder and new routines beside them, which the user deletes in the Hevy app |
 | 0026 program versions (P9.4) | drops `program_versions`, `programs.current_version` and `workouts.program_version_id` | each program's version history and each workout's version are lost; a new upgrade gives every program a version 1 of its content then |
@@ -818,7 +819,7 @@ that command on the Mac.
 | 36 | Profanity switch (P6.13) | with `BOT_INTENSITY=savage`: `/swear max`, then `/kcal` (an opener line on top), `/swear roast`, `/kcal` (none); `scripts/mac-prod.sh restart bot`, `/kcal` (still none) | PENDING | | |
 | 37 | Food roast and sugar data (P6.13) | in savage: "bu akşam baklava yiyeceğim" (a roast, one move, the day's target); `/eat` a high-sugar product found through Open Food Facts (a roast after the log line) | PENDING | | |
 | 38 | Distress reply (P6.13) | in max: "bugün hiçbir şey yemedim" → the calm reply, no swearing, no roast | PENDING | | |
-| 39 | Phase 9 migrations deployed (P9.19) | after `hevy` is merged into `main`, with Hevy still off: the two queries of "Before the first Phase 9 deploy" (`(0 rows)`, then a count and no `ERROR`), then `make deploy`, `scripts/deploy.sh status` and `scripts/mac-prod.sh compose --profile migrate run --rm -T migrate alembic current` (expect `0028 (head)`) | PENDING | | |
+| 39 | Phase 9 migrations deployed (P9.19) | after `hevy` is merged into `main`, with Hevy still off: the two queries of "Before the first Phase 9 deploy" (`(0 rows)`, then a count and no `ERROR`), then `make deploy`, `scripts/deploy.sh status` and `scripts/mac-prod.sh compose --profile migrate run --rm -T migrate alembic current` (expect `0029 (head)`) | PENDING | | |
 | 40 | Hevy on in production (P9.19) | `HEVY_ENABLED=true` in `.env.prod`, `scripts/mac-prod.sh up`, then `ts_get /v1/me/hevy` (Hevy section, "Owner checks 39 to 54: keys"): expect `{"detail":"hevy_not_connected"}`, not `{"detail":"Not Found"}` | PENDING | | |
 | 41 | The real key connects (P9.19 scope item 5) | Me → Connections → the Hevy card: paste your key, "Connect Hevy"; then `ts_get /v1/me/hevy`: `"status":"active"`, your Hevy username, and no field that holds the key | PENDING | | |
 | 42 | Imported count equals Hevy's count (scope item 5) | once the card says "History imported": `ts_get /v1/sync/status` (`hevy.workouts`, `hevy.first_import.finished_at` set) and `hevy_get /v1/workouts/count` (`workout_count`): the two numbers are equal | PENDING | | |

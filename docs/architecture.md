@@ -11,7 +11,9 @@ periods with the ones before, in their own time zone (ADR 0038). Since Phase 9 e
 also connect their own Hevy account: their Hevy workouts and body measurements come in, and their
 active program can go back to Hevy as routines (ADR 0040). Once a week fixed rules review each
 user's active program and propose changes with their reasons, which the user approves or rejects
-(ADR 0045).
+(ADR 0045). For a user who logs food and weight the API estimates what they burn, and the same
+evening proposes a calorie and a protein target toward their own weight goal, within fixed limits;
+no target changes until that user approves (ADR 0046).
 
 ## Components
 
@@ -37,8 +39,8 @@ user's active program and propose changes with their reasons, which the user app
   (template sync, first import and incremental sync, the webhook's workout, body read, routine
   push, re-projection, Strava match, disconnect; flows 1b to 1g). While `HEVY_ENABLED` is off
   only the three that call nothing at Hevy run: the re-projection, the match and the disconnect.
-  Since P9.5 also the weekly review of each user's active program, on their Sunday evening (flow
-  7g); it calls no provider.
+  Since P9.5 also the weekly review of each user's active program, and since P9.6 one of their
+  calorie and protein targets, on their Sunday evening (flows 7g and 7h); neither calls a provider.
 - **Strava client**: the only place that talks to Strava. Owns auth headers, token refresh,
   retries, rate-limit accounting and the circuit breaker.
 - **Bot process** (`python -m trainsync.entrypoints.bot`, Phase 5): Telegram long polling, deterministic
@@ -142,12 +144,12 @@ flowchart TB
 | `modules/hevy/` | the Hevy connection per user (ADR 0040): connection and encrypted key, `/v1/me/hevy`, the `hevy_disconnect` job, `HevyAccess` (the one way a job calls Hevy for a user) (P9.12); the exercise links (`/v1/me/hevy/exercises`), the committed map of Hevy's built-in templates (`builtin_map.json`), the muscle and equipment tables (`mapping.py`), the `hevy_sync_templates` job and its daily cron, `template_for` and `resolve` (P9.13); the workout import (P9.14, flow 1d): `hevy_workouts` (`workout_repository.py`), the pure projection of a Hevy workout (`projection.py`), the apply of one event and of one read of the events feed (`apply.py`, with `apply_updated` for P9.15), the re-projection and its `hevy_reproject` job (`reproject.py`), the first import and its `hevy_backfill` job (`backfill.py`), the incremental sync, its `hevy_sync` job and the `schedule_hevy_sync` cron (`incremental.py`); the webhook (P9.15, flow 1e): the secret (`webhook_secret.py`, `POST` and `DELETE /v1/me/hevy/webhook-secret`), the intake `POST /webhooks/hevy` (`webhook_router.py`), the processing of a Hevy event (`webhook.py`, the handler the worker injects into `sync`), which new workouts get a summary (`summary.py`), the Strava match and its `hevy_match_activities` job (`match.py`); the body measurement read (P9.16, flow 1f): the read, the values per date and kind and the write (`body.py`), the `hevy_sync_body` job and its daily `schedule_hevy_body` cron (`tasks.py`); the routine push (P9.17, flow 1g): `PATCH /v1/me/hevy`, the mapping `hevy_routines` (`routine_repository.py`), a program day as a routine and its hash (`routines.py`, pure), Hevy's per-account limits as sliding logs (`pacing.py`, pure), the reverse muscle and equipment tables (`mapping.py`), the run, its settling of a create and `queue_push` (`routine_push.py`), the `hevy_push_routines` job and its daily `schedule_hevy_routines` cron (`tasks.py`), and the back-link of a workout from a pushed routine (`apply.link_day`) | `auth`, `core`, `integrations`; by its layer `training` (exercises: `ExerciseRepository.ensure_custom`; workouts and sets: `WorkoutRepository`; programs, the planned exercises with their suggestions and the progression's rules: `ProgramRepository`, `workout_detail`, `progression`, P9.17), `body` (`BodyMeasurementRepository`, P9.16), `activities`, `strava`; never `sync`, only its table `webhook_events` (P9.15) |
 | `modules/training/` | exercises, programs, workouts, sets, generator, progression, plates, `/v1/training` (its body-metric routes write and read through `body`); program versions (P9.4, ADR 0043, flow 7b): `program_versions` (`models.py`), a program's content as one value (`program_snapshot.py`, pure, format 1), the typed diff of two contents (`program_diff.py`, pure), the one versioned write `ProgramRepository.change` (`repository/programs.py`), `/versions`, `/diff` and `/revert` (`routes/program_versions.py`, `program_version_schemas.py`); the routine push's triggers by job name after an activation, a new version of the active program and a finished workout (`queue_routine_push` in `routes/workout_common.py`), and `ProgramRepository.hold_shared` for every writer of a user's Hevy workouts (P9.17, flow 1g); the start weight a proposal set as the next session's weight, once (`engine_weights.py`, pure, read in `workout_detail.planned_exercises`; P9.5, flow 7b) | `body`, `activities` |
 | `modules/checkin/` | daily check-ins, streaks, `/v1/checkins` | `training`, `body` |
-| `modules/nutrition/` | foods, logs, energy balance, free sugar, `/v1/nutrition` | `training`, `body`, `activities` |
+| `modules/nutrition/` | foods, logs, energy balance, free sugar, `/v1/nutrition`; what a user burns (P9.6, ADR 0046, flow 7h): the estimate from the food log and the daily weights (`expenditure.py`, pure), its reads of one user (`tdee.py`) and `GET /tdee` (`routes/tdee.py`, `schemas/tdee.py`); the profile's row locked and its targets alone written, for an approval and a review (`NutritionRepository.locked_profile`, `set_targets`) | `training`, `body`, `activities` |
 | `modules/coach/` | voice, intensity, guardrails, savage lines, schedule, message packs (`packs/`) | `training` |
 | `modules/users/` | `/v1/me`: profile, password, sessions, per-user settings (`user_settings`), export, deletion and the `purge_user` job | every module below it |
 | `modules/admin/` | owner-only `/v1/admin`: invites, account list, reset links | every module below it |
 | `modules/stats/` | `/v1/stats`: weekly totals and progress statistics (periods, endurance, strength, adherence, consistency, food, body, series, heatmap, PRs), the versioned cache and `user_data_versions` (ADR 0038); goals (P9.1, ADR 0042, flow 7f): the `goals` table, `/v1/goals` (`goal_router.py`, `goals.py`), a goal's series (`goal_series.py`) and its projection (`projection.py`, pure) | every module below it (reads check-ins, nutrition rules, user settings, body measurements) |
-| `modules/proposals/` | proposed program changes (P9.5, ADR 0045, flow 7g): the `proposals` table (`models.py`), the typed changes and reasons it holds (`changes.py`), `/v1/proposals` (`router.py`, `schemas.py`), an approval and a rejection (`approval.py`), a list of changes applied to a content (`apply.py`, pure, the other direction of `program_diff.py`), what counts as minor (`minor.py`); the weekly review: who is due and the run (`review.py`), its one read (`inputs.py`), the eight rules (`rules/`, pure), their firings as one list of changes (`build.py`, pure), the `review_program` job and the hourly `schedule_program_reviews` cron (`tasks.py`). A layer of its own between `chat` and `stats`: it reads check-ins, goals, the trend weight and the training, and writes programs through `ProgramRepository.change` | every module below it (training, check-in adherence, goals, trend weight, user settings) |
+| `modules/proposals/` | proposed program changes (P9.5, ADR 0045, flow 7g) and proposed calorie and protein targets (P9.6, ADR 0046, flow 7h): the `proposals` table (`models.py`), the typed changes and reasons it holds (`changes.py`), `/v1/proposals` (`router.py`, `schemas.py`), an approval and a rejection (`approval.py`), a list of changes applied to a content (`apply.py`, pure, the other direction of `program_diff.py`), what counts as minor (`minor.py`); the weekly review of a program: the run and who is due for it or for the review of the targets (`review.py`), its one read (`inputs.py`), the eight rules (`rules/`, pure), their firings as one list of changes (`build.py`, pure); in `nutrition/` the targets (P9.6): their typed changes and reasons (`changes.py`), the rule with its limits (`targets.py`, pure), its reads (`inputs.py`), when a proposal is stale (`approval.py`, pure) and the weekly run (`review.py`); the `review_program` and `review_nutrition` jobs and the one hourly cron that queues both, `schedule_program_reviews` (`tasks.py`). A layer of its own between `chat` and `stats`: it reads check-ins, goals, the trend weight, the training and the expenditure estimate, and writes programs through `ProgramRepository.change` and targets through `NutritionRepository.set_targets` | every module below it (training, check-in adherence, nutrition, goals, trend weight, user settings, the user's row) |
 | `modules/chat/` | the Telegram conversation over the read API: command features, parsing, formatting, assistant loop (daily limit per user), chat links (`telegram_chats`), `/v1/me/telegram` and the service-key-only `/v1/telegram/chats` | every module below it |
 | `modules/notifications/` | worker senders: new activity, the Hevy workout summary (`hevy_summary.py`, P9.15), check-in, coach, progress digests, stack alerts | everything below it |
 | `entrypoints/` | `api/app.py`, `worker/settings.py`, `bot/main.py`, `demo/`, `cli/` (owner tools: `invite`, `owner`) | everything |
@@ -244,7 +246,7 @@ Accounts (Phase 8, ADR 0034, ADR 0036):
 | `sessions` | `id`, `user_id`, `token_hash` (SHA-256, unique), `user_agent`, `created_at`, `last_seen_at`, `expires_at`, `revoked_at` | expiry slides by `SESSION_TTL_DAYS` on use, capped at `SESSION_MAX_AGE_DAYS` from `created_at` |
 | `invites` | `id`, `code_hash` (unique), `note`, `created_by`, `created_at`, `expires_at`, `used_at`, `used_by`, `revoked_at` | single use, `INVITE_TTL_DAYS` |
 | `password_resets` | `id`, `user_id`, `token_hash` (unique), `created_at`, `expires_at`, `used_at` | owner-generated links, `RESET_TTL_MINUTES` |
-| `user_settings` | `user_id` (PK), `tone`, `intensity`, `profanity`, `lang`, `checkin_enabled`, `checkin_time`, `checkin_reminder_minutes`, `quiet_hours`, `workout_reminder_time`, `sugar_limit_g`, `country`, `stats_digest_enabled`, `auto_apply_minor` (migration 0028, P9.5), `updated_at` | NULL = the environment default (`BOT_TONE`, `CHECKIN_TIME`, `STATS_DIGEST_ENABLED`, `AUTO_APPLY_MINOR`, …); `country` picks the emergency number; `auto_apply_minor` lets the weekly review apply minor changes without asking (flow 7g); replaces `chat_settings` |
+| `user_settings` | `user_id` (PK), `tone`, `intensity`, `profanity`, `lang`, `checkin_enabled`, `checkin_time`, `checkin_reminder_minutes`, `quiet_hours`, `workout_reminder_time`, `sugar_limit_g`, `country`, `stats_digest_enabled`, `auto_apply_minor` (migration 0028, P9.5), `updated_at` | NULL = the environment default (`BOT_TONE`, `CHECKIN_TIME`, `STATS_DIGEST_ENABLED`, `AUTO_APPLY_MINOR`, …); `country` picks the emergency number; `auto_apply_minor` lets the weekly review of the program apply minor changes without asking (flow 7g), never a calorie or protein target (flow 7h); replaces `chat_settings` |
 | `user_data_versions` | `user_id` (PK, FK cascade), `version` (bigint) | one row per user, created by a trigger on `users`; bumped by the `bump_user_data_version` row trigger on every table in `stats/models.py` `VERSIONED_TABLES` (activities, training, food, check-ins: migration 0018; body measurements and goals: migration 0024); the statistics cache key (ADR 0038) |
 | `telegram_chats` | `chat_id` (PK), `user_id` (unique), `linked_at` | one chat per user; `/link CODE` writes it, the code itself lives in Redis |
 
@@ -308,11 +310,12 @@ any time of that day; on such a day Hevy's value is the day's value. Every
 weight the service shows is such a daily value: `GET /v1/training/body-metrics`, the BMR, the
 statistics' body block and weight series, the trend and goal progress.
 
-Proposals (Phase 9, P9.5, ADR 0045, migration 0028; flow 7g):
+Proposals (Phase 9; P9.5, ADR 0045, migration 0028, flow 7g; P9.6, ADR 0046, migration 0029,
+flow 7h):
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `proposals` | `id`, `user_id`, `kind` (program / nutrition), `program_id` (nullable, FK `programs` cascade), `base_version` (nullable), `source` (rules / llm), `status` (pending / approved / rejected / expired / applied), `payload` (jsonb), `reasons` (jsonb), `review_date`, `applied_version` (nullable), `applied_changes` (integer[], nullable), `note` (nullable), `created_at`, `decided_at` (nullable); indexes (`user_id`, `id`) and (`program_id`, `review_date`); partial unique index `uq_proposals_pending_program`: at most one pending proposal per program | one row per proposal, read, approved and rejected as one list. `payload` is the list of changes, each an entry of the version diff's vocabulary (ADR 0043) with the index of its reason and whether it is minor; `reasons` the rules that fired with the numbers they saw, no sentence (`changes.py`); each a JSON array that is not empty, of at most 128 KiB (checks). `base_version` is the program's version the changes were computed against, `review_date` the local Sunday of the review, `applied_version` the version an approval or the review itself wrote, and `applied_changes` the indexes of the changes that version holds. Checks: a `program` proposal has a program and a version and another kind neither; `decided_at` null exactly while it is pending; `applied_version` and `applied_changes` exactly on an approved or applied one; `note` (1 to 500 characters, the user's words, never logged) only on a rejected one. Both keys are cascades, so the purge needs no deferred key. Not in `VERSIONED_TABLES`; exported with the user's data. Nothing writes `nutrition` (P9.6) or `llm` (P9.7) yet |
+| `proposals` | `id`, `user_id`, `kind` (program / nutrition), `program_id` (nullable, FK `programs` cascade), `base_version` (nullable), `source` (rules / llm), `status` (pending / approved / rejected / expired / applied), `payload` (jsonb), `reasons` (jsonb), `review_date`, `applied_version` (nullable), `applied_changes` (integer[], nullable), `note` (nullable), `created_at`, `decided_at` (nullable); indexes (`user_id`, `id`) and (`program_id`, `review_date`); partial unique indexes `uq_proposals_pending_program`: at most one pending proposal per program, and `uq_proposals_pending_nutrition` (migration 0029): at most one pending `nutrition` proposal per user | one row per proposal, read, approved and rejected as one list. `payload` is the list of changes, each with the index of its reason and whether it is minor: for a program an entry of the version diff's vocabulary (ADR 0043), for `nutrition` a target with its `before` and `after` (`nutrition/changes.py`); `reasons` the rules that fired with the numbers they saw, no sentence (`changes.py`, `nutrition/changes.py`); each a JSON array that is not empty, of at most 128 KiB (checks). `base_version` is the program's version the changes were computed against, `review_date` the local Sunday of the review, `applied_version` the version an approval or the review itself wrote (null for `nutrition`: the profile has none), and `applied_changes` the indexes of the changes that went in. Checks: a `program` proposal has a program and a version and another kind neither; `decided_at` null exactly while it is pending; `applied_changes` exactly on an approved or applied one, and `applied_version` exactly on such a `program` one; a `nutrition` proposal never `applied` (migration 0029); `note` (1 to 500 characters, the user's words, never logged) only on a rejected one. Both keys are cascades, so the purge needs no deferred key. Not in `VERSIONED_TABLES`; exported with the user's data. Nothing writes `llm` yet (P9.7) |
 
 Nutrition (Phase 6, P6.4, per user since Phase 8, no `athlete_id`; ADR 0019):
 
@@ -321,7 +324,7 @@ Nutrition (Phase 6, P6.4, per user since Phase 8, no `athlete_id`; ADR 0019):
 | `foods` | `id`, `user_id` (NULL = shared catalogue / Open Food Facts cache), `name`, `brand`, `barcode` (unique among shared rows, and per user; nullable), `kcal_100g` numeric(6,1), `protein_100g` / `carbs_100g` / `fat_100g` (numeric(5,1), nullable = unknown), `source` (manual / openfoodfacts), `created_at` | Open Food Facts results are cached here as shared rows, upserted on `barcode`; a shared row the owner edits turns `manual`, so later lookups leave it alone; a user sees the shared rows plus their own |
 | `food_favorites` | (`user_id`, `food_id`) PK | a user's favourites, shared or own foods (replaces `foods.favorite`) |
 | `food_logs` | `id`, `user_id`, `client_id` (uuid, unique per user), `date`, `meal` (breakfast / lunch / dinner / snack), `food_id` (FK), `grams` numeric(6,1), `kcal_100g`, `protein_100g`, `carbs_100g`, `fat_100g` (snapshot of the food at log time), `created_at` | upsert on `client_id`: a retried log is one row; summaries read the snapshot, so editing a food never changes past days; index (`user_id`, `date`, `meal`) |
-| `nutrition_profile` | `user_id` (PK), `sex`, `birth_year`, `height_cm`, `activity_baseline` (sedentary / light / moderate), `kcal_target`, `protein_target_g`, `updated_at` | one row per user; body weight is not here, it is the latest daily weight of `body_measurements` |
+| `nutrition_profile` | `user_id` (PK), `sex`, `birth_year`, `height_cm`, `activity_baseline` (sedentary / light / moderate), `kcal_target`, `protein_target_g`, `updated_at` | one row per user; body weight is not here, it is the latest daily weight of `body_measurements`. The two targets are typed (`PUT /v1/nutrition/profile`) or approved from a proposal (P9.6, flow 7h). The row keeps no history: an approved proposal holds the target it replaced |
 
 Energy balance (`nutrition/energy.py`, pure, all values are estimates; `nutrition/summary.py` reads
 the tables):
@@ -339,13 +342,18 @@ the tables):
   (`exercise_unknown_count`, `exercise_complete`).
 - **Balance** = intake − (baseline + known exercise); `balance_complete` is false when an activity's
   energy is unknown or there is no baseline. kcal and grams are rounded to 0.1 at the end.
-- A `kcal_target` below the estimated BMR is stored as entered and the profile answers with a
-  neutral `warning`; the API never suggests a deficit.
+- This expenditure, from the profile and the activities, is one of two: `GET /tdee` estimates
+  another one from the food log and the weights, over local days (P9.6, flow 7h). They stand beside
+  each other, and neither replaces or corrects the other.
+- A `kcal_target` that the user types below the estimated BMR is stored as entered and the profile
+  answers with a neutral `warning` (ADR 0019). A target the API proposes keeps the limits of
+  ADR 0046 (flow 7h).
 
 Endpoints (`/v1/nutrition`, signed in, per user): `GET/POST /foods`, `GET /foods/lookup?barcode=|q=`,
 `PATCH /foods/{id}`, `PUT/DELETE /foods/{id}/favorite`, `GET /log?date=`,
 `PUT/DELETE /log/{client_id}` (PUT → 201 created / 200 updated), `GET/PUT /profile`,
-`GET /summary?date=`, `GET /summary/weekly?from=&to=` (default: current ISO week, ≤ 92 days).
+`GET /summary?date=`, `GET /summary/weekly?from=&to=` (default: current ISO week, ≤ 92 days),
+`GET /tdee` (P9.6, flow 7h).
 
 Open Food Facts (`nutrition/off_client.py`, the only module that calls it): public API, no key,
 `OPENFOODFACTS_USER_AGENT`, the process's shared `httpx.AsyncClient` with a 3 s whole-request
@@ -1031,7 +1039,8 @@ Hevy (B4; the rollback table in `docs/operations.md`, "Rollback").
 - `GET/PATCH /v1/me/settings`: the user's settings (`user_settings`, null = the environment
   default), written by the dashboard and the bot's `/lang` and `/swear`, read by the bot (cached
   `BOT_CHAT_CACHE_S`) and the worker at send time (ADR 0031, ADR 0036). `auto_apply_minor` (P9.5)
-  is read by the weekly review as it writes (flow 7g); no screen or bot command sets it yet.
+  is read by the weekly review of the program as it writes (flow 7g); no screen or bot command sets
+  it yet.
 - `GET /v1/me/export`: one JSON document with every row the user owns (no Strava tokens);
   `DELETE /v1/me` (password): soft delete, sessions revoked and Telegram unlinked at once, then
   the `purge_user` job deauthorizes Strava and deletes the user's rows (ADR 0037). The owner
@@ -1202,7 +1211,7 @@ The bot stays an API client (read and write, its service key acting as the linke
   `GET /{date}`, `PUT /{date}` (upsert by date: `201` / `200`), `GET /summary?from=&to=` (current
   and longest streak, adherence = planned days done / planned days per ISO week from the active
   program's `days_per_week`, minus sick/injured days; done + partial count as done). The weekly
-  review counts adherence with the same function (`low_adherence`, flow 7g).
+  review of the program counts adherence with the same function (`low_adherence`, flow 7g).
 - **Scheduler**: worker cron every 5 minutes (`modules/notifications/checkin.py`), for each user
   with a linked chat (`modules/notifications/recipients.py`). At or after the user's check-in
   time (default `CHECKIN_TIME`) in the user's time zone (the wall time of each local date,
@@ -1344,18 +1353,24 @@ The bot stays an API client (read and write, its service key acting as the linke
 Once a week eight fixed rules review each user's active program against their training and propose
 typed changes with a reason for each. Nothing in the program changes until that user approves,
 except minor changes for a user who chose so. `modules/proposals`; diagrams 41 and 42. No provider
-is called and no LLM takes part.
+is called and no LLM takes part. The table, the routes and the cron also serve the proposals of
+calorie and protein targets, whose review, rule and approval are flow 7h's.
 - **Who is due** (`review.py`, `reviews_due`): the cron `schedule_program_reviews`, hourly at
-  minute 37, takes the users who are not deleted and have an active program or a pending proposal,
-  and keeps those whose local time (`users.timezone`) is Sunday 20:00 or later. Each gets a job of
-  their own, `review_program(user_id, review_date)` with that local Sunday and the job id
-  `proposals-review:{user_id}`, so a slow or failing review holds up no other user; a run after
-  midnight still reviews that Sunday. An evening has four such runs per user between 20:00 and
-  midnight, in every zone, also one at a half or a quarter hour. A zone `zoneinfo` cannot load is
-  left out with a `warning` `program_review_zone_unknown`. Line `program_reviews_scheduled` (`hour`
-  in UTC, `users` queued).
+  minute 37, takes the users who are not deleted and due for one of the two weekly reviews, and
+  keeps those whose local time (`users.timezone`) is Sunday 20:00 or later. The review of the program
+  is for who has an active program, or a pending proposal for one; the review of the targets for who
+  has a nutrition profile and an active `weight` goal, or a pending proposal of targets. A proposal
+  that waits is a reason for the review of its own kind alone, which expires it. Each review is a
+  job of its own with that local Sunday, so a slow or failing one holds up no other user and not the
+  same user's other review: `review_program(user_id, review_date)` with the job id
+  `proposals-review:{user_id}`, and `review_nutrition` (flow 7h). A run after midnight still reviews
+  that Sunday. An evening has four such runs per user between 20:00 and midnight, in every zone, also
+  one at a half or a quarter hour. A zone `zoneinfo` cannot load is left out with a `warning`
+  `program_review_zone_unknown`. Line `program_reviews_scheduled`: `hour` in UTC, and how many jobs
+  it queued, `users` for programs and `nutrition_users` for targets; a review still queued or running
+  counts in neither.
 - **The run** (`run_review`; the job has no kept result, so a later hour can queue it again):
-  1. In a transaction of its own every pending proposal of the user from an earlier Sunday
+  1. In a transaction of its own every pending `program` proposal of the user from an earlier Sunday
      becomes `expired`, whatever its program. A deleted account ends the run before that
      (`no_user`).
   2. The read, in one session without a lock (`inputs.py`): the active program with its versions
@@ -1420,14 +1435,16 @@ is called and no LLM takes part.
   program with every change made, in the diff's order and vocabulary (flow 7b), each entry with
   the reason it belongs to and whether it is minor; and the reasons, each the rule's id with the
   numbers it saw. Clients write the words in the user's language.
-- **API** (`/v1/proposals`, signed in, the caller's own): `GET` (newest first, keyset by id:
-  `limit` 1 to 100, default 20, `before`, `next_before`; filters `status` and `program_id`),
-  `GET /{id}`, `POST /{id}/approve` with `{"changes": [0, 2]}` for a selection by index, or `{}`
-  for all, and `POST /{id}/reject` with an optional `{"note": …}`. Each change says whether it was
-  `applied`, `stale` marks a pending proposal whose program has another version by now, and
-  `exercises` holds every exercise the changes and reasons name.
-- **An approval** (`approval.py`) writes the selected changes as one version (`engine`, its reason
-  the ids of their rules) and records it on the proposal (`applied_version`, `applied_changes`).
+- **API** (`/v1/proposals`, signed in, the caller's own, both kinds in one list): `GET` (newest
+  first, keyset by id: `limit` 1 to 100, default 20, `before`, `next_before`; filters `status` and
+  `program_id`), `GET /{id}`, `POST /{id}/approve` with `{"changes": [0, 2]}` for a selection by
+  index, or `{}` for all, and `POST /{id}/reject` with an optional `{"note": …}`. Each change says
+  whether it was `applied`, `stale` marks a pending proposal that an approval would refuse, for a
+  program's because the program has another version by now (for targets: flow 7h), and `exercises`
+  holds every exercise the changes and reasons name.
+- **An approval** of a program's proposal (`approval.py`) writes the selected changes as one version
+  (`engine`, its reason the ids of their rules) and records it on the proposal (`applied_version`,
+  `applied_changes`).
   Refused, with nothing written: `409 proposal_decided` for one that is not pending; `409
   proposal_stale` once the program has another version, since a proposal is never rebased; `422
   unknown_change` for an index it does not hold; `422 incomplete_group` for a part of the changes
@@ -1444,10 +1461,136 @@ is called and no LLM takes part.
 - **Isolation, export, deletion**: `proposals` carries `user_id` with `ON DELETE CASCADE`; every
   statement is scoped to the user, and another user's proposal answers `404` like a missing one.
   `GET /v1/me/export` holds the rows, the note included; they go with the program or the account.
-- **Not built yet**: no screen and no bot command shows a proposal (the web's inbox with its diff
-  view and the switch for `auto_apply_minor` are P9.8, the bot's weekly review with its buttons is
-  P9.9), and the demo seeds none and its worker runs no review (P9.10). Calorie targets
-  (`nutrition`) come with P9.6, the LLM layer (`llm`) with P9.7.
+- **Not built yet**: no screen and no bot command shows a proposal of either kind (the web's inbox
+  with its diff view and the switch for `auto_apply_minor` are P9.8, the bot's weekly review with
+  its buttons is P9.9), and the demo seeds none and its worker runs no review (P9.10). The LLM layer
+  (`llm`) comes with P9.7.
+
+### 7h. Expenditure estimate and calorie targets (Phase 9, P9.6, ADR 0046)
+For a user who logs food and weight the API estimates what they really burn. Once a week it may
+propose a calorie and a protein target toward their own weight goal, within fixed limits. No target
+changes without that user's approval. `modules/nutrition` holds the estimate,
+`modules/proposals/nutrition` the rest; diagrams 41 and 42. No provider is called and no LLM takes
+part.
+- **The estimate** (`GET /v1/nutrition/tdee`, signed in, the caller's own; `expenditure.py`, pure;
+  `tdee.py`, the reads of one user) is `mean logged intake − slope of the weight × 7700 kcal per kg`.
+  - *Days* are local days up to yesterday, because today's log is still open: a food log by the
+    date the client sent, a weight by its local day. (`/summary` keeps its UTC days, which concern
+    activities.)
+  - *A logged day* has entries of at least 80 % of the BMR, which is computed here from the trend
+    weight. A day with less than that is counted (`partly_logged_days`) and left out of the mean.
+  - *A window* is the longest of 21 to 14 days that ends on the day, begins with a logged day and
+    has 80 % of its days logged. It needs six days with a weight, the first and the last at least
+    twelve days apart.
+  - *The slope* is the median of the slopes between every two daily weights of the window, not the
+    change of the trend weight: the trend lags by nine weighings, which makes an estimate too low
+    while a loss is young.
+  - *Smoothing*: the windows that end on the day and one, two and three weeks before it, from the
+    oldest on, each new one counting one third. A window without an estimate is passed over; without
+    one for the day itself there is none. That reads 42 days of the log.
+  - A result outside 1.2 to 2.5 times the BMR is no estimate. It does not show that a log is
+    complete.
+
+  It is computed at every call and never stored, so a day's value depends on the data up to that day
+  and not on when it was asked for, and a corrected log corrects it. Where the data gives none,
+  `status` is `insufficient_data` and `gap` names what is missing: `no_profile`, `no_body_weight`,
+  `not_enough_logged_days`, `not_enough_weights` or `out_of_range`. Nothing is guessed, and a missing
+  profile is an answer (`200`), not a `404`. `windows` shows the counts behind each window.
+- **The weekly run** (`proposals/nutrition/review.py`): the job `review_nutrition(user_id,
+  review_date)`, id `nutrition-review:{user_id}`, queued by the cron of flow 7g for who is due there,
+  without a kept result. One transaction:
+  1. The user's row is held shared; a deleted account ends the run (`no_user`, nothing written).
+     Then the profile's row is locked.
+  2. Every pending nutrition proposal of the user from an earlier Sunday becomes `expired`; a
+     program's proposal is not touched. A nutrition proposal of this Sunday, whatever became of it,
+     ends the run (`already_reviewed`).
+  3. The read (`inputs.py`): the profile (none: `no_profile`), the active `weight` goal (none:
+     `no_goal`), the estimate and the trend weight of the day before the Sunday, the numbers `/tdee`
+     shows that evening (no estimate: `insufficient_data`), the latest weight up to the Sunday, the
+     logged days of the seven days before it, and what the user answered in the two reviews before.
+  4. The rule (below). It finds one change, two or none: one `pending` proposal (`proposed`), or
+     nothing is written (`nothing`) and the next hour looks again.
+
+  Line `nutrition_review`: `user_id`, `review_date`, `outcome`, `proposal_id`, `changes`, `expired`:
+  ids and counts, never a kcal or a weight. `nothing` does not say why, in the line or in any answer,
+  because the reason can be the user's age or weight. Only what is missing before the rule runs is
+  named.
+- **The rule** (`targets.py`, pure). Safety comes before the goal, and the goal before the step:
+  1. *Who gets no proposal*, protein included: a user who may be under 18 (the Sunday's year minus
+     the birth year is 18 or less), one with fewer than five logged days in the last seven, and one
+     whose estimate lies below their BMR or the least intake of point 2, where no target is left to
+     propose.
+  2. *The floor* is the highest of the BMR (from the higher of the trend weight and the latest
+     weight), 1200 kcal for female or 1500 for male, 75 % of the estimate, and what a loss of 0.75 %
+     of the trend weight a week leaves. *The ceiling* is 115 % of the estimate.
+  3. *A low BMI*: while the trend weight or the goal lies below a BMI of 20, or 22 from the age of 70,
+     calories are only proposed above a calorie target that is there, and never below the estimate.
+     There is no first target and no lower one. The protein is not affected.
+  4. *The pace* is what the goal's date asks for. Without a date, or once it has passed, it is 0.5 %
+     of the trend weight a week for a loss and 0.25 % for a gain, a gain being at least 150 kcal a
+     day. Within 1 % of the goal, and past it, the target goes toward the estimate.
+  5. *One step* is at most 150 kcal from the present target, or from the mean intake without one, in
+     multiples of 10. A present target outside floor and ceiling comes to them at once: the step
+     gives way, never a limit.
+  6. *The rhythm*: nothing for less than 150 kcal, so a present target less than that beyond a limit
+     stays; no lower target for who already eats no more than it; after an approved change of the
+     calories no lower target for two reviews, a higher one at any time; after a no, which is also a
+     change that an approval left out, that question rests for two reviews.
+  7. *Protein* is 1.6 to 2.2 g per kg of the trend weight, which counts up to the weight at a BMI of
+     30. Only a target below 1.6 g/kg, or none, is raised to it, in multiples of 5 g. A higher target
+     is the user's and stays.
+
+  The 25 %, the 15 % and the 150 kcal are the task spec's. The sources of the other health numbers are
+  in `docs/research/` (`energy-deficit-limits.md`, `energy-expenditure-range.md`,
+  `weight-change-rate-and-protein.md`).
+- **What the limits do not hold** (ADR 0046, "Consequences", with the simulated numbers). They hold
+  for the estimate, not for the person: some who log well were in a deficit above the 25 % as well.
+  A log that leaves food out makes the estimate and the target too low. Who logs everything once such
+  a target is approved can be in a larger deficit than the 25 % until the estimate has caught up,
+  about four weeks later; under the line of point 3 even a raise can then mean less food than before.
+  Who becomes much more active during a loss is in a larger deficit for about as long. And the app
+  does not know about a pregnancy, breastfeeding, an eating disorder, a kidney disease or another
+  illness: the one guard is that nothing is proposed without a weight goal the user set. The texts
+  that tell a user so come with the first client that shows a proposal (P9.8, P9.9).
+- **What a proposal holds** (`changes.py`): `kcal_target_changed` and `protein_target_changed`, each
+  with `before` (null: no target was set) and `after`, and each with a reason of its own,
+  `energy_target` or `protein_target`, whose numbers give the target again: the goal, the weights, the
+  BMR, the estimate, the mean intake and each of the `limits` that moved the number. `aimed_kcal` is
+  what the goal asks for and can lie below a limit that the target keeps. The proposal names no
+  program and no version, and no change of it is ever `minor`.
+- **An approval** (`proposals/approval.py`, `_approve_targets`) writes the chosen targets into the
+  profile and nothing else there, and records them on the proposal (`applied_changes`;
+  `applied_version` stays null). It writes no program version and queues no routine push, and the
+  statistics show the new target at once (flow 7e, "Cache"). Refused, with nothing written: `409
+  proposal_decided`, `409 proposal_stale` and `422 unknown_change`. There is no table of versions:
+  the approved proposal holds the old target, and the user sets it again with
+  `PUT /v1/nutrition/profile`. A rejection changes no target.
+- **Stale** (`proposals/nutrition/approval.py`, pure; asked under the approval's locks, and for
+  `stale` of every answer). A pending proposal of targets is stale as a whole when
+  - the user could get none any more: no profile, no active `weight` goal, or a birth year by which
+    they may be under 18;
+  - a target it replaces is another one by now;
+  - for the calories, the goal is another one or has another target or date, or the sex, the birth
+    year or the height gives another BMR; for the protein, the height gives another weight that
+    counts;
+  - it is the eighth day after its Sunday in the user's zone, or later, also where no review ran.
+
+  Weights and the food log do not make it stale: they move every day, and the next review reads
+  them. So an approval does not work the limits out again: they are those of the proposal's Sunday.
+- **Never without the user**: the review has no code that writes a target and does not read
+  `auto_apply_minor`, and the table refuses an `applied` nutrition proposal
+  (`ck_proposals_nutrition_never_applied`).
+- **Locks**, in the approval and in the weekly run: the user's row (`FOR KEY SHARE`,
+  `UserRepository.hold_shared`), the profile's row (`FOR UPDATE`), then proposal rows, then the
+  writes. So a saved profile, an approval and a review take turns at the profile. The user comes
+  first because the purge of an account reaches the profile and the proposals in an order that
+  depends on the database: it waits, instead of meeting the other two in a deadlock. A rejection
+  takes the proposal's row alone, and no approval and no review locks both a program and a profile.
+- **Isolation, export, deletion**: as in flow 7g. The estimate has no path parameter and reads the
+  caller's rows alone.
+- **Not built yet**: no screen and no bot command shows the estimate or a proposal of targets, and
+  none has the texts on what the limits do not hold (the web is P9.8, the bot P9.9). An approved
+  target shows where a typed one does: the Food page, the profile, the statistics and `/kcal`.
 
 ### 8. Operations
 - `GET /health/live` (process up), `GET /health/ready` (DB + Redis reachable).
@@ -1519,9 +1662,12 @@ is called and no LLM takes part.
 | A pushed routine deleted in the Hevy app (P9.17) | Hevy answers `404` to its update: the row forgets it, it no longer counts as made, and the day's routine is made again in the same run, so it is not reported as unmanaged | no fault test; integration: `test_a_routine_deleted_in_hevy_is_made_again` in [`tests/integration/modules/hevy/test_hevy_routine_push.py`](../tests/integration/modules/hevy/test_hevy_routine_push.py) |
 | Hevy refuses a routine or a template the push sends (P9.17) | a refused routine keeps the day's hash (flow 1g, step 7) and `hevy_refused:<status>` and is not sent again until the day changes; a refused template leaves its exercise out of the routine (`template_failed:<ids>`, or `no_exercises` when nothing is left to send) and stays in the day's hash, so that create is sent again only once the day changes; each a `warning` with the status, never Hevy's text, and the run goes on with the next day | no fault test; integration: `test_a_refused_payload_is_not_sent_again_until_it_changes`, `test_a_template_hevy_refuses_leaves_its_exercise_out`, `test_a_refused_template_is_not_sent_again_while_the_day_is_unchanged`, `test_a_changed_day_sends_its_refused_template_again` and `test_a_changed_day_refused_again_is_not_sent_again` in [`tests/integration/modules/hevy/test_hevy_routine_push.py`](../tests/integration/modules/hevy/test_hevy_routine_push.py) |
 | The routine push switched off, or switched off during a run (P9.17) | nothing is sent: the job checks the switch at its read and again in the transaction before every write, so a switch turned off after the folder was made sends no routine; the rows of days outside the active program still go; the mapping stays, so a workout from a routine sent before keeps getting its day; the `off` line counts what the run removed and made before it stopped | no fault test; integration: `test_with_push_off_nothing_is_ever_sent` (activation, edit, revert, finish, a Hevy apply and the cron with the push off, and the switch turned off after the folder) and `test_the_off_line_holds_what_the_run_did` (the rows removed, and the folder made before the switch went off) in [`tests/integration/modules/hevy/test_hevy_routine_push.py`](../tests/integration/modules/hevy/test_hevy_routine_push.py) |
-| A weekly review run twice for one Sunday: a later hour of the evening, or a job queued again (P9.5) | a program with a proposal of that Sunday, whatever became of it, was reviewed (`already_reviewed`, nothing written); the partial unique index (one pending proposal per program) is the backstop. A run that found nothing leaves no mark, so the next hour reviews again, with what was logged in between | no fault test; integration: `test_a_second_run_proposes_nothing_more` and `test_a_program_with_a_proposal_of_this_sunday_was_reviewed` (every status) in [`tests/integration/modules/proposals/test_program_review.py`](../tests/integration/modules/proposals/test_program_review.py) |
+| A weekly review run twice for one Sunday: a later hour of the evening, or a job queued again (P9.5, P9.6) | a program with a proposal of that Sunday, whatever became of it, was reviewed (`already_reviewed`, nothing written), and so were the targets of a user with a nutrition proposal of it; the partial unique indexes (one pending proposal per program, one of targets per user) are the backstop. Two runs for the same targets at once take turns at the profile's row. A run that found nothing leaves no mark, so the next hour reviews again, with what was logged in between | no fault test; integration: `test_a_second_run_proposes_nothing_more` and `test_a_program_with_a_proposal_of_this_sunday_was_reviewed` (every status) in [`tests/integration/modules/proposals/test_program_review.py`](../tests/integration/modules/proposals/test_program_review.py); for the targets `test_targets_with_a_proposal_of_this_sunday_were_reviewed` (every status) and `test_the_next_run_of_the_evening_looks_again` in [`tests/integration/modules/proposals/test_nutrition_review.py`](../tests/integration/modules/proposals/test_nutrition_review.py), `test_two_reviews_of_the_same_targets_take_turns` in [`tests/integration/modules/proposals/test_proposal_locks.py`](../tests/integration/modules/proposals/test_proposal_locks.py), `test_the_table_holds_one_pending_nutrition_proposal_a_user` in [`tests/integration/modules/proposals/test_nutrition_proposals.py`](../tests/integration/modules/proposals/test_nutrition_proposals.py) |
 | A program edited, deleted or switched during its weekly review (P9.5) | the write locks the program row and compares it with what was read: nothing is proposed or applied over a version the review has not seen; the job goes again after 5 s by arq `Retry` (at most 3 tries) and reads anew; once the tries run out, the next hour of the evening queues it again | no fault test; integration: `test_a_program_that_moves_during_the_run_is_reviewed_again` (edited, deleted, another one activated) in [`tests/integration/modules/proposals/test_program_review.py`](../tests/integration/modules/proposals/test_program_review.py), `test_a_review_beside_a_hand_edit_runs_again` in [`tests/integration/modules/proposals/test_proposal_locks.py`](../tests/integration/modules/proposals/test_proposal_locks.py) |
-| A weekly review that fails on an unexpected error, such as a database that is down (P9.5) | arq ends the job and does not try it again; nothing of its write transaction stays, what it expired stays expired. No result is kept, so the next hour's run queues it again: that run is the retry. After the last of the four runs between 20:00 and midnight, the user's time, that Sunday has no review; the next one reads its own 28 days | no fault test, and none of a failing review: `test_the_burst_worker_runs_the_review` (the same job id can be queued again after a run) in [`tests/integration/modules/proposals/test_program_review.py`](../tests/integration/modules/proposals/test_program_review.py); who is due at which hour: `test_each_user_s_review_is_queued_on_their_sunday_evening` in [`tests/integration/modules/proposals/test_review_schedule.py`](../tests/integration/modules/proposals/test_review_schedule.py) |
-| An account deleted after its weekly review was queued, or while it runs (P9.5) | the run looks at the account before it expires anything and again in its write transaction: `no_user`, nothing written | no fault test; integration: `test_a_deleted_account_gets_no_review` and `test_an_account_deleted_during_the_run_gets_no_proposal` in [`tests/integration/modules/proposals/test_program_review.py`](../tests/integration/modules/proposals/test_program_review.py) |
+| The nutrition profile saved, or a proposal of targets decided, during the weekly review of the targets (P9.6) | the review holds the profile's row from before its first read to its commit, so the two take turns and nothing is asked over a target it has not seen; there is no `Retry`. An approval that came first stays approved and is not asked again; one that waited for the review finds its proposal `expired` (`409 proposal_decided`) and writes no target. The goal's row is not locked: a goal changed within the run leaves a proposal that is stale from the start, and that Sunday gets no second one | no fault test; integration: `test_a_review_of_targets_beside_a_saved_profile_reads_the_new_target`, `test_a_review_of_targets_beside_an_approval_waits_for_it`, `test_an_approval_beside_a_review_finds_its_proposal_expired` and `test_a_review_of_targets_holds_the_user_and_the_profile_then_writes_the_proposals` (the recorded statements) in [`tests/integration/modules/proposals/test_proposal_locks.py`](../tests/integration/modules/proposals/test_proposal_locks.py); none for the goal |
+| A weekly review that fails on an unexpected error, such as a database that is down (P9.5, P9.6) | arq ends the job and does not try it again. For a program nothing of its write transaction stays, and what it expired stays expired; the review of the targets is one transaction, so nothing of it stays and last Sunday's proposal still waits. Each is a job of its own: an error in one does not cost the user the other. No result is kept, so the next hour's run queues it again: that run is the retry. After the last of the four runs between 20:00 and midnight, the user's time, that Sunday has no review; the next one reads its own days, and a proposal of targets that still waits is stale from the eighth day after its Sunday on | no fault test, and none of a failing review: `test_the_burst_worker_runs_the_review` (the same job id can be queued again after a run) in [`tests/integration/modules/proposals/test_program_review.py`](../tests/integration/modules/proposals/test_program_review.py) and `test_the_burst_worker_runs_both_reviews` in [`tests/integration/modules/proposals/test_nutrition_review.py`](../tests/integration/modules/proposals/test_nutrition_review.py); who is due at which hour: `test_each_user_s_review_is_queued_on_their_sunday_evening` in [`tests/integration/modules/proposals/test_review_schedule.py`](../tests/integration/modules/proposals/test_review_schedule.py) |
+| An account deleted after its weekly review was queued, or while it runs, or beside an approval of targets (P9.5, P9.6) | the review of a program looks at the account before it expires anything and again in its write transaction: `no_user`, nothing written. The review of the targets and an approval of targets hold the user's row shared before any other row: the purge waits for them, or they wait for it and then write nothing (`no_user`; `404`) | no fault test; integration: `test_a_deleted_account_gets_no_review` and `test_an_account_deleted_during_the_run_gets_no_proposal` in [`tests/integration/modules/proposals/test_program_review.py`](../tests/integration/modules/proposals/test_program_review.py); `test_a_deleted_account_gets_no_review` in [`tests/integration/modules/proposals/test_nutrition_review.py`](../tests/integration/modules/proposals/test_nutrition_review.py); `test_a_review_of_targets_beside_the_account_s_deletion_writes_nothing` and `test_an_approval_of_targets_beside_the_account_s_deletion_finds_nothing` in [`tests/integration/modules/proposals/test_proposal_locks.py`](../tests/integration/modules/proposals/test_proposal_locks.py) |
 | A proposal approved after its program changed, or beside a hand edit of it (P9.5) | the approval compares the program's version with the proposal's under the program row lock, which every program writer takes: `409 proposal_stale`, nothing written, never rebased; an approval that meets an edit in progress waits for it and then answers the same. The next review expires the proposal | no fault test; integration: `test_a_stale_proposal_can_only_be_rejected` in [`tests/integration/modules/proposals/test_proposals_api.py`](../tests/integration/modules/proposals/test_proposals_api.py); `test_an_approval_beside_a_hand_edit_finds_the_program_changed`, `test_an_approval_beside_a_hevy_writer_takes_its_turn` and `test_an_approval_locks_the_program_then_the_proposal_then_writes` (the recorded statements) in [`tests/integration/modules/proposals/test_proposal_locks.py`](../tests/integration/modules/proposals/test_proposal_locks.py) |
-| A proposal approved or rejected twice: a second tap, two approvals at once (P9.5) | the second reads the status under the row locks and answers `409 proposal_decided`; one version is written | no fault test; integration: `test_a_proposal_is_decided_once` and `test_two_approvals_at_once_apply_once` in [`tests/integration/modules/proposals/test_proposals_api.py`](../tests/integration/modules/proposals/test_proposals_api.py) |
+| A proposal of targets approved after a target, the goal or the profile behind it changed, beside a save of the profile, or more than a week late (P9.6) | the approval compares them under the profile's row lock: `409 proposal_stale`, nothing written; one that meets a save in progress waits for it and then answers the same. From the eighth day after its Sunday in the user's zone it is refused in any case, also where the worker stood still and no review expired it. New weights and food do not make it stale; its limits are those of its Sunday (flow 7h, "Stale") | no fault test; integration: `test_a_stale_proposal_can_only_be_rejected`, `test_what_the_targets_do_not_rest_on_leaves_a_proposal_as_it_was` and `test_a_proposal_is_stale_from_the_eighth_day_of_the_user_s` in [`tests/integration/modules/proposals/test_nutrition_proposals.py`](../tests/integration/modules/proposals/test_nutrition_proposals.py), `test_an_approval_beside_a_saved_profile_finds_the_target_changed` in [`tests/integration/modules/proposals/test_proposal_locks.py`](../tests/integration/modules/proposals/test_proposal_locks.py); unit: [`tests/unit/modules/proposals/test_targets_stale.py`](../tests/unit/modules/proposals/test_targets_stale.py) |
+| A proposal approved or rejected twice: a second tap, two approvals at once (P9.5, P9.6) | the second reads the status under the row locks and answers `409 proposal_decided`; one version is written, or the targets once | no fault test; integration: `test_a_proposal_is_decided_once` and `test_two_approvals_at_once_apply_once` in [`tests/integration/modules/proposals/test_proposals_api.py`](../tests/integration/modules/proposals/test_proposals_api.py); for targets `test_a_proposal_is_decided_once` in [`tests/integration/modules/proposals/test_nutrition_proposals.py`](../tests/integration/modules/proposals/test_nutrition_proposals.py) and `test_an_approval_of_targets_beside_another_decision_writes_nothing` in [`tests/integration/modules/proposals/test_proposal_locks.py`](../tests/integration/modules/proposals/test_proposal_locks.py) |
+| A food log with gaps, or one that cannot be true (P9.6) | a day whose entries stay below 80 % of the BMR is left out of the mean; with fewer than 80 % of the days logged, or with too few weights, there is no estimate, and the gap is named; nor is there one outside 1.2 to 2.5 times the BMR. Without an estimate, or with fewer than five logged days in the last seven, nothing is proposed. One mistyped weight hardly moves the slope. **Not caught**: a log that leaves out about a quarter of the food every day looks like a true one, and the estimate and the target are then too low until about four weeks after it became complete (flow 7h, "What the limits do not hold") | no fault test; unit: [`tests/unit/modules/nutrition/test_expenditure.py`](../tests/unit/modules/nutrition/test_expenditure.py); integration: `test_what_is_missing_is_named_and_nothing_is_guessed` in [`tests/integration/modules/nutrition/test_tdee.py`](../tests/integration/modules/nutrition/test_tdee.py), `test_a_user_who_gets_no_proposal` in [`tests/integration/modules/proposals/test_nutrition_review.py`](../tests/integration/modules/proposals/test_nutrition_review.py) |

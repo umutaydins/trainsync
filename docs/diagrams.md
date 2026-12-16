@@ -44,8 +44,8 @@ All diagrams are Mermaid, so GitHub renders them inline. They describe the desig
 - [38. Sequence — Hevy body measurements](#38-sequence--hevy-body-measurements-p916)
 - [39. Sequence — Hevy routine push](#39-sequence--hevy-routine-push-p917)
 - [40. State — Hevy connection](#40-state--hevy-connection-p912-adr-0040)
-- [41. Sequence — weekly review and approval of a proposal](#41-sequence--weekly-review-and-approval-of-a-proposal-p95-adr-0045)
-- [42. State — proposal](#42-state--proposal-p95-adr-0045)
+- [41. Sequence — weekly reviews and approval of a proposal](#41-sequence--weekly-reviews-and-approval-of-a-proposal-p95-p96-adr-0045-adr-0046)
+- [42. State — proposal](#42-state--proposal-p95-p96-adr-0045-adr-0046)
 
 ---
 
@@ -89,9 +89,9 @@ flowchart LR
             accounts["accounts<br/>/v1/auth/* · /v1/me · /v1/admin/*<br/>/v1/me/telegram · /v1/telegram/chats"]
             principal["CurrentUser<br/>Bearer · API key · service key + X-Acting-User"]
             hooks["webhooks routers<br/>/webhooks/strava · /webhooks/hevy (P9.15)"]
-            read["read API<br/>/v1/* · /v1/stats progress (ADR 0038)"]
+            read["read API<br/>/v1/* · /v1/stats progress (ADR 0038)<br/>/v1/nutrition/tdee: expenditure estimate (P9.6)"]
             hevyr["hevy router<br/>/v1/me/hevy (PATCH: routine push switch, P9.17) · /v1/me/hevy/exercises<br/>/v1/me/hevy/webhook-secret (P9.15)"]
-            props["proposals router (P9.5)<br/>/v1/proposals: list, get, approve, reject"]
+            props["proposals router (P9.5, P9.6)<br/>/v1/proposals: list, get, approve, reject"]
             ops["health + /metrics"]
         end
 
@@ -107,7 +107,7 @@ flowchart LR
             notifier["Notifier<br/>TelegramNotifier · NullNotifier"]
             hjobs["hevy_backfill · hevy_sync · hevy_reproject<br/>hevy_sync_templates · hevy_disconnect · hevy_match_activities (P9.15)<br/>hevy_sync_body (P9.16) · hevy_push_routines (P9.17)<br/>schedule_hevy_sync (cron every minute) · schedule_hevy_templates (cron :41)<br/>schedule_hevy_body (cron :23) · schedule_hevy_routines (cron :53)"]
             haccess["HevyAccess<br/>the user's key, active only"]
-            review["schedule_program_reviews (cron :37)<br/>review_program, one user's Sunday (P9.5)"]
+            review["schedule_program_reviews (cron :37)<br/>one user's Sunday: review_program (P9.5)<br/>review_nutrition (P9.6)"]
         end
 
         subgraph sc["strava package"]
@@ -202,8 +202,8 @@ flowchart LR
     notifier -- "sendMessage" --> telegram
     digest -- "claim, summary SQL" --> pg
     principal --> props
-    props -- "proposals, an approval's program version (P9.5)" --> pg
-    review -- "reads training, check-ins, goals · writes proposals, minor changes (P9.5)" --> pg
+    props -- "proposals, an approval's program version (P9.5) or targets (P9.6)" --> pg
+    review -- "reads training, check-ins, goals, food log, weights · writes proposals, a program's minor changes" --> pg
     props -- "enqueue hevy_push_routines by name (P9.5)" --> redis
     review -- "enqueue hevy_push_routines by name (P9.5)" --> redis
     digest -- "sendMessage" --> telegram
@@ -494,15 +494,16 @@ erDiagram
         int birth_year
         numeric height_cm
         text activity_baseline "sedentary | light | moderate"
-        int kcal_target "nullable"
-        int protein_target_g "nullable"
+        int kcal_target "nullable, typed or approved (P9.6)"
+        int protein_target_g "nullable, typed or approved (P9.6)"
         timestamptz updated_at
     }
 ```
 
 Nutrition (P6.4, ADR 0019) has no `athlete_id`; it belongs to the user. Body weight for the BMR
 estimate is the latest daily weight of `body_measurements` (P9.1), exercise energy comes from
-`activities.raw`.
+`activities.raw`. The expenditure estimate of `GET /v1/nutrition/tdee` (P9.6, ADR 0046) is computed
+from `food_logs` and the daily weights at every call: no table holds it.
 
 `notifications.object_id` has no foreign key: a row is the idempotency claim for one message
 (ADR 0012), kept even if the activity is deleted later; only `user_id` is a foreign key.
@@ -514,7 +515,9 @@ is a link, not a foreign key. `program_versions` (P9.4, ADR 0043, migration 0026
 per change of a program's content; `programs.current_version` is the latest one's number, and a
 workout keeps the version that was current when it started. `proposals` (P9.5, ADR 0045, migration
 0028) holds what the weekly review proposes to change in a program, at most one pending per
-program; its `program_id` is null only for another `kind`, which nothing writes yet (P9.6).
+program. Since P9.6 (ADR 0046, migration 0029) it also holds proposed calorie and protein targets
+(`kind` `nutrition`): no program and no version, at most one pending per user and never `applied`;
+an approval writes them into `nutrition_profile` (section "Strava, sync and nutrition").
 
 ```mermaid
 erDiagram
@@ -582,8 +585,8 @@ erDiagram
         jsonb payload "typed changes, each with its reason's index"
         jsonb reasons "rule ids with their numbers"
         date review_date "the user's local Sunday"
-        int applied_version "nullable, the version it wrote"
-        int_array applied_changes "nullable, the changes that version holds"
+        int applied_version "nullable, the program version it wrote"
+        int_array applied_changes "nullable, the indexes of the changes that went in"
         text note "nullable, the user's, on a rejection"
         timestamptz created_at
         timestamptz decided_at "null while pending"
@@ -1946,8 +1949,9 @@ module may import any module's `models.py`. `stats` has its own layer between `c
 `admin | users` because it reads check-ins, nutrition rules and user settings (ADR 0038).
 `body` (P9.1, ADR 0042) has its own layer between `training` and `activities`, so every module
 that reads or writes a weight (`training`, `checkin`, `nutrition`, `stats`) sits above it.
-`proposals` (P9.5, ADR 0045) has its own layer between `chat` and `stats`, because it reads
-check-ins, goals and the trend weight and writes programs.
+`proposals` (P9.5, ADR 0045; P9.6, ADR 0046) has its own layer between `chat` and `stats`, because
+it reads check-ins, goals, the trend weight and the expenditure estimate, and writes programs and the
+targets of the nutrition profile.
 Dotted arrows: a module that reads a table of a module it may not import otherwise (P9.14:
 `training` and `sync` read `hevy_workouts`).
 
@@ -2503,11 +2507,13 @@ reaches a connection (404) and no job calls Hevy; the disconnect job, the re-pro
 Strava match still run, and a stored key stays until Hevy is on again or the account is deleted
 (`docs/operations.md`, "Hevy").
 
-## 41. Sequence — weekly review and approval of a proposal (P9.5, ADR 0045)
+## 41. Sequence — weekly reviews and approval of a proposal (P9.5, P9.6, ADR 0045, ADR 0046)
 
-One user's review on their Sunday evening and what they do with it, as flow 7g of
-[architecture.md](architecture.md) has it. The rules are pure functions over one read; every
-transaction that writes proposals and a program locks the program row first.
+One user's Sunday evening and what they do with it, as flows 7g and 7h of
+[architecture.md](architecture.md) have it. One cron queues two reviews, each a job of its own: of the
+active program (the first picture) and of the calorie and protein targets (the second). The rules are
+pure functions over one read; every transaction that writes proposals and a program locks the program
+row first.
 
 ```mermaid
 sequenceDiagram
@@ -2519,12 +2525,17 @@ sequenceDiagram
     participant A as API: /v1/proposals
     actor U as User (any API client)
 
-    C->>DB: users with an active program or a pending proposal, with their time zones
+    C->>DB: users due for either review, with their time zones
     loop each whose local time is Sunday 20:00 or later
-        C->>Q: enqueue review_program(user_id, that Sunday),<br/>job id proposals-review:{user_id}, no kept result
+        opt an active program, or a pending proposal for one
+            C->>Q: enqueue review_program(user_id, that Sunday),<br/>job id proposals-review:{user_id}, no kept result
+        end
+        opt a nutrition profile and a weight goal,<br/>or a pending proposal of targets
+            C->>Q: enqueue review_nutrition(user_id, that Sunday),<br/>job id nutrition-review:{user_id}: the second picture
+        end
     end
     Q->>W: review_program(user_id, review_date)
-    W->>DB: my pending proposals of earlier Sundays become expired, COMMIT
+    W->>DB: my pending program proposals of earlier Sundays become expired, COMMIT
     W->>DB: read, no lock: the active program and its versions, workouts and check-ins of 28 local days,<br/>goals, trend weight, the proposals of this Sunday and of the three reviews before
     alt no active program
         W-->>Q: no_program
@@ -2551,7 +2562,7 @@ sequenceDiagram
         end
     end
     U->>A: GET /v1/proposals?status=pending
-    A-->>U: changes with their reasons, stale once the program has another version
+    A-->>U: changes with their reasons,<br/>stale once the program has another version
     alt approve all, or the changes named by index
         U->>A: POST /v1/proposals/{id}/approve
         A->>DB: lock the program row, then the proposal row
@@ -2560,7 +2571,7 @@ sequenceDiagram
         else the program has another version
             A-->>U: 409 proposal_stale
         else
-            A->>DB: one engine version with exactly these changes, the proposal approved, COMMIT
+            A->>DB: one engine version with exactly these changes,<br/>the proposal approved, COMMIT
             opt the program is active, while HEVY_ENABLED
                 A->>Q: enqueue hevy_push_routines(user_id)
             end
@@ -2573,22 +2584,77 @@ sequenceDiagram
     end
 ```
 
-## 42. State — proposal (P9.5, ADR 0045)
+The same evening, the same user's calorie and protein targets, as flow 7h has them. The targets go
+into the nutrition profile, which has no versions: the proposal keeps the old ones.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Q as Redis (arq)
+    participant W as Worker: review_nutrition
+    participant DB as PostgreSQL
+    participant A as API: /v1/proposals
+    actor U as User (any API client)
+
+    Q->>W: review_nutrition(user_id, review_date)
+    W->>DB: BEGIN, the user's row held (FOR KEY SHARE),<br/>then the profile locked (FOR UPDATE)
+    W->>DB: the user's pending nutrition proposals<br/>of earlier Sundays become expired
+    alt a nutrition proposal of this Sunday is there
+        W-->>Q: already_reviewed
+    else
+        W->>DB: read: weight goal, weights, 42 days of food log up to<br/>Saturday, the answers to the two reviews before
+        alt no profile, no weight goal or no estimate
+            W-->>Q: no_profile, no_goal or insufficient_data
+        else the rule finds nothing to ask
+            W-->>Q: nothing, without saying why
+        else a target within the limits
+            W->>DB: one pending proposal: calories, protein or both
+            W-->>Q: proposed
+        end
+    end
+    Note over W,DB: one COMMIT in every case: what expired stays expired
+    U->>A: GET /v1/proposals?status=pending
+    A-->>U: each target before and after, the reasons with<br/>their numbers, stale or not
+    alt approve both, or one by its index
+        U->>A: POST /v1/proposals/{id}/approve
+        A->>DB: hold the user's row, lock the profile, then the proposal
+        alt decided before
+            A-->>U: 409 proposal_decided
+        else a target, the goal or the profile changed,<br/>or it is eight days old
+            A-->>U: 409 proposal_stale
+        else
+            A->>DB: the chosen targets into the profile,<br/>the proposal approved, COMMIT
+            A-->>U: 200, the old targets stay in the proposal
+        end
+    else reject
+        U->>A: POST /v1/proposals/{id}/reject,<br/>an optional note
+        A->>DB: lock the proposal row alone, rejected, COMMIT
+        A-->>U: 200, no target changed
+    end
+```
+
+The limits hold for the estimate, not for the person: what they do not catch is in flow 7h, "What the
+limits do not hold".
+
+## 42. State — proposal (P9.5, P9.6, ADR 0045, ADR 0046)
 
 ```mermaid
 stateDiagram-v2
-    [*] --> pending : the weekly review, changes that wait for the user
-    [*] --> applied : the weekly review, minor changes of a user with auto_apply_minor on
-    pending --> approved : POST approve, all changes or a selection, as one engine version
+    [*] --> pending : a weekly review, changes that wait for the user
+    [*] --> applied : the review of a program, minor changes of a user with auto_apply_minor on
+    pending --> approved : POST approve, all changes or a selection, as one engine version or as targets
     pending --> rejected : POST reject, an optional note
-    pending --> expired : the review of a later Sunday
+    pending --> expired : the review of its kind on a later Sunday
     approved --> [*]
     rejected --> [*]
     expired --> [*]
     applied --> [*]
 ```
 
-A decided proposal never changes again (`409 proposal_decided`). `stale` is no state: it is
-computed on every read of a pending proposal whose program has another version by now, which an
-approval refuses (`409 proposal_stale`), a rejection still takes and the next review expires. A
-deleted program or account takes its proposals with it.
+A decided proposal never changes again (`409 proposal_decided`). A proposal of calorie and protein
+targets is never `applied`: the table refuses it. `stale` is no state: it is computed on every read of
+a pending proposal. An approval refuses a stale one (`409 proposal_stale`), a rejection still takes it,
+and the next review expires it. A program's is stale once the program has another version. One of
+targets is stale once a target it replaces, the weight goal or the profile behind its reasons changed,
+once the user could get none any more, and from the eighth day after its Sunday on (flow 7h). A deleted
+program or account takes its proposals with it.

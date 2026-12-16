@@ -30,6 +30,10 @@ log the gym and the food next to it in one place.
 - A weekly review of your active program (Phase 9, in the API only until P9.8 and P9.9): fixed
   rules, no LLM, propose changes with the numbers behind them, and nothing in the program changes
   until you approve, except minor changes if you turn that on
+- An estimate of what you burn, from your food log and your weight, and once a week a question
+  whether your calorie or protein target should move toward your own weight goal (Phase 9, in the
+  API only until P9.8 and P9.9). No target changes without you, and it is no medical advice
+  ([what the limits do not see](#training-and-nutrition-phase-6))
 - Food logging (own foods plus an optional Open Food Facts lookup) with daily and weekly
   summaries and a clearly labelled energy-balance estimate
 - An evening check-in in Telegram ("did you train?") that stores the workout or the reason, with
@@ -316,6 +320,20 @@ Gym training and food logging next to the Strava data (per user since Phase 8), 
   within 5 % of the working weight
   ([ADR 0045](docs/decisions/0045-weekly-proposals-from-fixed-rules.md)). In the API only: the
   web's proposals inbox comes with P9.8, the bot's weekly review with P9.9.
+- **Calorie and protein targets** (P9.6): `GET /v1/nutrition/tdee` estimates what you burn in a day
+  from what you ate on your logged days and the slope of your weight, over windows of two to three
+  weeks; where the log or the weights do not suffice, it names what is missing instead of a number.
+  With a nutrition profile and a weight goal, the same Sunday evening may bring a proposal: a calorie
+  target moved a step toward the pace your goal asks for, a protein target if yours is missing or
+  below the range, or both, each with its numbers. You approve one, both or none; unlike a program's
+  minor changes, a target is never changed without you, and the proposal keeps the old one. Floors
+  (your estimated BMR among them) and a ceiling come before the goal; nobody who may be under 18 gets
+  a proposal, and nobody under the line for a low BMI a first or a lower calorie target
+  ([ADR 0046](docs/decisions/0046-calorie-targets-with-hard-limits.md)). **These limits hold for the
+  estimate, not for you**: food missing from the log makes the target too low, a lasting change in
+  activity takes weeks to show, and the app does not know about a pregnancy, an eating disorder or
+  an illness. If one of these is yours, ask a doctor or a dietitian first. In the API only, as
+  above.
 - **Workout screen** (`/training/workout/<id>`, phone-first): planned sets with last time's
   numbers and the suggested weight (double progression: +2.5 kg, +5 kg for lower body, −10 %
   after two missed sessions), ✓ to log, workout and rest timers that stay right when the screen
@@ -598,7 +616,7 @@ setting decides (`PATCH /v1/me/settings` with `{"auto_apply_minor": true}`).
 
 | Variable | Used by | Default | Purpose |
 |---|---|---|---|
-| `AUTO_APPLY_MINOR` | API, worker | `false` | The default of each user's `auto_apply_minor`: the weekly review applies the changes of a reason without asking when every one of them is minor (a rest, or a weight within 5 % of the working weight). Everything else always waits for the user's approval |
+| `AUTO_APPLY_MINOR` | API, worker | `false` | The default of each user's `auto_apply_minor`: the weekly review of the program applies the changes of a reason without asking when every one of them is minor (a rest, or a weight within 5 % of the working weight). Everything else, and every calorie and protein target, always waits for the user's approval |
 
 ## API
 Interactive docs at http://localhost:8000/docs; the OpenAPI document is committed as
@@ -659,13 +677,19 @@ curl -s -H 'X-API-Key: dev-key-1' -H 'Content-Type: application/json' \
   -d '{"version":2,"reason":"Back to the heavier start"}' \
   http://localhost:8000/v1/training/programs/<id>/revert
 
-# Proposals of the weekly review (P9.5, ADR 0045; in the API only, the web's inbox comes with P9.8).
-# What waits, at most one per program: typed changes as in a program's diff, each with its reason
+# What you burn in a day, from the food log and the weights (P9.6, ADR 0046): the estimate with its
+# windows, or "insufficient_data" with what is missing
+curl -s -H 'X-API-Key: dev-key-1' http://localhost:8000/v1/nutrition/tdee
+
+# Proposals of the weekly reviews (P9.5, P9.6, ADR 0045, ADR 0046; in the API only, the web's inbox
+# comes with P9.8). What waits, at most one per program and one for the calorie and protein targets:
+# typed changes, each with its reason
 curl -s -H 'X-API-Key: dev-key-1' 'http://localhost:8000/v1/proposals?status=pending'
-# Approve the changes with index 0 and 2 as one new version of the program ({} approves them all)
+# Approve the changes with index 0 and 2 ({} approves them all): a program's as one new version of
+# it, targets into the nutrition profile
 curl -s -H 'X-API-Key: dev-key-1' -H 'Content-Type: application/json' \
   -d '{"changes":[0,2]}' http://localhost:8000/v1/proposals/<id>/approve
-# Or reject it: nothing in the program changes
+# Or reject it: nothing changes in the program or the targets
 curl -s -H 'X-API-Key: dev-key-1' -H 'Content-Type: application/json' \
   -d '{"note":"Not this week"}' http://localhost:8000/v1/proposals/<id>/reject
 
@@ -796,6 +820,7 @@ workflow (manual dispatch) runs the same on a GitHub-hosted runner and uploads t
 | [0043](docs/decisions/0043-program-versions-snapshots-days-by-place-revert.md) | Program versions: whole snapshots, days by place, revert as a new version |
 | [0044](docs/decisions/0044-friendly-sync-errors-and-a-rolling-heatmap.md) | Sync error codes for people, a rolling heatmap (numbered 0040 on `main` until M2) |
 | [0045](docs/decisions/0045-weekly-proposals-from-fixed-rules.md) | Weekly proposals from fixed rules: typed changes with their reasons, approved by the user as one program version |
+| [0046](docs/decisions/0046-calorie-targets-with-hard-limits.md) | Calorie and protein targets: an estimate from the food log and the weight, hard limits first, the user approves |
 
 ## Status
 - [x] Phase 1 — Foundation, OAuth, Strava client
@@ -806,4 +831,4 @@ workflow (manual dispatch) runs the same on a GitHub-hosted runner and uploads t
 - [x] Phase 6 — Strength training, programs and nutrition
 - [ ] Phase 7 — Deploy (Mac backend + Vercel web) — built and tested; waiting for the owner checks in [docs/operations.md](docs/operations.md#owner-checks) ([evidence](docs/phases/phase-7-deploy.md#evidence))
 - [x] Phase 8 — Multi-user (invite-only accounts, per-user data, Strava and Telegram) and progress statistics (P8.10 API, P8.11 bot `/stats` and weekly / monthly digests), and the new web UI (P8.12–P8.17: design tokens and primitives, tr/en, sign-up, onboarding, settings, admin, Today, Progress, Workout, Food, e2e + axe + Lighthouse gate, [ADR 0039](docs/decisions/0039-web-ui-stack.md)) — deployed together with Phase 7 once its owner checks pass
-- [ ] Phase 9 — Body composition, Apple Health and adaptive programs, and Hevy sync (workouts in, routines out; P9.11–P9.19, [ADR 0040](docs/decisions/0040-hevy-per-user-keys-event-sync-and-routine-push.md)) — Hevy (P9.11–P9.19) built and tested; waiting for the owner checks 39–54 in [docs/operations.md](docs/operations.md#owner-checks) ([evidence](docs/phases/phase-9-body-and-adaptive-programs.md#evidence)). Body measurements and goals (P9.1) and program versions (P9.4) done, the adaptive training engine (P9.5, [ADR 0045](docs/decisions/0045-weekly-proposals-from-fixed-rules.md)) built and tested, all in the API only; Apple Health, the adaptive nutrition targets, the LLM layer, the progress hub and the bot's weekly review (P9.2, P9.3, P9.6–P9.10) not started
+- [ ] Phase 9 — Body composition, Apple Health and adaptive programs, and Hevy sync (workouts in, routines out; P9.11–P9.19, [ADR 0040](docs/decisions/0040-hevy-per-user-keys-event-sync-and-routine-push.md)) — Hevy (P9.11–P9.19) built and tested; waiting for the owner checks 39–54 in [docs/operations.md](docs/operations.md#owner-checks) ([evidence](docs/phases/phase-9-body-and-adaptive-programs.md#evidence)). Body measurements and goals (P9.1) and program versions (P9.4) done, the adaptive training engine (P9.5, [ADR 0045](docs/decisions/0045-weekly-proposals-from-fixed-rules.md)) built and tested, the adaptive nutrition targets (P9.6, [ADR 0046](docs/decisions/0046-calorie-targets-with-hard-limits.md)) built and tested, all in the API only; Apple Health, the LLM layer, the progress hub and the bot's weekly review (P9.2, P9.3, P9.7–P9.10) not started
