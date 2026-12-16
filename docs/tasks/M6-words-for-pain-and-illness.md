@@ -22,9 +22,11 @@ P9.7, whether a wish is sent to the AI provider (ADR 0047). Of 20 made-up senten
    in that file (`violations`): "80 kiloluk" (an 80-kilo set) is taken for a word on the body, and "dönmek", "dönmesi",
    "dönmen" (to go back) for a slur. They block an answer of the bot's questions today, and an explanation (P9.7,
    part 4). The slur itself stays blocked.
-3. A table of sentences in both languages, about health and not, as the test of both directions. It also holds the
+3. In max profanity `/stats` of a week with sick days gets a swearing opener, although the docstring of
+   `modules/chat/progress.py` says it gets none: the dispatcher adds it again (seen in P9.9's plan). None there.
+4. A table of sentences in both languages, about health and not, as the test of both directions. It also holds the
    sentences of the bot's check-in and its questions, which the same list reads.
-4. ADR 0030 and ADR 0047 say what the list knows and that a list of words never knows all.
+5. ADR 0030 and ADR 0047 say what the list knows and that a list of words never knows all.
 
 ## Out of scope
 - The list for distress (ADR 0032), unless the table shows a gap.
