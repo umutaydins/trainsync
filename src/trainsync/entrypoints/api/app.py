@@ -34,6 +34,8 @@ from trainsync.integrations.strava.breaker_status import RedisBreakerPublisher, 
 from trainsync.integrations.strava.client import StravaClient
 from trainsync.modules.activities import router as activities
 from trainsync.modules.admin import router as admin
+from trainsync.modules.apple_health import ingest_router as health_ingest
+from trainsync.modules.apple_health import router as apple_health
 from trainsync.modules.auth import router as accounts
 from trainsync.modules.body import router as body
 from trainsync.modules.chat import router as chats
@@ -114,6 +116,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth.me_router)
     # Registered whether Hevy is on or off; its routes answer 404 while it is off (ADR 0040).
     app.include_router(hevy.router)
+    app.include_router(apple_health.router)
+    app.include_router(health_ingest.router)
     app.include_router(webhooks.router)
     app.include_router(hevy_webhooks.router)
     app.include_router(activities.router)

@@ -8,6 +8,15 @@ import pytest
 
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.api.app import create_app
+from trainsync.modules.apple_health.schemas import (
+    PROBLEM_TEXTS,
+    AppleHealthOut,
+    HealthIngestIn,
+    HealthTokenOut,
+    IngestOut,
+    ProblemCode,
+)
+from trainsync.modules.body.schemas import DailyTotalsOut
 from trainsync.modules.hevy.schemas import HevyWebhookIn
 from trainsync.modules.nutrition.schemas import TdeeOut
 from trainsync.modules.proposals.llm.schemas import DraftIn, DraftOut, ExplanationOut
@@ -35,6 +44,9 @@ PUBLIC_V1 = {
     "POST /v1/auth/login",
     "POST /v1/auth/reset",
 }
+# The one route with a credential of its own, which no session and no API key opens (ADR 0049).
+INGEST = "POST /v1/health/ingest"
+INGEST_SCHEME = "HealthIngestToken"
 
 
 @pytest.fixture
@@ -82,7 +94,9 @@ def test_every_operation_has_summary_tag_and_examples(spec: dict[str, Any]) -> N
 # field shows a body the route would refuse, or an answer it never gives. The walk follows `$ref`,
 # not a union told apart by a field: each member of `Reason` is named here (P9.5).
 EXAMPLES_KEEP_REQUIRED = (
+    "AppleHealthOut",
     "ApproveIn",
+    "DailyTotalsOut",
     "DeloadEndReason",
     "DeloadReason",
     "DraftIn",
@@ -90,6 +104,7 @@ EXAMPLES_KEEP_REQUIRED = (
     "EnergyTargetReason",
     "ExplanationOut",
     "GoalVolumeCutReason",
+    "HealthTokenOut",
     "HevyConnectionOut",
     "HevyExerciseLinkIn",
     "HevyExerciseLinkOut",
@@ -98,6 +113,7 @@ EXAMPLES_KEEP_REQUIRED = (
     "HevySyncOut",
     "HevyWebhookAck",
     "HevyWebhookSecretOut",
+    "IngestOut",
     "LeftOutChange",
     "LlmDraftReason",
     "LowAdherenceReason",
@@ -157,6 +173,7 @@ def test_examples_keep_their_required_fields(spec: dict[str, Any]) -> None:
     assert {"HevyImportOut", "HevyBudgetOut", "CircuitOut", "HevyLinkCounts"} <= seen
     assert {"ProgramDayOut", "PlannedExerciseOut", "ProgramVersionOut", "ExerciseOut"} <= seen
     assert {"ProposedChangeOut", "AdherenceWeek", "TdeeWindowOut"} <= seen
+    assert {"DailyTotalOut", "IngestProblem"} <= seen
 
 
 def test_every_kind_of_reason_is_in_the_list_above(spec: dict[str, Any]) -> None:
@@ -212,6 +229,36 @@ def test_the_hevy_webhook_body_examples_are_bodies_the_route_takes(spec: dict[st
         HevyWebhookIn.model_validate(example)
 
 
+def test_the_health_ingest_s_request_example_is_a_body_of_its_form(spec: dict[str, Any]) -> None:
+    """P9.2: documented inline like the webhook's, so the walk above does not reach it. Each line
+    has the four parts a line needs; what a line may hold is read by the parser's tests."""
+    body = spec["paths"]["/v1/health/ingest"]["post"]["requestBody"]["content"]["application/json"]
+    examples = [body["example"], *body["schema"]["examples"]]
+    assert len(examples) == 2
+    for example in examples:
+        samples = HealthIngestIn.model_validate(example).samples
+        assert isinstance(samples, str)
+        assert [len(line.split("|")) for line in samples.splitlines()] == [5, 5, 4]
+
+
+def test_the_apple_health_examples_are_answers_the_api_gives(spec: dict[str, Any]) -> None:
+    """P9.2: read back through the models; the counts of the ingest's add up: every line that is
+    not blank is in one of the five, every line that could be used is in `by_kind`, and every one
+    left out has its problem, named with its own text."""
+    schemas = spec["components"]["schemas"]
+    for model in (AppleHealthOut, DailyTotalsOut, HealthTokenOut, IngestOut):
+        [example] = schemas[model.__name__]["examples"]
+        answer = model.model_validate(example)
+        assert answer.model_dump(mode="json", by_alias=True) == example
+    [example] = schemas["IngestOut"]["examples"]
+    ingest = IngestOut.model_validate(example)
+    used = ingest.inserted + ingest.updated + ingest.duplicate
+    assert (used, sum(ingest.by_kind.values())) == (18, 18)
+    assert ingest.ignored + ingest.refused == sum(p.lines for p in ingest.problems) == 3
+    assert set(PROBLEM_TEXTS) == set(ProblemCode)
+    assert [p.text for p in ingest.problems] == [PROBLEM_TEXTS[p.code] for p in ingest.problems]
+
+
 def test_every_endpoint_is_documented(spec: dict[str, Any]) -> None:
     assert {name for name, _ in _operations(spec)} == {
         "GET /health/live",
@@ -260,6 +307,10 @@ def test_every_endpoint_is_documented(spec: dict[str, Any]) -> None:
         "PUT /v1/me/hevy/exercises/{template_id}",
         "POST /v1/me/hevy/webhook-secret",
         "DELETE /v1/me/hevy/webhook-secret",
+        "GET /v1/me/apple-health",  # P9.2
+        "POST /v1/me/apple-health/token",
+        "DELETE /v1/me/apple-health/token",
+        "POST /v1/health/ingest",
         "GET /v1/me/telegram",
         "POST /v1/me/telegram/code",
         "DELETE /v1/me/telegram",
@@ -276,6 +327,7 @@ def test_every_endpoint_is_documented(spec: dict[str, Any]) -> None:
         "GET /v1/body/measurements",
         "DELETE /v1/body/measurements/{measurement_id}",
         "GET /v1/body/trend",
+        "GET /v1/body/daily-totals",  # P9.2
         "POST /v1/goals",
         "GET /v1/goals",
         "GET /v1/goals/{goal_id}",
@@ -331,14 +383,28 @@ def test_every_endpoint_is_documented(spec: dict[str, Any]) -> None:
     }
 
 
+def _schemes(op: dict[str, Any]) -> set[str]:
+    return {scheme for requirement in op.get("security", []) for scheme in requirement}
+
+
 def test_v1_routes_declare_their_auth_and_401(spec: dict[str, Any]) -> None:
-    """A session token or an API key (ADR 0034); the sign-in routes themselves are public."""
+    """A session token or an API key (ADR 0034); the sign-in routes themselves are public, and the
+    health ingest has a token of its own and takes nothing else (ADR 0049)."""
     for name, op in _operations(spec):
         if " /v1/" not in name or name in PUBLIC_V1:
             continue
-        schemes = {scheme for requirement in op.get("security", []) for scheme in requirement}
-        assert {"HTTPBearer", "APIKeyHeader"} <= schemes or schemes == {"APIKeyHeader"}, name
+        if name == INGEST:
+            assert op["security"] == [{INGEST_SCHEME: []}]
+        else:
+            schemes = _schemes(op)
+            assert {"HTTPBearer", "APIKeyHeader"} <= schemes or schemes == {"APIKeyHeader"}, name
         assert "401" in op["responses"], name
+
+
+def test_the_health_token_s_scheme_is_the_ingest_s_alone(spec: dict[str, Any]) -> None:
+    declared = spec["components"]["securitySchemes"][INGEST_SCHEME]
+    assert {"type": "http", "scheme": "bearer"}.items() <= declared.items()
+    assert [name for name, op in _operations(spec) if INGEST_SCHEME in _schemes(op)] == [INGEST]
 
 
 def _export_script() -> ModuleType:

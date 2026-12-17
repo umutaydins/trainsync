@@ -1,2 +1,4 @@
 """Body measurements per user (P9.1, ADR 0042): the `body_measurements` table, one row per sample
-of a kind, unique per user by its dedup key, and the `/v1/body` routes (`router.py`)."""
+of a kind, unique per user by its dedup key, and the `/v1/body` routes (`router.py`). Beside them
+`daily_totals`, one value of steps and of active energy per day (P9.2, ADR 0049); nothing writes
+or reads it yet."""

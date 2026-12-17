@@ -122,7 +122,7 @@ layers = [
     # Statistics read check-ins, nutrition rules and each user's settings (ADR 0038).
     "trainsync.modules.stats",
     "trainsync.modules.admin | trainsync.modules.users",
-    "trainsync.modules.coach | trainsync.modules.checkin | trainsync.modules.nutrition | trainsync.modules.sync | trainsync.modules.hevy",
+    "trainsync.modules.coach | trainsync.modules.checkin | trainsync.modules.nutrition | trainsync.modules.sync | trainsync.modules.hevy | trainsync.modules.apple_health",
     "trainsync.modules.training",
     # Every module that reads or writes a weight sits above body measurements (ADR 0042).
     "trainsync.modules.body",

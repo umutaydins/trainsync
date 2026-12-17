@@ -1,4 +1,4 @@
-"""Requests and answers of `/v1/body` (P9.1, ADR 0042).
+"""Requests and answers of `/v1/body` (P9.1, ADR 0042; the totals of a day P9.2, ADR 0049).
 
 Units are fixed per kind (`KIND_UNITS`); the server never converts. Every number of an answer is
 a JSON number.
@@ -14,7 +14,12 @@ from typing import Annotated, Any, Self
 from fastapi import HTTPException, status
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, PlainSerializer, model_validator
 
-from trainsync.modules.body.models import KIND_LIMITS, MeasurementKind, MeasurementSource
+from trainsync.modules.body.models import (
+    KIND_LIMITS,
+    MeasurementKind,
+    MeasurementSource,
+    TotalKind,
+)
 from trainsync.modules.body.repository import MeasurementKeyset
 
 # Exact decimals in the database and in requests; answers send JSON numbers.
@@ -49,6 +54,16 @@ TREND_EXAMPLE: dict[str, Any] = {
         LATEST_EXAMPLE,
     ],
     "lean_mass": [{"measured_at": "2026-10-01T04:00:00Z", "lean_mass_kg": 64.0, "derived": True}],
+}
+DAILY_TOTALS_EXAMPLE: dict[str, Any] = {
+    "kind": "steps",
+    "from": "2026-10-12",
+    "to": "2026-10-18",
+    "days": [
+        {"date": "2026-10-16", "value": 9800.0},
+        {"date": "2026-10-17", "value": 12345.0},
+        {"date": "2026-10-18", "value": 8214.0},
+    ],
 }
 
 
@@ -153,6 +168,29 @@ class TrendOut(BaseModel):
     )
     lean_mass: list[LeanMassOut] = Field(
         description="Measured and derived lean masses in `from`..`to`, by `measured_at`"
+    )
+
+
+class DailyTotalOut(BaseModel):
+    date: date
+    value: Number = Field(
+        description=(
+            "The day's total as your phone worked it out: the highest that trainsync could use for "
+            "that day"
+        )
+    )
+
+
+class DailyTotalsOut(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True, json_schema_extra={"examples": [DAILY_TOTALS_EXAMPLE]}
+    )
+
+    kind: TotalKind = Field(description="`steps`, a count, or `active_kcal`, in kcal")
+    start: date = Field(alias="from")
+    end: date = Field(alias="to")
+    days: list[DailyTotalOut] = Field(
+        description="One per day with a total in `from`..`to`, oldest first"
     )
 
 

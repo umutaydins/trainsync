@@ -1,6 +1,8 @@
-"""`/v1/body`: the caller's body measurements and trend weight (P9.1, ADR 0042).
+"""`/v1/body`: the caller's body measurements and trend weight (P9.1, ADR 0042), and the totals of
+a day (P9.2, ADR 0049).
 
 Dates (`from`, `to`) are local days in the caller's time zone (`users.timezone`), both inclusive.
+The day of a total is the one the phone wrote.
 """
 
 from datetime import date, datetime, timedelta
@@ -18,9 +20,15 @@ from trainsync.modules.auth.service import Principal
 from trainsync.modules.body.daily import ONE_DAY, day_bounds, day_start
 from trainsync.modules.body.keys import round_value
 from trainsync.modules.body.lean_mass import WINDOW, Sample, lean_masses
-from trainsync.modules.body.models import BodyMeasurement, MeasurementKind, MeasurementSource
+from trainsync.modules.body.models import (
+    BodyMeasurement,
+    MeasurementKind,
+    MeasurementSource,
+    TotalKind,
+)
 from trainsync.modules.body.repository import BodyMeasurementRepository, MeasurementKeyset
 from trainsync.modules.body.schemas import (
+    DailyTotalsOut,
     LeanMassOut,
     MeasurementIn,
     MeasurementOut,
@@ -128,7 +136,9 @@ async def list_measurements(
     summary="Delete one of my body measurements",
     description=(
         "A measurement from Hevy (`source` `hevy`) comes back with the next read of your Hevy "
-        "body measurements while Hevy still holds it: change or delete it in Hevy."
+        "body measurements while Hevy still holds it: change or delete it in Hevy. One from Apple "
+        "Health (`apple_health`) comes back with the next run of your Shortcut while it is within "
+        "its days: delete it in the Health app first."
     ),
     status_code=status.HTTP_204_NO_CONTENT,
     responses={204: {"description": "Deleted"}, 404: NOT_FOUND},
@@ -169,6 +179,29 @@ async def get_trend(
 ) -> TrendOut:
     async with sessionmaker() as session:
         return await trend_of(session, principal, clock(), start, end)
+
+
+@router.get(
+    "/daily-totals",
+    summary="My steps or active energy per day",
+    description=(
+        "One total per day, as your phone worked it out and your iOS Shortcut sent it: trainsync "
+        "adds nothing up, and of several totals of a day the highest is kept. The day is the one "
+        "your phone wrote. A day without a total is left out. `to` defaults to today in your time "
+        "zone, `from` to 89 days before `to`."
+    ),
+    response_model=DailyTotalsOut,
+    response_model_by_alias=True,
+    responses={400: error("`to` before `from`", "`to` is before `from`")},
+)
+async def get_daily_totals(
+    principal: CurrentUser,
+    kind: Annotated[TotalKind, Query(description="`steps` or `active_kcal`")],
+    start: StartQuery = None,
+    end: EndQuery = None,
+) -> DailyTotalsOut:
+    """The contract of P9.2; the read comes with part 2."""
+    raise HTTPException(status.HTTP_501_NOT_IMPLEMENTED, "not built yet")
 
 
 async def trend_of(

@@ -52,6 +52,8 @@ TABLES = {
     "hevy_workouts",
     "hevy_routines",  # P9.17
     "proposals",  # P9.5
+    "health_ingest_tokens",  # P9.2
+    "daily_totals",
 }
 
 

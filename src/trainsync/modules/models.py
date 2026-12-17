@@ -5,6 +5,7 @@ Import `Base` from here, not from `trainsync.core.orm`, wherever the whole schem
 
 from trainsync.core.orm import Base
 from trainsync.modules.activities import models as activities
+from trainsync.modules.apple_health import models as apple_health
 from trainsync.modules.auth import models as auth
 from trainsync.modules.body import models as body
 from trainsync.modules.chat import models as chat
@@ -21,6 +22,7 @@ from trainsync.modules.users import models as users
 
 MODEL_MODULES = (
     activities,
+    apple_health,
     auth,
     body,
     chat,

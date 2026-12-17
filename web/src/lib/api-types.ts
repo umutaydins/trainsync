@@ -284,6 +284,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/body/daily-totals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My steps or active energy per day
+         * @description One total per day, as your phone worked it out and your iOS Shortcut sent it: trainsync adds nothing up, and of several totals of a day the highest is kept. The day is the one your phone wrote. A day without a total is left out. `to` defaults to today in your time zone, `from` to 89 days before `to`.
+         */
+        get: operations["get_daily_totals_v1_body_daily_totals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/body/measurements": {
         parameters: {
             query?: never;
@@ -320,7 +340,7 @@ export interface paths {
         post?: never;
         /**
          * Delete one of my body measurements
-         * @description A measurement from Hevy (`source` `hevy`) comes back with the next read of your Hevy body measurements while Hevy still holds it: change or delete it in Hevy.
+         * @description A measurement from Hevy (`source` `hevy`) comes back with the next read of your Hevy body measurements while Hevy still holds it: change or delete it in Hevy. One from Apple Health (`apple_health`) comes back with the next run of your Shortcut while it is within its days: delete it in the Health app first.
          */
         delete: operations["delete_measurement_v1_body_measurements__measurement_id__delete"];
         options?: never;
@@ -475,6 +495,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/health/ingest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Apple Health samples
+         * @description Your iOS Shortcut sends the last days of your Health samples here, with the token of `POST /v1/me/apple-health/token` as `Authorization: Bearer …`. No session token and no API key opens this route, and the token opens no other.
+         *
+         *     `samples` holds one line of text per sample, `kind | value | unit | start date | source`; blank lines are skipped, and the source may be missing.
+         *
+         *     - **Kind**, in upper or lower case: `weight` or `body mass`, `body fat percentage`, `lean body mass`, `height`, `resting heart rate`, and with one value per day `steps` and `active energy` or `active calories`.
+         *     - **Value**: a plain number with a point or a comma. One that can be read as thousands and as decimals is refused. A body fat up to 1 is read as a share: 0.221 is 22.1 %.
+         *     - **Unit**: kg, lb or st; cm, m, in or ft; kcal or kJ. It is not read for a body fat, a heart rate and steps, which have one unit each.
+         *     - **Start date**: ISO 8601 with time and offset; a day's total takes a plain day too.
+         *
+         *     A line that cannot be used is left out and the others are stored; `problems` has each kind of problem with its first line. A day's total of 0 is left out without one. A sample that trainsync has is not stored again, and of two totals of a day the higher stays, so the same lines can be sent any number of times. No answer repeats what a line held.
+         */
+        post: operations["ingest_v1_health_ingest_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me": {
         parameters: {
             query?: never;
@@ -495,6 +544,50 @@ export interface paths {
         head?: never;
         /** Change the display name or time zone */
         patch: operations["patch_me_v1_me_patch"];
+        trace?: never;
+    };
+    "/v1/me/apple-health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My Apple Health connection
+         * @description Where your iOS Shortcut sends your Health samples, whether you have a health token, and when a request with it last arrived and last brought data; never the token itself.
+         */
+        get: operations["connection_v1_me_apple_health_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/apple-health/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make a new health token
+         * @description Makes a token for your iOS Shortcut (32 random bytes) and answers, once, the address and the `Authorization` header value to put into it. The token opens `POST /v1/health/ingest` and no other route. Only its SHA-256 is stored, so it cannot be shown again: make a new one if it is lost. Every call replaces the token before it, which stops working at once, and the two times of `GET /v1/me/apple-health` start anew.
+         */
+        post: operations["create_token_v1_me_apple_health_token_post"];
+        /**
+         * Remove my health token
+         * @description Removes the token: the next request of your Shortcut is refused. The samples and totals stored so far stay. Answers the same when no token is set.
+         */
+        delete: operations["remove_token_v1_me_apple_health_token_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/me/coach-preview": {
@@ -2047,6 +2140,44 @@ export interface components {
             role: components["schemas"]["UserRole"];
         };
         /**
+         * AppleHealthOut
+         * @description Whether you have a health token and when it was last used; never the token itself.
+         * @example {
+         *       "last_data_at": "2026-12-19T05:28:40Z",
+         *       "last_request_at": "2026-12-20T05:31:12Z",
+         *       "token_created_at": "2026-12-17T18:00:00Z",
+         *       "token_set": true,
+         *       "url": "https://trainsync.example.ts.net/v1/health/ingest"
+         *     }
+         */
+        AppleHealthOut: {
+            /**
+             * Last Data At
+             * @description When a request with this token last brought a sample or a total that could be used, new or known; null if none has. One that failed in trainsync (a 5xx answer) does not count. A phone that has been locked for a while cannot read Health, so a run on it changes nothing here.
+             */
+            last_data_at: string | null;
+            /**
+             * Last Request At
+             * @description When a request with this token last arrived, whatever came of it; null if none has. One over the hourly limit does not count, nor one that failed in trainsync (a 5xx answer).
+             */
+            last_request_at: string | null;
+            /**
+             * Token Created At
+             * @description When this token was made; null without one. If that was not you, make a new one
+             */
+            token_created_at: string | null;
+            /**
+             * Token Set
+             * @description Whether you have a token; the token itself is never shown again
+             */
+            token_set: boolean;
+            /**
+             * Url
+             * @description Where the Shortcut sends the samples: `<PUBLIC_API_BASE_URL>/v1/health/ingest`
+             */
+            url: string;
+        };
+        /**
          * ApproveIn
          * @example {
          *       "changes": [
@@ -2553,6 +2684,60 @@ export interface components {
             value: number;
             /** Workout Id */
             workout_id: number;
+        };
+        /** DailyTotalOut */
+        DailyTotalOut: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /**
+             * Value
+             * @description The day's total as your phone worked it out: the highest that trainsync could use for that day
+             */
+            value: number;
+        };
+        /**
+         * DailyTotalsOut
+         * @example {
+         *       "days": [
+         *         {
+         *           "date": "2026-10-16",
+         *           "value": 9800
+         *         },
+         *         {
+         *           "date": "2026-10-17",
+         *           "value": 12345
+         *         },
+         *         {
+         *           "date": "2026-10-18",
+         *           "value": 8214
+         *         }
+         *       ],
+         *       "from": "2026-10-12",
+         *       "kind": "steps",
+         *       "to": "2026-10-18"
+         *     }
+         */
+        DailyTotalsOut: {
+            /**
+             * Days
+             * @description One per day with a total in `from`..`to`, oldest first
+             */
+            days: components["schemas"]["DailyTotalOut"][];
+            /**
+             * From
+             * Format: date
+             */
+            from: string;
+            /** @description `steps`, a count, or `active_kcal`, in kcal */
+            kind: components["schemas"]["TotalKind"];
+            /**
+             * To
+             * Format: date
+             */
+            to: string;
         };
         /**
          * DayAdded
@@ -4152,6 +4337,26 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /**
+         * HealthTokenOut
+         * @description What to put into the Shortcut. Shown once: only the token's SHA-256 is stored.
+         * @example {
+         *       "authorization": "Bearer EXAMPLE-not-a-real-health-token-00000000000",
+         *       "url": "https://trainsync.example.ts.net/v1/health/ingest"
+         *     }
+         */
+        HealthTokenOut: {
+            /**
+             * Authorization
+             * @description The value of the Authorization header: `Bearer ` and the token (43 characters). Shown once; make a new one if it is lost
+             */
+            authorization: string;
+            /**
+             * Url
+             * @description Where the Shortcut sends the samples: `<PUBLIC_API_BASE_URL>/v1/health/ingest`
+             */
+            url: string;
+        };
         /** HeatmapDayOut */
         HeatmapDayOut: {
             checkin: components["schemas"]["CheckinStatus"] | null;
@@ -4647,6 +4852,96 @@ export interface components {
              * @description The webhook URL: `<PUBLIC_API_BASE_URL>/webhooks/hevy`
              */
             url: string;
+        };
+        /**
+         * IngestOut
+         * @description What came of each line. The five counts add up to the lines that are not blank.
+         * @example {
+         *       "by_kind": {
+         *         "active_kcal": 3,
+         *         "body_fat_pct": 6,
+         *         "steps": 3,
+         *         "weight": 6
+         *       },
+         *       "duplicate": 11,
+         *       "ignored": 2,
+         *       "inserted": 5,
+         *       "problems": [
+         *         {
+         *           "code": "unknown_kind",
+         *           "line": 4,
+         *           "lines": 2,
+         *           "text": "This kind is not known here. Write it in English, as one of these: weight, body fat percentage, lean body mass, height, resting heart rate, steps, active energy. No other kind is taken."
+         *         },
+         *         {
+         *           "code": "start_date",
+         *           "line": 9,
+         *           "lines": 1,
+         *           "text": "The start date needs a time and an offset, such as 2026-10-18T07:42:10+03:00. Set the date format of Start Date to ISO 8601 and include the time."
+         *         }
+         *       ],
+         *       "refused": 1,
+         *       "updated": 2
+         *     }
+         */
+        IngestOut: {
+            /**
+             * By Kind
+             * @description How many lines of each kind could be used. A block of your Shortcut that sent nothing is missing here
+             */
+            by_kind: {
+                [key: string]: number;
+            };
+            /**
+             * Duplicate
+             * @description Lines that brought nothing new: a sample trainsync has, or a day's total that is not above the stored one
+             */
+            duplicate: number;
+            /**
+             * Ignored
+             * @description Lines left out: a kind that is not taken here, or a day's total of 0
+             */
+            ignored: number;
+            /**
+             * Inserted
+             * @description Samples, and totals of a day, that trainsync did not have
+             */
+            inserted: number;
+            /**
+             * Problems
+             * @description What was wrong, one entry for each kind of problem, the first one first. Of a line with several faults only the first is named
+             */
+            problems: components["schemas"]["IngestProblem"][];
+            /**
+             * Refused
+             * @description Lines that could not be used for a reason other than those of `ignored`; `problems` says why
+             */
+            refused: number;
+            /**
+             * Updated
+             * @description Totals of a day that have grown
+             */
+            updated: number;
+        };
+        /** IngestProblem */
+        IngestProblem: {
+            /** @description A fixed word for the problem */
+            code: components["schemas"]["ProblemCode"];
+            /**
+             * Line
+             * @description The first line with this problem, counted from 1 without the blank ones; null if it is not about a line
+             */
+            line: number | null;
+            /**
+             * Lines
+             * @description How many lines were left out for it
+             */
+            lines: number;
+            /**
+             * Text
+             * @description What is wrong and what to change, in English
+             */
+            text: string;
         };
         /**
          * InviteCreated
@@ -5771,6 +6066,13 @@ export interface components {
             /** Slug */
             slug: string;
         };
+        /**
+         * ProblemCode
+         * @description `unknown_kind` counts as `ignored`, `no_samples` is not about a line, and every other one
+         *     counts as `refused`.
+         * @enum {string}
+         */
+        ProblemCode: "parts" | "unknown_kind" | "value" | "value_two_readings" | "value_range" | "unit_missing" | "unit" | "start_date" | "day" | "date_range" | "several_totals" | "no_samples";
         /**
          * ProfileIn
          * @example {
@@ -8871,6 +9173,12 @@ export interface components {
              */
             rule: "template_switch";
         };
+        /**
+         * TotalKind
+         * @description What has one value per day instead of samples (ADR 0049).
+         * @enum {string}
+         */
+        TotalKind: "steps" | "active_kcal";
         /** TotalsOut */
         TotalsOut: {
             /** Count */
@@ -10461,6 +10769,70 @@ export interface operations {
             };
         };
     };
+    get_daily_totals_v1_body_daily_totals_get: {
+        parameters: {
+            query: {
+                /** @description `steps` or `active_kcal` */
+                kind: components["schemas"]["TotalKind"];
+                /** @description Local day, inclusive */
+                from?: string | null;
+                /** @description Local day, inclusive */
+                to?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DailyTotalsOut"];
+                };
+            };
+            /** @description `to` before `from` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "`to` is before `from`"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_measurements_v1_body_measurements_get: {
         parameters: {
             query?: {
@@ -11327,6 +11699,122 @@ export interface operations {
             };
         };
     };
+    ingest_v1_health_ingest_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "samples": "weight | 78,4 | kg | 2026-10-18T07:42:10+03:00 | Xiaomi Home\nbody fat percentage | 22.1 | % | 2026-10-18T07:42:10+03:00 | Xiaomi Home\nsteps | 8214 | count | 2026-10-18"
+                 *     }
+                 */
+                "application/json": {
+                    /**
+                     * Samples
+                     * @description One line of text per sample, `kind | value | unit | start date | source`, or a list of such texts
+                     */
+                    samples: string | string[];
+                };
+            };
+        };
+        responses: {
+            /** @description What came of each line. Also for an empty `samples` and for totals of 0 alone */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IngestOut"];
+                };
+            };
+            /** @description The body is not JSON, has no text in `samples`, or holds dictionaries there */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description No health token, or not a valid one: none, malformed, unknown, replaced or removed; or a session token or an API key. The same answer for each, before the body is read */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "This is not a valid trainsync health token. The Authorization header must hold the word Bearer, one space and the token. If the token was replaced or removed, put in a new one."
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description More than 5,000 lines or 900,000 bytes */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "This is more than one request can hold: at most 5,000 lines and 900 KB. Let the Find Health Samples blocks look for fewer days."
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description There are lines, none of them could be used, and they are not all totals of 0: how many came, and the first problem with its line. Nothing was stored */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "No line could be used (21 sent). Line 1: This kind is not known here. Write it in English, as one of these: weight, body fat percentage, lean body mass, height, resting heart rate, steps, active energy. No other kind is taken."
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description More than 60 requests of yours in this clock hour */
+            429: {
+                headers: {
+                    /** @description Seconds until the next clock hour */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "The limit is 60 requests an hour. A later run sends these samples again, as long as they are still within its days."
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description The database did not take the samples; nothing was stored */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "trainsync could not store the samples just now. A later run sends them again, as long as they are still within its days."
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
     me_v1_me_get: {
         parameters: {
             query?: never;
@@ -11464,6 +11952,135 @@ export interface operations {
                      */
                     "application/json": unknown;
                 };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    connection_v1_me_apple_health_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppleHealthOut"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_token_v1_me_apple_health_token_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The new token, shown once */
+            201: {
+                headers: {
+                    /** @description `no-store`: the answer holds a secret */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthTokenOut"];
+                };
+            };
+            /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "detail": "sign in or send a valid API key"
+                     *     }
+                     */
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_token_v1_me_apple_health_token_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No health token is set now */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key` */
             401: {
