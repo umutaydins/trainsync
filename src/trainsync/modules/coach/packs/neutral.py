@@ -40,6 +40,19 @@ class NeutralKey(StrEnum):
     # The food line of a progress summary (P8.11): a period's daily average.
     KCAL_AVERAGE = "kcal.average"
     KCAL_AVERAGE_TARGET = "kcal.average_target"
+    # The neutral block of a week (P9.9, ADR 0048): the scale, food and the goals.
+    WEEK_NEUTRAL = "week.neutral"
+    WEEK_TREND = "week.trend"
+    WEEK_TREND_ONLY = "week.trend_only"
+    GOAL = "goal"
+    GOAL_PART = "goal.part"
+    GOAL_REACHED = "goal.reached"
+    GOAL_SCALE = "goal.scale"
+    GOAL_FAT_SHARE = "goal.fat_share"
+    GOAL_E1RM = "goal.e1rm"
+    GOAL_VOLUME = "goal.volume"
+    GOAL_RUNNING = "goal.running"
+    GOAL_MORE = "goal.more"
 
     SCALE_USAGE = "scale.usage"
     SCALE_SAVED = "scale.saved"
@@ -203,6 +216,18 @@ NEUTRAL_FIELDS: Mapping[NeutralKey, frozenset[str]] = {
     NeutralKey.KCAL_MACROS_INCOMPLETE: _fields(),
     NeutralKey.KCAL_AVERAGE: _fields("kcal"),
     NeutralKey.KCAL_AVERAGE_TARGET: _fields("kcal", "target"),
+    NeutralKey.WEEK_NEUTRAL: _fields(),
+    NeutralKey.WEEK_TREND: _fields("value", "change"),
+    NeutralKey.WEEK_TREND_ONLY: _fields("value"),
+    NeutralKey.GOAL: _fields("name", "current", "target"),
+    NeutralKey.GOAL_PART: _fields("name", "current", "target", "percent"),
+    NeutralKey.GOAL_REACHED: _fields("name", "current", "target"),
+    NeutralKey.GOAL_SCALE: _fields(),
+    NeutralKey.GOAL_FAT_SHARE: _fields(),
+    NeutralKey.GOAL_E1RM: _fields("name"),
+    NeutralKey.GOAL_VOLUME: _fields(),
+    NeutralKey.GOAL_RUNNING: _fields(),
+    NeutralKey.GOAL_MORE: _fields("count"),
     NeutralKey.SCALE_USAGE: _fields("command"),
     NeutralKey.SCALE_SAVED: _fields("day", "value"),
     NeutralKey.CHECKIN_ASK_SCALE: _fields(),
@@ -347,7 +372,19 @@ _EN: Mapping[NeutralKey, str] = {
     NeutralKey.KCAL_MACROS: "Protein {protein} · carbs {carbs} · F {fat_g}",
     NeutralKey.KCAL_MACROS_INCOMPLETE: "Some foods have unknown macros; they are left out.",
     NeutralKey.KCAL_AVERAGE: "🍽️ {kcal} kcal a day",
-    NeutralKey.KCAL_AVERAGE_TARGET: "🍽️ {kcal} kcal a day (target {target})",
+    NeutralKey.KCAL_AVERAGE_TARGET: "🍽️ {kcal} kcal a day (target now {target})",
+    NeutralKey.WEEK_NEUTRAL: "Scale, food and goals",
+    NeutralKey.WEEK_TREND: "⚖️ Scale trend {value}, {change} in 7 days",
+    NeutralKey.WEEK_TREND_ONLY: "⚖️ Scale trend {value}",
+    NeutralKey.GOAL: "🎯 {name}: {current} → {target}",
+    NeutralKey.GOAL_PART: "🎯 {name}: {current} → {target}, {percent}% of the way",
+    NeutralKey.GOAL_REACHED: "🎯 {name}: {current}, goal of {target} reached",
+    NeutralKey.GOAL_SCALE: "Scale trend",
+    NeutralKey.GOAL_FAT_SHARE: "BF trend",
+    NeutralKey.GOAL_E1RM: "{name}, estimated 1RM",
+    NeutralKey.GOAL_VOLUME: "Volume, last full week",
+    NeutralKey.GOAL_RUNNING: "Running, last full week",
+    NeutralKey.GOAL_MORE: "… and more goals: {count}",
     NeutralKey.SCALE_USAGE: "Usage: {command} 78.4",
     NeutralKey.SCALE_SAVED: "Saved for {day}: {value}.",
     NeutralKey.CHECKIN_ASK_SCALE: "Scale reading today? Reply like 78.4, or tap Skip.",
@@ -613,7 +650,19 @@ _TR: Mapping[NeutralKey, str] = {
     NeutralKey.KCAL_MACROS: "Protein {protein} · karbonhidrat {carbs} · yağ {fat_g}",
     NeutralKey.KCAL_MACROS_INCOMPLETE: "Bazı yiyeceklerin makroları bilinmiyor; toplama girmedi.",
     NeutralKey.KCAL_AVERAGE: "🍽️ günde {kcal} kcal",
-    NeutralKey.KCAL_AVERAGE_TARGET: "🍽️ günde {kcal} kcal (hedef {target})",
+    NeutralKey.KCAL_AVERAGE_TARGET: "🍽️ günde {kcal} kcal (şu anki hedef {target})",
+    NeutralKey.WEEK_NEUTRAL: "Tartı, yemek ve hedefler",
+    NeutralKey.WEEK_TREND: "⚖️ Tartı eğilimi {value}, 7 günde {change}",
+    NeutralKey.WEEK_TREND_ONLY: "⚖️ Tartı eğilimi {value}",
+    NeutralKey.GOAL: "🎯 {name}: {current} → {target}",
+    NeutralKey.GOAL_PART: "🎯 {name}: {current} → {target}, yolun %{percent} kadarı",
+    NeutralKey.GOAL_REACHED: "🎯 {name}: {current}, {target} hedefine ulaşıldı",
+    NeutralKey.GOAL_SCALE: "Tartı eğilimi",
+    NeutralKey.GOAL_FAT_SHARE: "Yağ oranı eğilimi",
+    NeutralKey.GOAL_E1RM: "{name}, tahmini 1RM",
+    NeutralKey.GOAL_VOLUME: "Hacim, son tam hafta",
+    NeutralKey.GOAL_RUNNING: "Koşu, son tam hafta",
+    NeutralKey.GOAL_MORE: "… ve {count} hedef daha",
     NeutralKey.SCALE_USAGE: "Kullanım: {command} 78.4",
     NeutralKey.SCALE_SAVED: "{day} için kaydedildi: {value}.",
     NeutralKey.CHECKIN_ASK_SCALE: "Bugünkü tartı? 78.4 gibi yaz ya da Geç'e dokun.",

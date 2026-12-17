@@ -1,7 +1,8 @@
 """Weekly and monthly progress digests (P8.11, ADR 0038): an arq cron every 5 minutes.
 
-On Monday from `STATS_DIGEST_TIME` (the user's local time) the user gets last week's summary; on
-the 1st, last month's. Quiet hours hold it until they end (the same local day). Each digest is
+On Monday from `STATS_DIGEST_TIME` (the user's local time) the user gets last week's summary, with
+the trend weight and the goals as they are that day (P9.9, `chat/weekly.py`); on the 1st, last
+month's summary alone. Quiet hours hold it until they end (the same local day). Each digest is
 claimed once in `notifications` (object id: the first day of the period as yyyymmdd) before it is
 built, so two cron runs or a restart never send it twice; a period with nothing in it is claimed
 and not sent. Delivery errors follow the check-in prompt: released after a definite failure, kept
@@ -31,7 +32,10 @@ from trainsync.integrations.telegram.client import (
 )
 from trainsync.modules.auth.models import UserRole
 from trainsync.modules.auth.service import Principal
+from trainsync.modules.body.router import trend_of
+from trainsync.modules.chat.common import Reply
 from trainsync.modules.chat.progress import progress_message
+from trainsync.modules.chat.weekly import GoalState, Week, weekly_message
 from trainsync.modules.coach.context import using_context
 from trainsync.modules.coach.packs import Key, Messages
 from trainsync.modules.coach.schedule import is_quiet
@@ -40,9 +44,12 @@ from trainsync.modules.notifications.checkin import day_key
 from trainsync.modules.notifications.models import NotificationKind
 from trainsync.modules.notifications.recipients import Recipient, recipients
 from trainsync.modules.notifications.repository import NotificationRepository
+from trainsync.modules.stats.goal_router import progress_of
+from trainsync.modules.stats.goals import GoalRepository
 from trainsync.modules.stats.periods import Period, add_months
 from trainsync.modules.stats.totals import StatsSummary
 from trainsync.modules.stats.views import summary_of
+from trainsync.modules.training.repository import ExerciseRepository
 
 log = get_logger(__name__)
 
@@ -87,7 +94,8 @@ def due(now: datetime, who: Recipient, at: time) -> list[Due]:
 
 
 def has_news(summary: StatsSummary) -> bool:
-    """Anything trained, logged or checked in during the period."""
+    """Anything trained, logged or checked in during the period. A weight is none: nobody is written
+    to about the scale alone."""
     return bool(
         summary.endurance.totals.count.value
         or summary.strength.sessions.value
@@ -162,13 +170,9 @@ async def _one(
         if not await notes.claim(digest.kind, digest.object_id, now):
             return _count("duplicate")
     principal = Principal(who.user_id, UserRole.USER, who.settings.timezone)
-    async with deps.sessionmaker() as session:
-        summary = await summary_of(
-            session, principal, now, deps.settings, deps.redis, digest.period
-        )
-    if not has_news(summary):
+    text = await _text(deps, principal, digest, now)
+    if text is None:
         return _count("empty")  # keep the claim: nothing to say about this period
-    text = await progress_message(summary, digest.title, deps.msg, deps.voice)
     try:
         await telegram.send_message(who.chat_id, text)
     except TelegramDeliveryUnknownError as exc:
@@ -183,6 +187,46 @@ async def _one(
         return _count("failed")
     log.info("digest_sent", user_id=who.user_id, kind=digest.kind.value)
     return _count("sent")
+
+
+async def _text(deps: DigestDeps, principal: Principal, digest: Due, now: datetime) -> str | None:
+    """Every number as the API would answer it now; None for a period without news."""
+    async with deps.sessionmaker() as session:
+        summary = await summary_of(
+            session, principal, now, deps.settings, deps.redis, digest.period
+        )
+        if not has_news(summary):
+            return None
+        if digest.kind is not NotificationKind.STATS_DIGEST_WEEK:
+            return await progress_message(summary, digest.title, deps.msg, deps.voice)
+        trend = await trend_of(session, principal, now)
+        week = Week(summary, trend, await _goals(session, principal, deps.settings, now))
+    reply: Reply = await weekly_message(week, digest.title, deps.msg, deps.voice)
+    if deps.voice is None or reply.plain:
+        return reply.text
+    return await deps.voice.decorate(reply.text)
+
+
+async def _goals(
+    session: AsyncSession, principal: Principal, settings: Settings, now: datetime
+) -> list[GoalState]:
+    goals = await GoalRepository(session, principal.user_id).list(active=True)
+    lifts = [goal.exercise_id for goal in goals if goal.exercise_id is not None]
+    exercises = await ExerciseRepository(session, principal.user_id).by_ids(lifts)
+    names = {number: exercise.name for number, exercise in exercises.items()}
+    states: list[GoalState] = []
+    for goal in goals:
+        progress = None
+        try:
+            progress = await progress_of(session, principal, settings, now, goal)
+        except Exception as exc:
+            # The claim is committed: raised, it would cost the user the whole message, and the
+            # users after them this tick.
+            ids = {"user_id": principal.user_id, "goal_id": goal.id}
+            log.error("digest_goal_failed", **ids, error=type(exc).__name__)
+        name = None if goal.exercise_id is None else names.get(goal.exercise_id)
+        states.append(GoalState(progress, name))
+    return states
 
 
 def _count(outcome: str) -> str:

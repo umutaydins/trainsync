@@ -1,19 +1,25 @@
-"""The deterministic bot commands (`/week`, `/last`, `/stats`, `/status`, `/help`): each maps
-to fixed read-API calls and a formatting function."""
+"""The deterministic bot commands (`/week`, `/last`, `/stats`, `/progress`, `/status`, `/help`):
+each maps to fixed read-API calls and a formatting function."""
 
 from datetime import date, timedelta
 
 from trainsync.core.clock import Clock
+from trainsync.core.logging import get_logger
 from trainsync.modules.activities.reads import week_start
 from trainsync.modules.chat import formatting, progress
-from trainsync.modules.chat.read_api import ReadApi
+from trainsync.modules.chat.common import Reply
+from trainsync.modules.chat.read_api import ReadApi, ReadApiError
+from trainsync.modules.chat.weekly import GoalState, Week, weekly_message
 from trainsync.modules.coach.packs import Key, Messages
 from trainsync.modules.coach.voice import CoachVoice
+from trainsync.modules.stats.periods import Period
+
+log = get_logger(__name__)
 
 DAY = timedelta(days=1)
 WEEK = timedelta(days=7)
 
-COMMANDS = frozenset({"start", "help", "week", "last", "stats", "status"})
+COMMANDS = frozenset({"start", "help", "week", "last", "stats", "progress", "status"})
 PERIODS = {"4w": 4, "12w": 12, "52w": 52}
 DEFAULT_PERIOD = "4w"
 _SPORT_ALIASES = {
@@ -79,16 +85,18 @@ class Commands:
         self._msg = msg
         self._voice = voice  # the progress verdict in savage (P8.11)
 
-    async def run(self, command: str, args: list[str]) -> str:
+    async def run(self, command: str, args: list[str]) -> Reply:
         if command == "week":
-            return await self.week()
+            return Reply(await self.week())
         if command == "last":
-            return await self.last()
+            return Reply(await self.last())
         if command == "stats":
-            return await self.stats(args)
+            return Reply(await self.stats(args))
+        if command == "progress":
+            return await self.week_so_far()
         if command == "status":
-            return await self.status()
-        return self._msg.help()  # start, help
+            return Reply(await self.status())
+        return Reply(self._msg.help())  # start, help
 
     async def week(self) -> str:
         now = self._clock()
@@ -117,6 +125,32 @@ class Commands:
         period, title = progress.BOT_PERIODS[choice]
         summary = await self._api.progress(period)
         return await progress.progress_message(summary, title, self._msg, self._voice)
+
+    async def week_so_far(self) -> Reply:
+        """`/progress` (P9.9): Monday's message, for this week up to today."""
+        api = self._api
+        summary, trend = await api.progress(Period.WEEK), await api.trend()
+        week = Week(summary, trend, await self._goals())
+        return await weekly_message(week, Key.PERIOD_WEEK, self._msg, self._voice)
+
+    async def _goals(self) -> list[GoalState]:
+        goals = (await self._api.active_goals()).items
+        names: dict[int, str] = {}
+        if any(goal.exercise_id is not None for goal in goals):
+            names = {e.id: e.name for e in (await self._api.exercises()).items}
+        states: list[GoalState] = []
+        for goal in goals:
+            progress = None
+            try:
+                progress = await self._api.goal_progress(goal.id)
+            except ReadApiError as exc:
+                if exc.status is None:  # not reached: the whole answer says so
+                    raise
+                # One goal the API cannot work out does not take the week away.
+                log.warning("bot_goal_failed", goal_id=goal.id, error=str(exc))
+            name = None if goal.exercise_id is None else names.get(goal.exercise_id)
+            states.append(GoalState(progress, name))
+        return states
 
     async def status(self) -> str:
         return formatting.format_status(await self._api.sync_status(), self._clock(), self._msg)

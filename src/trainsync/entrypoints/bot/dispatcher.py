@@ -218,7 +218,7 @@ class Dispatcher:
                     return await feature.command(incoming, command, args), "ok"
             if command not in COMMANDS:
                 return Reply(await self._unknown(command)), "unknown"
-            return Reply(await self._commands.run(command, args)), "ok"
+            return await self._commands.run(command, args), "ok"
         except UsageError as exc:
             return Reply(msg(exc.key)), "usage"
         except ReadApiError as exc:

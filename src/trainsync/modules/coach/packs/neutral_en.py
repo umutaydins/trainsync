@@ -15,6 +15,7 @@ PACK = MessagePack(
             "/last: latest activity\n"
             "/stats [week|month|3m|6m|year|all]: progress vs the period before\n"
             "/stats 12w run: totals and best week (4w|12w|52w, any sport)\n"
+            "/progress: this week, your plan and your goals\n"
             "/status: sync health\n"
             "/today: today's planned workout\n"
             "/log bench 80x5x3: log sets (also 80x5,5,4 or bw x12x3)\n"
@@ -65,6 +66,12 @@ PACK = MessagePack(
         Key.PROGRESS_NONE: ("Nothing logged in this period.",),
         Key.PROGRESS_RECOVERY: (
             "You were sick or injured in this period. Recover first; the numbers can wait.",
+        ),
+        Key.PROGRESS_NO_TRAINING: ("No workout or activity logged in this period.",),
+        Key.PROGRESS_RUNNING: ("👟 Running: {distance}",),
+        Key.PROGRESS_PLAN: ("🗓️ By your program as it is now: {done} done, {planned} planned",),
+        Key.PROGRESS_PLAN_SO_FAR: (
+            "🗓️ By your program as it is now, up to today: {done} done, {planned} planned",
         ),
         # Neutral reports numbers only: no verdict line.
         Key.PROGRESS_UP: ("",),

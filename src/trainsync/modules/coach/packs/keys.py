@@ -53,6 +53,12 @@ class Key(StrEnum):
     PROGRESS_DOWN = "progress.down"
     PROGRESS_FLAT = "progress.flat"
     PROGRESS_RECOVERY = "progress.recovery"
+    # The week's own lines (P9.9, ADR 0048), in Monday's digest and in /progress. The plan is the
+    # program's of today, whatever it was in that week.
+    PROGRESS_NO_TRAINING = "progress.no_training"
+    PROGRESS_RUNNING = "progress.running"
+    PROGRESS_PLAN = "progress.plan"
+    PROGRESS_PLAN_SO_FAR = "progress.plan_so_far"
 
     TOTALS = "totals"
     ACTIVITY_ONE = "unit.activity_one"
@@ -212,6 +218,10 @@ FIELDS: Mapping[Key, frozenset[str]] = {
     Key.PROGRESS_DOWN: _fields("percent"),
     Key.PROGRESS_FLAT: _fields(),
     Key.PROGRESS_RECOVERY: _fields(),
+    Key.PROGRESS_NO_TRAINING: _fields(),
+    Key.PROGRESS_RUNNING: _fields("distance"),
+    Key.PROGRESS_PLAN: _fields("done", "planned"),
+    Key.PROGRESS_PLAN_SO_FAR: _fields("done", "planned"),
     Key.TOTALS: _fields("count", "noun", "distance", "time", "elevation"),
     Key.ACTIVITY_ONE: _fields(),
     Key.ACTIVITY_MANY: _fields(),

@@ -3,6 +3,7 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from copy import deepcopy
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -40,14 +41,20 @@ from trainsync.entrypoints.bot.dispatcher import (
 )
 from trainsync.entrypoints.bot.polling import Poller
 from trainsync.integrations.telegram.client import TelegramApi, Update
+from trainsync.modules.body.schemas import TREND_EXAMPLE
 from trainsync.modules.chat.assistant import Asker
 from trainsync.modules.chat.common import Press, PressResult
 from trainsync.modules.chat.language import LanguageFeature
 from trainsync.modules.chat.links import ChatLinks
 from trainsync.modules.chat.read_api import ReadApi
+from trainsync.modules.coach.categories import Category
+from trainsync.modules.coach.lines import SAVAGE_MAX, MemoryRecentStore, load_pack
+from trainsync.modules.coach.mode import CoachMode, MemorySoftModeStore
 from trainsync.modules.coach.packs import PACKS, Key, Messages, NeutralKey
+from trainsync.modules.coach.voice import CoachVoice
 from trainsync.modules.stats.examples import PROGRESS_EXAMPLE
 from trainsync.modules.stats.totals import SUMMARY_EXAMPLE
+from trainsync.modules.training.schemas import EXERCISE_EXAMPLE
 
 FIXTURE: dict[str, Any] = json.loads(
     (Path(__file__).parents[3] / "fixtures" / "bot_api_responses.json").read_text(encoding="utf-8")
@@ -56,6 +63,9 @@ NOW = datetime.fromisoformat(FIXTURE["now"])  # Thursday 2026-10-15
 API = "http://trainsync-api"
 ALLOWED, STRANGER = 42, 99
 DASHBOARD = "https://dash.example"
+
+
+type Body = dict[str, Any]
 
 
 def metric(command: str, outcome: str) -> float:
@@ -548,6 +558,141 @@ async def test_the_dashboard_deep_link_links_the_chat(
         MSG.neutral(NeutralKey.LINK_DONE, name="Ayşe"),
     ]
     assert links.chats == {STRANGER: 5}
+
+
+# ---------------------------------------------------------------- /progress (P9.9)
+
+GOAL_POINT = {"date": "2026-10-15", "value": 92.5}
+
+
+def goal_bodies(number: int, kind: str, exercise_id: int | None) -> tuple[Body, Body]:
+    """A goal of the API and its progress."""
+    stamps = {"created_at": FIXTURE["now"], "updated_at": FIXTURE["now"]}
+    same = {"kind": kind, "unit": "kg", "target": 100.0, "target_date": None}
+    goal = {"id": number, **same, "exercise_id": exercise_id, "active": True, **stamps}
+    progress = {"goal_id": number, **same, "as_of": "2026-10-15", "status": "ok"}
+    progress |= {"start": 88.0, "current": 92.5, "progress_pct": 37.5, "points": [GOAL_POINT]}
+    missing = ("rate_per_week", "projected_value", "projected_date", "on_track")
+    return goal, {**progress, **dict.fromkeys(missing)}
+
+
+def progress_api(
+    router: respx.MockRouter, *goals: tuple[Body, Body], sick_days: int = 0
+) -> tuple[respx.Route, respx.Route]:
+    """What `/progress` reads, from the API's own examples, with as much training as before, which
+    gets no savage line; the routes of the summary and of the exercises."""
+    body = deepcopy({**STATS_EXAMPLE, "period": "week"})
+    body["consistency"]["sick_days"] = sick_days
+    for number in (
+        body["endurance"]["totals"]["moving_time_s"],
+        body["strength"]["tonnage_kg"],
+        body["consistency"]["active_days"],
+    ):
+        number.update(previous=number["value"], change=0.0, change_pct=0.0)
+    answer = httpx.Response(200, json=body)
+    summary = router.get(f"{API}/v1/stats/summary").mock(return_value=answer)
+    trend = {**TREND_EXAMPLE, "to": "2026-10-29"}
+    router.get(f"{API}/v1/body/trend").mock(return_value=httpx.Response(200, json=trend))
+    items = {"items": [goal for goal, _ in goals]}
+    router.get(f"{API}/v1/goals", params={"active": "true"}).mock(
+        return_value=httpx.Response(200, json=items)
+    )
+    for goal, progress in goals:
+        router.get(f"{API}/v1/goals/{goal['id']}/progress").mock(
+            return_value=httpx.Response(200, json=progress)
+        )
+    exercises = router.get(f"{API}/v1/training/exercises").mock(
+        return_value=httpx.Response(200, json={"items": [EXERCISE_EXAMPLE]})
+    )
+    return summary, exercises
+
+
+async def test_progress_reads_this_week_the_trend_and_the_goals(
+    dispatcher: Dispatcher, fake_api: respx.MockRouter, send: respx.Route
+) -> None:
+    lift = goal_bodies(8, "e1rm", EXERCISE_EXAMPLE["id"])
+    summary, exercises = progress_api(fake_api, goal_bodies(7, "weight", None), lift)
+    before = metric("progress", "ok")
+    await dispatcher.handle(update(ALLOWED, "/progress"))
+    (message,) = sent_messages(send)
+    assert message["text"].startswith("This week (1-19 Oct)\n")
+    assert message["text"].splitlines()[-4:] == [
+        "⚖️ Scale trend 79.83 kg, -0.2 kg in 7 days",
+        "🍽️ 2480 kcal a day (target now 2500)",
+        "🎯 Scale trend: 92.5 kg → 100 kg, 37% of the way",
+        f"🎯 {EXERCISE_EXAMPLE['name']}, estimated 1RM: 92.5 kg → 100 kg, 37% of the way",
+    ]
+    assert dict(summary.calls.last.request.url.params) == {"period": "week"}
+    assert dict(exercises.calls.last.request.url.params) == {}
+    assert metric("progress", "ok") - before == 1
+
+
+@pytest.mark.parametrize(
+    ("answer", "shown"),
+    [
+        pytest.param(httpx.Response(500, json={"detail": "internal"}), True, id="an error"),
+        pytest.param(httpx.Response(404, json={"detail": "goal not found"}), True, id="gone"),
+        pytest.param(httpx.ConnectError("no route"), False, id="the API is down"),
+    ],
+)
+async def test_a_goal_the_api_cannot_work_out_does_not_take_the_week_away(
+    dispatcher: Dispatcher,
+    fake_api: respx.MockRouter,
+    send: respx.Route,
+    answer: httpx.Response | Exception,
+    shown: bool,
+) -> None:
+    progress_api(fake_api, goal_bodies(7, "weight", None), goal_bodies(8, "running_km", None))
+    failing = fake_api.get(f"{API}/v1/goals/7/progress")
+    if isinstance(answer, Exception):
+        failing.mock(side_effect=answer)
+    else:
+        failing.mock(return_value=answer)
+    with capture_logs() as logs:
+        await dispatcher.handle(update(ALLOWED, "/progress"))
+    (message,) = sent_messages(send)
+    if not shown:
+        assert message["text"] == MSG(Key.API_DOWN)
+        return
+    goals = [line for line in message["text"].splitlines() if line.startswith("🎯")]
+    assert goals == ["🎯 Running, last full week: 92.5 km → 100 km, 37% of the way"]
+    (line,) = [entry for entry in logs if entry["event"] == "bot_goal_failed"]
+    assert (line["log_level"], line["goal_id"]) == ("warning", 7)
+
+
+async def test_progress_asks_for_the_exercises_only_to_name_one(
+    dispatcher: Dispatcher, fake_api: respx.MockRouter, send: respx.Route
+) -> None:
+    _, exercises = progress_api(fake_api, goal_bodies(7, "weight", None))
+    await dispatcher.handle(update(ALLOWED, "/progress"))
+    assert (send.call_count, exercises.call_count) == (1, 0)
+
+
+@pytest.mark.parametrize("sick_days", [0, 2])
+async def test_progress_gets_one_opener_and_a_week_with_sick_days_none(
+    http: httpx.AsyncClient,
+    telegram: TelegramApi,
+    fake_api: respx.MockRouter,
+    send: respx.Route,
+    sick_days: int,
+) -> None:
+    progress_api(fake_api, sick_days=sick_days)
+    msg = Messages(PACKS["hardcore", "en"])
+    voice = CoachVoice(
+        msg=msg,
+        mode=CoachMode(configured=True, soft=MemorySoftModeStore()),
+        pack=load_pack(None, "en"),
+        recent=MemoryRecentStore(),
+        profanity="max",
+    )
+    commands = Commands(ReadApi(http, API, SecretStr("bot-key")), lambda: NOW, msg, voice)
+    bot = Dispatcher(telegram, commands, chat_links(http, API, lambda: NOW), msg, voice=voice)
+    await bot.handle(update(ALLOWED, "/progress"))
+    (message,) = sent_messages(send)
+    lines = message["text"].splitlines()
+    openers = SAVAGE_MAX["en"][Category.MAX_OPENER]
+    assert sum(line in openers for line in lines) == (0 if sick_days else 1)
+    assert lines[0 if sick_days else 1] == "This week (1-19 Oct)"
 
 
 @pytest.mark.parametrize(("args", "title"), [("", "This week"), (" month", "This month")])

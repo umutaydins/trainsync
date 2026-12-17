@@ -16,11 +16,13 @@ import httpx
 from pydantic import BaseModel, SecretStr
 
 from trainsync.modules.activities.router import ActivityDetail, ActivityPage
+from trainsync.modules.body.schemas import TrendOut
 from trainsync.modules.chat.router import ChatOwner, LinkIn
 from trainsync.modules.checkin.router import CheckinIn, CheckinOut, CheckinSummary
 from trainsync.modules.coach.mode import CURRENT_USER
 from trainsync.modules.nutrition.schemas import DaySummary, FoodList, FoodLookup, LogIn, LogOut
 from trainsync.modules.proposals.schemas import ApproveIn, ProposalOut, RejectIn
+from trainsync.modules.stats.goal_schemas import GoalList, GoalProgressOut
 from trainsync.modules.stats.periods import Period
 from trainsync.modules.stats.totals import ActivitySummary, StatsSummary, WeeklyStats
 from trainsync.modules.sync.router import SyncStatusOut
@@ -68,6 +70,16 @@ class ReadApi:
         """The progress summary of the acting user (P8.11)."""
         return await self._get("/v1/stats/summary", {"period": period.value}, StatsSummary)
 
+    async def trend(self) -> TrendOut:
+        """The trend weight as of today (P9.9)."""
+        return await self._get("/v1/body/trend", {}, TrendOut)
+
+    async def active_goals(self) -> GoalList:
+        return await self._get("/v1/goals", {"active": "true"}, GoalList)
+
+    async def goal_progress(self, goal_id: int) -> GoalProgressOut:
+        return await self._get(f"/v1/goals/{goal_id}/progress", {}, GoalProgressOut)
+
     async def weekly(self, start: date, end: date, sport_type: str | None = None) -> WeeklyStats:
         params = _params(start=start, end=end, sport_type=sport_type)
         return await self._get("/v1/stats/weekly", params, WeeklyStats)
@@ -92,8 +104,9 @@ class ReadApi:
 
     # ---------------------------------------------------------------- training (P6.8)
 
-    async def exercises(self, q: str) -> ExerciseList:
-        return await self._get("/v1/training/exercises", {"q": q}, ExerciseList)
+    async def exercises(self, q: str | None = None) -> ExerciseList:
+        params = {} if q is None else {"q": q}
+        return await self._get("/v1/training/exercises", params, ExerciseList)
 
     async def next_day(self) -> NextDay | None:
         """The active program's next day, or None when no program is active."""

@@ -4,6 +4,7 @@ trainsync bot
 /last: latest activity
 /stats [week|month|3m|6m|year|all]: progress vs the period before
 /stats 12w run: totals and best week (4w|12w|52w, any sport)
+/progress: this week, your plan and your goals
 /status: sync health
 /today: today's planned workout
 /log bench 80x5x3: log sets (also 80x5,5,4 or bw x12x3)
@@ -25,6 +26,7 @@ trainsync bot
 /last: latest activity
 /stats [week|month|3m|6m|year|all]: progress vs the period before
 /stats 12w run: totals and best week (4w|12w|52w, any sport)
+/progress: this week, your plan and your goals
 /status: sync health
 /today: today's planned workout
 /log bench 80x5x3: log sets (also 80x5,5,4 or bw x12x3)

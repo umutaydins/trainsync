@@ -3,17 +3,18 @@
 Dates (`from`, `to`) are local days in the caller's time zone (`users.timezone`), both inclusive.
 """
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Path, Query, Response, status
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from trainsync.core.deps import ClockDep, SessionmakerDep
 from trainsync.core.errors import UNAUTHORIZED, error
-from trainsync.core.localtime import local_today
 from trainsync.modules.auth.dependencies import CurrentUser
+from trainsync.modules.auth.service import Principal
 from trainsync.modules.body.daily import ONE_DAY, day_bounds, day_start
 from trainsync.modules.body.keys import round_value
 from trainsync.modules.body.lean_mass import WINDOW, Sample, lean_masses
@@ -166,16 +167,27 @@ async def get_trend(
     start: StartQuery = None,
     end: EndQuery = None,
 ) -> TrendOut:
+    async with sessionmaker() as session:
+        return await trend_of(session, principal, clock(), start, end)
+
+
+async def trend_of(
+    session: AsyncSession,
+    principal: Principal,
+    now: datetime,
+    start: date | None = None,
+    end: date | None = None,
+) -> TrendOut:
+    """The answer of `GET /v1/body/trend`, for the worker's weekly message too (P9.9)."""
     zone = ZoneInfo(principal.timezone)
-    end = end or local_today(clock, zone)
+    end = end or now.astimezone(zone).date()
     start = start or end - timedelta(days=TREND_DEFAULT_DAYS - 1)
     _check_range(start, end)
     first, past = day_start(start, zone), day_start(end + ONE_DAY, zone)
-    async with sessionmaker() as session:
-        repo = BodyMeasurementRepository(session, principal.user_id)
-        # From the first weight on, whatever `from` is: a day's trend never depends on the range.
-        points = ema(await repo.daily(MeasurementKind.WEIGHT, zone, end=end))
-        rows = await repo.between(LEAN_KINDS, first - LEAN_MARGIN, past + LEAN_MARGIN)
+    repo = BodyMeasurementRepository(session, principal.user_id)
+    # From the first weight on, whatever `from` is: a day's trend never depends on the range.
+    points = ema(await repo.daily(MeasurementKind.WEIGHT, zone, end=end))
+    rows = await repo.between(LEAN_KINDS, first - LEAN_MARGIN, past + LEAN_MARGIN)
     lean = [
         LeanMassOut(measured_at=lm.measured_at, lean_mass_kg=lm.value, derived=lm.derived)
         for lm in lean_masses(*(_samples(rows, kind) for kind in LEAN_KINDS))
