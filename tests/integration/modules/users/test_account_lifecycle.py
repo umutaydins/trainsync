@@ -12,6 +12,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, async_sessionmaker
 
 from tests.support.accounts import API_KEY, PASSWORD, Account, client, create_user, signed_in
+from tests.support.apple_health import REFUSED, new_token, ok, send
 from tests.support.factories import create_athlete, strava_activity
 from tests.support.hevy_connections import connect_hevy, connection_of, hevy_rows
 from tests.support.hevy_links import builtin_id, link_template
@@ -79,6 +80,16 @@ async def _rows_of(sessionmaker: async_sessionmaker[AsyncSession], user_id: int)
             if n:
                 counts[table.name] = int(n)
     return counts
+
+
+async def _phone(app: FastAPI, account: Account) -> str:
+    """P9.2: a health token of the account, which brought two totals of one day; the header value
+    to send."""
+    authorization = await new_token(app, account)
+    steps = f"steps | {8000 + account.id} | count | 2026-10-18"
+    energy = "active energy | 412.3 | kcal | 2026-10-18"
+    assert (await ok(await send(app, authorization, steps, energy)))["inserted"] == 2
+    return authorization
 
 
 async def _seed(
@@ -225,6 +236,7 @@ async def test_export_has_every_row_of_mine_and_no_secret(
     bob = await create_user(sessionmaker, "bob@example.com")
     alice_hevy = await _seed(app, sessionmaker, alice)
     await _seed(app, sessionmaker, bob)
+    alice_phone, _ = await _phone(app, alice), await _phone(app, bob)
     async with signed_in(app, alice) as api:
         response = await api.get("/v1/me/export")
     assert response.status_code == 200
@@ -330,6 +342,16 @@ async def test_export_has_every_row_of_mine_and_no_secret(
         ("weight", False),
         ("e1rm", True),
     ]
+    # P9.2: what her phone sent and when, and that she has a token: not what it is, nor its hash.
+    totals = document["tables"]["daily_totals"]
+    assert sorted((r["kind"], r["date"], r["value"], r["source"]) for r in totals) == [
+        ("active_kcal", "2026-10-18", 412.3, "apple_health"),
+        ("steps", "2026-10-18", 8000.0 + alice.id, "apple_health"),
+    ]
+    (token,) = document["tables"]["health_ingest_tokens"]
+    assert set(token) == {"user_id", "created_at", "last_request_at", "last_data_at"}
+    assert token["last_request_at"] == token["last_data_at"] > token["created_at"]
+    assert alice_phone.removeprefix("Bearer ") not in response.text
     assert hevy_key(alice.id) not in response.text
     assert alice_hevy.decode() not in response.text
 
@@ -341,6 +363,7 @@ async def test_delete_ends_access_at_once_and_the_purge_removes_everything(
     bob = await create_user(sessionmaker, "bob@example.com")
     await _seed(app, sessionmaker, alice)
     await _seed(app, sessionmaker, bob)
+    alice_phone, bob_phone = await _phone(app, alice), await _phone(app, bob)
     bob_rows = await _rows_of(sessionmaker, bob.id)
     # P9.1: both have measurements and goals, so the purge below has them to remove.
     for rows in (bob_rows, await _rows_of(sessionmaker, alice.id)):
@@ -349,6 +372,7 @@ async def test_delete_ends_access_at_once_and_the_purge_removes_everything(
         # proposals, one of them approved (the third version). P9.6: one of a protein target.
         assert {"programs": 1, "program_versions": 3, "workouts": 2}.items() <= rows.items()
         assert {"proposals": 4, "nutrition_profile": 1}.items() <= rows.items()
+        assert {"health_ingest_tokens": 1, "daily_totals": 2}.items() <= rows.items()  # P9.2
     async with signed_in(app, alice) as api:
         assert (
             await api.request("DELETE", "/v1/me", json={"password": "wrong!"})
@@ -359,13 +383,19 @@ async def test_delete_ends_access_at_once_and_the_purge_removes_everything(
     queue: ArqJobQueue = app.state.job_queue
     jobs = [(j.function, j.args) for j in await queue.pool.queued_jobs()]
     assert ("purge_user", (alice.id,)) in jobs
-    assert "telegram_chats" not in await _rows_of(sessionmaker, alice.id)  # unlinked at once
+    left = await _rows_of(sessionmaker, alice.id)
+    assert "telegram_chats" not in left  # unlinked at once
+    # P9.2: so is her phone, whose totals the purge removes; Bob's still sends.
+    assert ("health_ingest_tokens" in left, left["daily_totals"]) == (False, 2)
+    refused = await send(app, alice_phone, "steps | 9000 | count | 2026-10-18")
+    assert (refused.status_code, refused.content) == (401, REFUSED)
 
     strava = Strava()
     assert await purge(sessionmaker, strava, alice.id) == "purged"
     assert strava.deauthorized  # Strava was told while the tokens still existed
     assert await _rows_of(sessionmaker, alice.id) == {}
     assert await _rows_of(sessionmaker, bob.id) == bob_rows  # nobody else lost anything
+    assert (await ok(await send(app, bob_phone, "steps | 9000 | count | 2026-10-18")))["updated"]
     # `hevy_api_keys` is a secret table, which `_rows_of` leaves out.
     assert await hevy_rows(sessionmaker, alice.id) == (0, 0)
     assert await hevy_rows(sessionmaker, bob.id) == (1, 1)

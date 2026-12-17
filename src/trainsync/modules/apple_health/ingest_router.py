@@ -5,16 +5,28 @@ own in the API document, beside the session token and the API key of every other
 never declared as a parameter, so that no answer of the framework can repeat a line: a line names
 the device, and that name can hold a person's.
 
-The contracts: a caller without a bearer token is refused, and every other one is answered `501`.
+The credential is checked first, then the limit, then the body, which is read with no transaction
+open. One transaction then writes, and looks at the token again: nothing is stored for one that was
+replaced or removed while its request was arriving.
 """
 
+import json
+from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Security, status
+from fastapi import APIRouter, HTTPException, Request, Security, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from redis.asyncio import Redis
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from trainsync.core.deps import ClockDep, RedisDep, SessionmakerDep
 from trainsync.core.errors import error
-from trainsync.modules.apple_health.router import not_built
+from trainsync.core.logging import get_logger
+from trainsync.core.security import token_hash
+from trainsync.modules.apple_health.limits import seconds_to_wait
+from trainsync.modules.apple_health.lines import LinesRead, lines_of, read_lines
+from trainsync.modules.apple_health.repository import HealthTokenRepository, user_for_health_token
 from trainsync.modules.apple_health.schemas import (
     CREDENTIAL_REFUSED,
     DICTIONARIES,
@@ -32,7 +44,13 @@ from trainsync.modules.apple_health.schemas import (
     TOO_MANY_REQUESTS,
     HealthIngestIn,
     IngestOut,
+    no_line_used,
 )
+from trainsync.modules.body.models import MeasurementSource, TotalSource
+from trainsync.modules.body.repository import BodyMeasurementRepository
+from trainsync.modules.body.totals import DailyTotalRepository
+
+log = get_logger(__name__)
 
 _health_token = HTTPBearer(
     scheme_name="HealthIngestToken",
@@ -78,7 +96,8 @@ router = APIRouter(prefix=INGEST_PATH, tags=["me"])
         },
         400: {
             "description": (
-                "The body is not JSON, has no text in `samples`, or holds dictionaries there"
+                "The body is not JSON, its `samples` is missing or holds something that is not "
+                "text, or it holds dictionaries there"
             ),
             "content": {
                 "application/json": {
@@ -92,7 +111,8 @@ router = APIRouter(prefix=INGEST_PATH, tags=["me"])
         },
         401: error(
             "No health token, or not a valid one: none, malformed, unknown, replaced or removed; "
-            "or a session token or an API key. The same answer for each, before the body is read",
+            "or a session token or an API key. The same answer for each, before the body is read; "
+            "a token that is replaced or removed while the request arrives gets it after that",
             CREDENTIAL_REFUSED,
         ),
         413: error(f"More than {MAX_LINES:,} lines or {MAX_BYTES:,} bytes", TOO_LARGE),
@@ -128,10 +148,165 @@ router = APIRouter(prefix=INGEST_PATH, tags=["me"])
     },
 )
 async def ingest(
+    request: Request,
+    sessionmaker: SessionmakerDep,
+    redis: RedisDep,
+    clock: ClockDep,
     bearer: Annotated[HTTPAuthorizationCredentials | None, Security(_health_token)],
 ) -> IngestOut:
+    user_id, credential = await _identified(sessionmaker, bearer)
+    arrived_at = clock()
+    await _counted(redis, user_id, arrived_at)
+    try:
+        lines = _lines(await _body(request))
+        read = _usable(read_lines(lines, arrived_at), len(lines))
+    except UnusableBodyError as unusable:
+        # The phone reached trainsync, so the time of its request is stored all the same.
+        await _store(sessionmaker, user_id, credential, None, arrived_at)
+        _log_refused(user_id, unusable.status)
+        raise HTTPException(unusable.status, unusable.text) from None
+    inserted, updated = await _store(sessionmaker, user_id, credential, read, arrived_at)
+
+    out = IngestOut(
+        inserted=inserted,
+        updated=updated,
+        duplicate=sum(read.by_kind.values()) - inserted - updated,
+        ignored=read.ignored,
+        refused=read.refused,
+        by_kind=read.by_kind,
+        problems=read.problems,
+    )
+    log.info(
+        "health_ingest",
+        user_id=user_id,
+        status=status.HTTP_200_OK,
+        lines=len(lines),
+        inserted=out.inserted,
+        updated=out.updated,
+        duplicate=out.duplicate,
+        ignored=out.ignored,
+        refused=out.refused,
+        problems=[problem.code.value for problem in out.problems],
+    )
+    return out
+
+
+class UnusableBodyError(Exception):
+    """A body that is refused whole: the answer's status and text, which hold nothing of it."""
+
+    def __init__(self, status: int, text: str) -> None:
+        super().__init__(text)
+        self.status = status
+        self.text = text
+
+
+async def _identified(
+    sessionmaker: async_sessionmaker[AsyncSession], bearer: HTTPAuthorizationCredentials | None
+) -> tuple[int, bytes]:
+    """Whose token was sent, and its SHA-256."""
     if bearer is None:
+        raise _unauthorized("no_credential")
+    credential = token_hash(bearer.credentials)
+    async with sessionmaker() as session:
+        user_id = await user_for_health_token(session, credential)
+    if user_id is None:
+        raise _unauthorized("unknown_credential")
+    return user_id, credential
+
+
+async def _counted(redis: Redis, user_id: int, arrived_at: datetime) -> None:
+    wait = await seconds_to_wait(redis, user_id, arrived_at)
+    if wait is not None:
+        _log_refused(user_id, status.HTTP_429_TOO_MANY_REQUESTS)
         raise HTTPException(
-            status.HTTP_401_UNAUTHORIZED, CREDENTIAL_REFUSED, headers={"WWW-Authenticate": "Bearer"}
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            TOO_MANY_REQUESTS,
+            headers={"Retry-After": str(wait)},
         )
-    raise not_built()
+
+
+def _unauthorized(reason: str) -> HTTPException:
+    """One answer for no, a malformed, an unknown, a replaced and a removed token."""
+    log.warning("health_ingest_refused", reason=reason, status=status.HTTP_401_UNAUTHORIZED)
+    return HTTPException(
+        status.HTTP_401_UNAUTHORIZED, CREDENTIAL_REFUSED, headers={"WWW-Authenticate": "Bearer"}
+    )
+
+
+def _log_refused(user_id: int, status_code: int) -> None:
+    log.info("health_ingest_refused", user_id=user_id, status=status_code)
+
+
+async def _body(request: Request) -> bytes:
+    """The body, read on only up to the bound, whatever its Content-Length says."""
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > MAX_BYTES:
+            raise UnusableBodyError(status.HTTP_413_CONTENT_TOO_LARGE, TOO_LARGE)
+    return bytes(body)
+
+
+def _lines(body: bytes) -> list[str]:
+    """The lines of the field `samples`, without the blank ones. Read by hand and not by
+    `HealthIngestIn`, which the API document shows: the answer names the kind of mistake, and
+    half a surrogate pair in a name is the line reader's to leave out."""
+    try:
+        sent = json.loads(body)
+    except (ValueError, RecursionError):
+        raise UnusableBodyError(status.HTTP_400_BAD_REQUEST, NOT_JSON) from None
+    samples = sent.get("samples") if isinstance(sent, dict) else None
+    items = samples if isinstance(samples, list) else [samples]
+    if any(isinstance(item, dict) for item in items):
+        raise UnusableBodyError(status.HTTP_400_BAD_REQUEST, DICTIONARIES)
+    texts = [item for item in items if isinstance(item, str)]
+    if len(texts) < len(items):
+        raise UnusableBodyError(status.HTTP_400_BAD_REQUEST, NO_TEXT)
+    lines = lines_of(texts)
+    if len(lines) > MAX_LINES:
+        raise UnusableBodyError(status.HTTP_413_CONTENT_TOO_LARGE, TOO_LARGE)
+    return lines
+
+
+def _usable(read: LinesRead, sent: int) -> LinesRead:
+    """`read`, unless lines came and none could be used: a `200` with zeros would read like
+    success. Totals of 0 alone are no mistake and have no problem."""
+    if sent and not read.by_kind and read.problems:
+        first = read.problems[0]
+        raise UnusableBodyError(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            no_line_used(sent, first.line or 0, first.text),
+        )
+    return read
+
+
+async def _store(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    user_id: int,
+    credential: bytes,
+    read: LinesRead | None,
+    arrived_at: datetime,
+) -> tuple[int, int]:
+    """What was read, if anything, and the time of the request, in one transaction: how many
+    samples and totals were inserted, and how many totals updated."""
+    inserted = updated = 0
+    try:
+        async with sessionmaker.begin() as session:
+            # First, and held to the end: see `repository.py`.
+            if await user_for_health_token(session, credential, lock=True) is None:
+                raise _unauthorized("unknown_credential")
+            if read is not None:
+                samples = BodyMeasurementRepository(session, user_id)
+                inserted = await samples.put_samples(read.samples, MeasurementSource.APPLE_HEALTH)
+                totals = await DailyTotalRepository(session, user_id).put(
+                    read.totals, TotalSource.APPLE_HEALTH, arrived_at
+                )
+                inserted, updated = inserted + totals.inserted, totals.updated
+            await HealthTokenRepository(session, user_id).store_request(
+                arrived_at, brought_data=read is not None and bool(read.by_kind)
+            )
+    except (SQLAlchemyError, OSError) as failure:  # an OSError: no connection could be made
+        # The type alone: the text of a refused statement holds the samples.
+        log.error("health_ingest_failed", user_id=user_id, error=type(failure).__name__)
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, NOT_STORED) from None
+    return inserted, updated

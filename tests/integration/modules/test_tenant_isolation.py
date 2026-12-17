@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.conftest import TEST_FERNET_KEY
 from tests.support.accounts import Account, create_user, signed_in
+from tests.support.apple_health import MINE, TOKEN, new_token, rows_of, send
 from tests.support.factories import create_athlete, strava_activity
 from tests.support.hevy_connections import connect_hevy, connection_of, key_of
 from tests.support.hevy_links import link_template, links_of
@@ -522,6 +523,32 @@ async def test_user_b_cannot_see_or_remove_user_a_s_hevy_connection(
     async with signed_in(app, alice) as as_alice:
         mine = await _ok(await as_alice.get("/v1/me/hevy"))
     assert (mine["username"], mine["status"]) == (f"lifter_{alice.id}", "active")
+
+
+async def test_user_b_cannot_see_replace_or_remove_user_a_s_health_token(
+    app: FastAPI, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    """P9.2: `/v1/me/apple-health` has no path parameter, so the walk above does not reach it."""
+    alice = await create_user(sessionmaker, "alice@example.com")
+    bob = await create_user(sessionmaker, "bob@example.com")
+    authorization = await new_token(app, alice)
+    lines = [f"weight | 64.2 | kg | {DAY}T07:00:00Z | Scale", f"steps | 8214 | count | {DAY}"]
+    await _ok(await send(app, authorization, *lines))
+    hers = await rows_of(sessionmaker, alice)
+    assert hers.token is not None
+    assert hers.token.last_data_at is not None
+    async with signed_in(app, bob) as as_bob:
+        seen = await _ok(await as_bob.get(MINE))
+        assert (seen["token_set"], seen["token_created_at"], seen["last_data_at"]) == (
+            False,
+            None,
+            None,
+        )
+        his = (await _ok(await as_bob.post(TOKEN), 201))["authorization"]
+        assert (await _ok(await send(app, his, *lines)))["inserted"] == 2  # the same, as his own
+        assert (await as_bob.delete(TOKEN)).status_code == 204
+    assert await rows_of(sessionmaker, alice) == hers
+    assert (await _ok(await send(app, authorization, *lines)))["duplicate"] == 2
 
 
 async def test_the_same_client_ids_and_days_are_independent_per_user(

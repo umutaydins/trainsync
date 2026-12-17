@@ -1,9 +1,9 @@
 """Leaving trainsync (ADR 0037): deletion answers at once, the purge job does the rest.
 
-`delete_account` marks the account deleted, ends every session, unlinks Telegram, stops syncing
-and ends Hevy access (the key is deleted, ADR 0040); `purge_user` (worker) revokes the app at
-Strava while the tokens still exist, then deletes the user row, and with it every row of the user
-(`ON DELETE CASCADE`).
+`delete_account` removes the health token (ADR 0049), marks the account deleted, ends every
+session, unlinks Telegram, stops syncing and ends Hevy access (the key is deleted, ADR 0040);
+`purge_user` (worker) revokes the app at Strava while the tokens still exist, then deletes the user
+row, and with it every row of the user (`ON DELETE CASCADE`).
 """
 
 from datetime import datetime
@@ -14,6 +14,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from trainsync.core.logging import get_logger
+from trainsync.modules.apple_health.repository import HealthTokenRepository
 from trainsync.modules.auth.models import User
 from trainsync.modules.auth.repository import SessionRepository, UserRepository
 from trainsync.modules.chat.models import TelegramChat
@@ -26,6 +27,9 @@ log = get_logger(__name__)
 
 
 async def delete_account(session: AsyncSession, user_id: int, now: datetime) -> None:
+    # First: a phone's request that is being stored holds this row, and is waited for with nothing
+    # held that it needs. From the commit on none comes in.
+    await HealthTokenRepository(session, user_id).remove()
     await UserRepository(session).mark_deleted(user_id, now)
     await SessionRepository(session).revoke_all(user_id, now)
     await session.execute(delete(TelegramChat).where(TelegramChat.user_id == user_id))

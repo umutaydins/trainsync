@@ -35,8 +35,7 @@ class MeasurementSource(StrEnum):
     """Who wrote a sample (ADR 0042). `hevy` (P9.16) ranks below the others in a day's value."""
 
     MANUAL = "manual"  # entered by the user; also every row moved from `body_metrics` (0024)
-    # The Shortcut, by `POST /v1/health/ingest` (P9.2): the route is there and writes nothing yet.
-    APPLE_HEALTH = "apple_health"
+    APPLE_HEALTH = "apple_health"  # the Shortcut, by `POST /v1/health/ingest` (P9.2)
     APPLE_HEALTH_EXPORT = "apple_health_export"  # the export file (P9.3, not built yet)
     CHECKIN = "checkin"  # the check-in's `body_weight_kg`
     HEVY = "hevy"  # Hevy's body measurements, one per kind and date (P9.16)

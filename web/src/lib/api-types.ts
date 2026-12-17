@@ -11732,7 +11732,7 @@ export interface operations {
                     "application/json": components["schemas"]["IngestOut"];
                 };
             };
-            /** @description The body is not JSON, has no text in `samples`, or holds dictionaries there */
+            /** @description The body is not JSON, its `samples` is missing or holds something that is not text, or it holds dictionaries there */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -11741,7 +11741,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description No health token, or not a valid one: none, malformed, unknown, replaced or removed; or a session token or an API key. The same answer for each, before the body is read */
+            /** @description No health token, or not a valid one: none, malformed, unknown, replaced or removed; or a session token or an API key. The same answer for each, before the body is read; a token that is replaced or removed while the request arrives gets it after that */
             401: {
                 headers: {
                     [name: string]: unknown;

@@ -16541,7 +16541,7 @@
                   },
                   "no text": {
                     "value": {
-                      "detail": "There is no text in the field samples. In Get Contents of URL, add one Text field named samples that holds the lines."
+                      "detail": "The field samples is missing or holds something that is not text. In Get Contents of URL, add one Text field named samples that holds the lines."
                     }
                   },
                   "not JSON": {
@@ -16552,7 +16552,7 @@
                 }
               }
             },
-            "description": "The body is not JSON, has no text in `samples`, or holds dictionaries there"
+            "description": "The body is not JSON, its `samples` is missing or holds something that is not text, or it holds dictionaries there"
           },
           "401": {
             "content": {
@@ -16562,7 +16562,7 @@
                 }
               }
             },
-            "description": "No health token, or not a valid one: none, malformed, unknown, replaced or removed; or a session token or an API key. The same answer for each, before the body is read"
+            "description": "No health token, or not a valid one: none, malformed, unknown, replaced or removed; or a session token or an API key. The same answer for each, before the body is read; a token that is replaced or removed while the request arrives gets it after that"
           },
           "413": {
             "content": {

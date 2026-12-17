@@ -1,20 +1,23 @@
-"""`/v1/me/apple-health`: read, make or replace, and remove my health token (P9.2, ADR 0049).
+"""`/v1/me/apple-health`: read, make or replace, and remove my health token (P9.2, ADR 0049)."""
 
-The contracts: each route refuses a caller who is not signed in and answers `501` to the others.
-"""
+from fastapi import APIRouter, Response, status
 
-from fastapi import APIRouter, HTTPException, Response, status
-
+from trainsync.core.deps import ClockDep, SessionmakerDep, SettingsDep
 from trainsync.core.errors import UNAUTHORIZED
+from trainsync.core.logging import get_logger
+from trainsync.core.security import new_token, token_hash
+from trainsync.core.settings import Settings
+from trainsync.modules.apple_health.repository import HealthTokenRepository
 from trainsync.modules.apple_health.schemas import INGEST_PATH, AppleHealthOut, HealthTokenOut
 from trainsync.modules.auth.dependencies import CurrentUser
+
+log = get_logger(__name__)
 
 router = APIRouter(prefix="/v1/me/apple-health", tags=["me"], responses=UNAUTHORIZED)
 
 
-def not_built() -> HTTPException:
-    """Stands in for a route whose part of P9.2 is still to come: no answer of its own."""
-    return HTTPException(status.HTTP_501_NOT_IMPLEMENTED, "not built yet")
+def _url(settings: Settings) -> str:
+    return f"{settings.public_api_base_url}{INGEST_PATH}"
 
 
 @router.get(
@@ -26,8 +29,18 @@ def not_built() -> HTTPException:
     ),
     response_model=AppleHealthOut,
 )
-async def connection(principal: CurrentUser) -> AppleHealthOut:
-    raise not_built()
+async def connection(
+    principal: CurrentUser, sessionmaker: SessionmakerDep, settings: SettingsDep
+) -> AppleHealthOut:
+    async with sessionmaker() as session:
+        token = await HealthTokenRepository(session, principal.user_id).get()
+    return AppleHealthOut(
+        url=_url(settings),
+        token_set=token is not None,
+        token_created_at=token.created_at if token else None,
+        last_request_at=token.last_request_at if token else None,
+        last_data_at=token.last_data_at if token else None,
+    )
 
 
 @router.post(
@@ -54,8 +67,21 @@ async def connection(principal: CurrentUser) -> AppleHealthOut:
         }
     },
 )
-async def create_token(principal: CurrentUser) -> HealthTokenOut:
-    raise not_built()
+async def create_token(
+    principal: CurrentUser,
+    response: Response,
+    sessionmaker: SessionmakerDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> HealthTokenOut:
+    user_id = principal.user_id
+    token = new_token()
+    async with sessionmaker.begin() as session:
+        replaced = await HealthTokenRepository(session, user_id).put(token_hash(token), clock())
+    # The answer holds the token: no cache keeps it.
+    response.headers["Cache-Control"] = "no-store"
+    log.info("health_token_created", user_id=user_id, replaced=replaced)
+    return HealthTokenOut(url=_url(settings), authorization=f"Bearer {token}")
 
 
 @router.delete(
@@ -68,5 +94,9 @@ async def create_token(principal: CurrentUser) -> HealthTokenOut:
     status_code=status.HTTP_204_NO_CONTENT,
     responses={204: {"description": "No health token is set now"}},
 )
-async def remove_token(principal: CurrentUser) -> Response:
-    raise not_built()
+async def remove_token(principal: CurrentUser, sessionmaker: SessionmakerDep) -> Response:
+    user_id = principal.user_id
+    async with sessionmaker.begin() as session:
+        removed = await HealthTokenRepository(session, user_id).remove()
+    log.info("health_token_removed", user_id=user_id, removed=removed)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

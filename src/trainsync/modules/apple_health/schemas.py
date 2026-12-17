@@ -45,8 +45,8 @@ NOT_JSON = (
     "Text field named samples."
 )
 NO_TEXT = (
-    "There is no text in the field samples. In Get Contents of URL, add one Text field named "
-    "samples that holds the lines."
+    "The field samples is missing or holds something that is not text. In Get Contents of URL, "
+    "add one Text field named samples that holds the lines."
 )
 DICTIONARIES = (
     "The field samples holds dictionaries. trainsync reads lines of text, one per sample: "
