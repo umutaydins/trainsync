@@ -87,7 +87,7 @@ SENT_SET_LESS = {
             {
                 "why": facts.WHY_STALLED_REPS,
                 "exercise": "Bench Press",
-                "weight_lifted_kg": 80.0,
+                "last_session_top_weight_kg": 80.0,
                 "sessions": 3,
                 "reps_by_session": [
                     {"sets": 3, "reps": [5, 5, 5]},
@@ -108,7 +108,7 @@ SENT_SET_LESS = {
             {
                 "why": facts.WHY_STALLED_SWAP,
                 "exercise": "Bench Press",
-                "weight_lifted_kg": 80.0,
+                "last_session_top_weight_kg": 80.0,
                 "sessions": 1,
                 "reps_by_session": [{"sets": 1, "reps": [15]}],
             },
@@ -129,7 +129,7 @@ SENT_SET_LESS = {
             {
                 "why": facts.WHY_DELOAD_RPE,
                 "exercise": "Back Squat",
-                "weight_lifted_kg": 100.0,
+                "last_session_top_weight_kg": 100.0,
                 "sessions": 2,
                 "reps_by_session": [{"sets": 2, "reps": [5, 5]}, {"sets": 3, "reps": [4, 4, 4]}],
                 "planned_rep_min": 3,
@@ -151,7 +151,7 @@ SENT_SET_LESS = {
             {
                 "why": facts.WHY_DELOAD_MISSED,
                 "exercise": "Back Squat",
-                "weight_lifted_kg": 100.0,
+                "last_session_top_weight_kg": 100.0,
                 "sessions": 2,
                 "reps_by_session": [{"sets": 2, "reps": [6, 5]}, {"sets": 2, "reps": [5, 5]}],
                 "planned_rep_min": 6,
@@ -175,7 +175,7 @@ SENT_SET_LESS = {
             {
                 "why": facts.WHY_OVERPERFORMANCE,
                 "exercise": "Barbell Row",
-                "weight_lifted_kg": 100.0,
+                "last_session_top_weight_kg": 100.0,
                 "sessions": 2,
                 "reps_by_session": [{"sets": 2, "reps": [12, 12]}, {"sets": 2, "reps": [13, 12]}],
                 "planned_rep_max": 10,
@@ -256,7 +256,7 @@ SENT_SET_LESS = {
                 "why": facts.WHY_DRAFT,
                 "exercise": "Barbell Row",
                 "muscle": "back",
-                "weight_lifted_kg": 62.5,
+                "last_session_top_weight_kg": 62.5,
                 "weekly_sets": {"before": 12, "after": 14, "difference": 2},
             },
             id="a draft",
@@ -443,6 +443,84 @@ def test_the_sentences_bring_few_numbers_of_their_own() -> None:
         "WHY_SHORTER_SESSIONS": {2, 60},
         "WHY_VOLUME_CUT": {4},
     }
+
+
+STALLED = (
+    "In the last sessions with all the planned sets the top weight was the same, and neither the "
+    "best set nor the total reps of the planned sets grew. "
+)
+
+
+@pytest.mark.parametrize(
+    ("sentence", "expected"),
+    [
+        pytest.param(
+            facts.WHY_STALLED_REPS,
+            f"{STALLED}A higher rep range gives a new way forward.",
+            id="a stall with lighter sets behind the top ones, or of a weight with none below it",
+        ),
+        pytest.param(
+            facts.WHY_STALLED_SWAP,
+            f"{STALLED}Another exercise for the same muscle takes its place.",
+            id="a stall with more sets than planned",
+        ),
+        pytest.param(
+            facts.WHY_DELOAD_RPE,
+            "The estimated one-rep max fell over the last two sessions, and the sets that were "
+            "rated in them were very hard on average (RPE). The exercise is made lighter for a "
+            "while, so that recovery catches up.",
+            id="a deload of which one set was rated",
+        ),
+        pytest.param(
+            facts.WHY_SHORTER_SESSIONS,
+            "In each of the last two weeks fewer than 60% of the planned days were trained. The "
+            "days stay, with less to do in them.",
+            id="a day that is as short as a day gets",
+        ),
+        pytest.param(
+            facts.WHY_VOLUME_CUT,
+            "The estimated one-rep max of the main lifts fell within the last four weeks; "
+            "`strength_change_percent` is the median of their changes. The exercises in `changes` "
+            "get one set less, so that recovery catches up.",
+            id="a volume cut while one lift went up and another rule has an exercise",
+        ),
+        pytest.param(
+            facts.WHY_TEMPLATE_SWITCH,
+            "The person set a strength goal for this exercise, and the program was built for "
+            "muscle growth. It becomes a strength program, with the sets, the reps and the rest "
+            "for it.",
+            id="a strength program with an exercise of one's own, which keeps its sets",
+        ),
+        pytest.param(
+            facts.WHY_DRAFT,
+            "The person asked for changes in their own words, which are not known here. An AI "
+            "model drafted this one, and the rules of the app let it stand. With a higher rep "
+            "range the app sets a lower weight where a recent session gives it one.",
+            id="a draft without a recent session",
+        ),
+    ],
+)
+def test_a_sentence_claims_no_more_than_its_rule_checks(sentence: str, expected: str) -> None:
+    """Word for word, as each was read against its rule (P9.9): the case is one that the rule takes
+    and of which the sentence said too much before."""
+    assert sentence == expected
+
+
+def test_the_weight_is_that_of_the_last_session_alone() -> None:
+    """Who follows the app lifts more in the second session: 70 kg, then 72.5 kg. The one weight in
+    the reason must not read as that of both."""
+    overperformance = {
+        "rule": "overperformance",
+        "exercise_id": ROW,
+        "rep_max": 12,
+        "reps": [[14, 14, 14], [15, 14, 14]],
+        "from_kg": 72.5,
+        "to_kg": 77.5,
+    }
+    [reason] = message([overperformance], (0, weight(ROW, 70.0, 77.5)))["reasons"]
+    assert [name for name in reason if name.endswith("_kg")] == ["last_session_top_weight_kg"]
+    assert reason["last_session_top_weight_kg"] == 72.5
+    assert all(set(session) == {"sets", "reps"} for session in reason["reps_by_session"])
 
 
 def test_the_sentence_of_a_volume_cut_names_no_goal() -> None:

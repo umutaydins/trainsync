@@ -22,20 +22,22 @@ log the gym and the food next to it in one place.
 - A mobile-first web app (Next.js 16, installable PWA, Turkish and English, dark and light):
   Today, Workout, Food, Progress and Me tabs, activities, sync status, onboarding and the owner's
   admin ([Web app](#web-app))
-- A Telegram bot that answers `/week`, `/last`, `/stats`, `/status` (and, optionally, plain
-  questions through Claude), and announces each new activity exactly once
+- A Telegram bot that answers `/week`, `/last`, `/stats`, `/progress`, `/status` (and, optionally,
+  plain questions through Claude), announces each new activity exactly once, and brings the proposals
+  of the weekly reviews with buttons to approve or reject them
 - Strength training next to the runs: an exercise library, rule-based program generator,
   double progression with suggested weights, a phone-first workout screen (rest timer, plate
   calculator, installable PWA), progress charts and personal records
-- A weekly review of your active program (Phase 9, in the API only until P9.8 and P9.9): fixed
-  rules, no LLM, propose changes with the numbers behind them, and nothing in the program changes
-  until you approve, except minor changes if you turn that on
+- A weekly review of your active program (Phase 9, in the API and the Telegram chat; the web's inbox
+  comes with P9.8): fixed rules, no LLM, propose changes with the numbers behind them, and nothing in
+  the program changes until you approve, except minor changes if you turn that on
 - An estimate of what you burn, from your food log and your weight, and once a week a question
-  whether your calorie or protein target should move toward your own weight goal (Phase 9, in the
-  API only until P9.8 and P9.9). No target changes without you, and it is no medical advice
+  whether your calorie or protein target should move toward your own weight goal (Phase 9: the estimate
+  in the API only, the question in the Telegram chat too; the web comes with P9.8). No target changes
+  without you, and it is no medical advice
   ([what the limits do not see](#training-and-nutrition-phase-6))
 - Changes to your program in your own words, drafted by Claude and judged by the rules, and an
-  explanation of any proposal (Phase 9, off by default, in the API only until P9.8 and P9.9). It can
+  explanation of any proposal (Phase 9, off by default, in the API only). It can
   change nothing without you ([what is sent, and what is not](#training-and-nutrition-phase-6))
 - Food logging (own foods plus an optional Open Food Facts lookup) with daily and weekly
   summaries and a clearly labelled energy-balance estimate
@@ -318,12 +320,13 @@ Gym training and food logging next to the Strava data (per user since Phase 8), 
   program, and a muscle with too few or too many weekly sets. What they find is one proposal: a
   typed list of changes, each with its reason and the numbers behind it. You approve all of it or
   a selection, which becomes one new version of the program (a revert takes it back), or reject it
-  with a note; one left unanswered expires at the next review. A weight you approved is the next
-  session's weight there, once, before the progression goes on. With `auto_apply_minor` in your
+  with a note; in the Telegram chat you approve or reject a whole one with a button
+  ([Telegram bot](#telegram-bot)). One left unanswered expires at the next review. A weight you approved
+  is the next session's weight there, once, before the progression goes on. With `auto_apply_minor` in your
   settings (off by default) the review applies minor changes without asking: a rest, or a weight
   within 5 % of the working weight
-  ([ADR 0045](docs/decisions/0045-weekly-proposals-from-fixed-rules.md)). In the API only: the
-  web's proposals inbox comes with P9.8, the bot's weekly review with P9.9.
+  ([ADR 0045](docs/decisions/0045-weekly-proposals-from-fixed-rules.md)). In the API and the chat: the
+  web's proposals inbox comes with P9.8.
 - **Calorie and protein targets** (P9.6): `GET /v1/nutrition/tdee` estimates what you burn in a day
   from what you ate on your logged days and the slope of your weight, over windows of two to three
   weeks; where the log or the weights do not suffice, it names what is missing instead of a number.
@@ -336,8 +339,8 @@ Gym training and food logging next to the Strava data (per user since Phase 8), 
   ([ADR 0046](docs/decisions/0046-calorie-targets-with-hard-limits.md)). **These limits hold for the
   estimate, not for you**: food missing from the log makes the target too low, a lasting change in
   activity takes weeks to show, and the app does not know about a pregnancy, an eating disorder or
-  an illness. If one of these is yours, ask a doctor or a dietitian first. In the API only, as
-  above.
+  an illness. If one of these is yours, ask a doctor or a dietitian first; the message in the chat says
+  so above its buttons. The estimate itself is in the API only.
 - **Drafts and explanations by a language model** (P9.7, off unless the owner switches it on): write
   what you want changed in your active program ("Thursday has to be shorter, and more for my back").
   Claude answers with changes to sets, rep ranges, rests or exercises, fixed rules judge each one, and
@@ -350,7 +353,8 @@ Gym training and food logging next to the Strava data (per user since Phase 8), 
   proposal's own reasons beside an explanation**: its numbers are checked, but about half of the wrong
   small counts in made-up texts passed. And write nothing about your health in the request: one that
   speaks of pain or illness is meant to stay here, but the app knows few of those words
-  ([ADR 0047](docs/decisions/0047-llm-drafts-judged-by-the-rules.md)). In the API only, as above.
+  ([ADR 0047](docs/decisions/0047-llm-drafts-judged-by-the-rules.md)). In the API only: no screen and no
+  button in the chat asks for either.
 - **Workout screen** (`/training/workout/<id>`, phone-first): planned sets with last time's
   numbers and the suggested weight (double progression: +2.5 kg, +5 kg for lower body, −10 %
   after two missed sessions), ✓ to log, workout and rest timers that stay right when the screen
@@ -386,6 +390,7 @@ settings ([ADR 0036](docs/decisions/0036-telegram-per-user-and-acting-as.md)).
 | `/week` | this ISO week so far (totals and by sport) vs the whole previous week, with the distance difference |
 | `/last` | the latest activity: distance, time, pace or speed, elevation, average heart rate |
 | `/stats [week\|month\|3m\|6m\|year\|all]` | progress summary (default `week`): endurance, strength, consistency and food, each with the change against the previous period, and a verdict line (praise or roast in savage; calm when the period had sick or injured check-ins; never body weight) |
+| `/progress` | this ISO week up to today, as Monday's digest has the last one: training with the running distance and your program's plan, then, the same in every tone, your trend weight, the calories and up to five of your active goals |
 | `/stats [4w\|12w\|52w] [sport]` | totals and best week for the period, e.g. `/stats 12w run` |
 | `/status` | sync health in one line: last sync, webhooks pending / failed / dead, Strava circuit state, rate-limit usage |
 | `/today` | today's planned program day with suggested weights (or what is logged so far) |
@@ -421,10 +426,21 @@ or eating below the target, and distress (guilt, purging, not eating, self-hate,
 calm reply without swearing ([ADR 0030](docs/decisions/0030-coach-intensity-and-guardrails.md),
 [ADR 0032](docs/decisions/0032-food-roast-profanity-level-and-distress.md)).
 
-**Progress digests**: every Monday (last week) and on the 1st (last month) at `STATS_DIGEST_TIME`
-in your time zone the worker sends the same progress summary as `/stats`, once per period; quiet
-hours hold it, an empty period is not sent, and `stats_digest_enabled` in your settings switches
-it off ([ADR 0038](docs/decisions/0038-progress-stats-aggregation.md)).
+**Progress digests**: at `STATS_DIGEST_TIME` in your time zone the worker sends last week every
+Monday, in the form of `/progress`, and last month on the 1st, in the form of `/stats month`; once per
+period. The plan, the calorie target, the trend weight and the goals are those of the day it is sent.
+Quiet hours hold it, an empty period is not sent, and `stats_digest_enabled` in your settings switches
+it off, together with the proposals below
+([ADR 0038](docs/decisions/0038-progress-stats-aggregation.md),
+[ADR 0048](docs/decisions/0048-proposals-in-the-chat-one-weekly-message.md)).
+
+**Proposals of the weekly reviews** (Phase 9, P9.9): what a review proposes for your program, and what
+it proposes for your calorie and protein targets, each comes as one message on Sunday evening, or on
+Monday once your quiet hours end, and never later: why, what would change, and buttons to approve all
+of it or reject it. Nothing changes until you press one, and a second press only tells you what is true by then. Minor
+changes that a review applied for you are told without those buttons. With a `DASHBOARD_PUBLIC_URL` that
+begins with `https://` there is also a link to the web's inbox, a page that comes with P9.8. In a group
+everybody can press, as everybody can `/log` there.
 
 **Natural-language questions** (optional): with `ANTHROPIC_API_KEY` set, any plain text such as
 "how far did I run in September?" goes to Claude with four tools that map 1:1 to read endpoints
@@ -470,7 +486,7 @@ optional for the API and the worker. The web app's variables (one required,
 | `BOT_API_BASE_URL` | bot | `http://localhost:8000` | The read API the bot calls |
 | `BOT_API_KEY` | bot | first of `SERVICE_API_KEYS` | The key the bot sends; must be a service key to act as linked users |
 | `BOT_METRICS_PORT` | bot | `9101` | Bot `/metrics` port |
-| `DASHBOARD_PUBLIC_URL` | worker | empty | Notifications link to `<url>/activities/<id>`; empty = no link |
+| `DASHBOARD_PUBLIC_URL` | API, bot, worker | empty | The web's public address: new-activity messages link to `<url>/activities/<id>` (empty = no link), a proposal's message to `<url>/proposals`, only with an address that begins with `https://` (the page comes with P9.8); the hint in a chat that is not linked names it, and invite and reset links are built on it |
 | `ANTHROPIC_API_KEY` | bot, API | empty | Enables natural-language questions in the bot; empty = off. The API uses it for drafts and explanations only with `PROPOSALS_LLM_ENABLED` ([below](#configuration-added-for-drafts-by-a-language-model-phase-9)) |
 | `ASSISTANT_MODEL` | bot, API | `claude-sonnet-5-5` | Claude model for questions, drafts and explanations |
 | `ASSISTANT_RATE_LIMIT_PER_HOUR` | bot | `20` | Questions per chat per hour (counted in Redis) |
@@ -484,8 +500,8 @@ optional for the API and the worker. The web app's variables (one required,
 | `COACH_MESSAGES_ENABLED`, `COACH_MESSAGES_FILE` | worker, bot | on with a bot token, `config/messages.local.yaml` | Timed coach messages; your own extra lines (git-ignored, example in `config/`) |
 
 In compose, the `bot` service takes `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_CHAT_IDS`,
-`ANTHROPIC_API_KEY` and `ASSISTANT_MODEL` from your shell or `.env` (the last two go to the `api` service too, since
-P9.7), and the `worker` takes the Telegram variables and
+`ANTHROPIC_API_KEY`, `ASSISTANT_MODEL` and, since P9.9, `ASSISTANT_DAILY_LIMIT` from your shell or
+`.env` (the key and the model go to the `api` service too, since P9.7), and the `worker` takes the Telegram variables and
 `DASHBOARD_PUBLIC_URL`; add any other variable to that service's `environment` in
 `docker-compose.yml`.
 
@@ -541,8 +557,8 @@ P8.10, P8.11 ([ADR 0038](docs/decisions/0038-progress-stats-aggregation.md)). De
 | `STATS_CACHE_MIN_DAYS` | API, worker | `180` | Windows of at least this many days are cached in Redis, keyed by the user's data version |
 | `STATS_CACHE_TTL_S` | API, worker | `86400` | Lifetime of a cached statistics result |
 | `STATS_E1RM_MAX_REPS` | API, worker | `10` | e1RM trend and PRs use working sets of at most this many reps (Epley) |
-| `STATS_DIGEST_ENABLED` | worker | on with a bot token | Monday and 1st-of-month progress digests; `false` = off for everyone; otherwise each user's `stats_digest_enabled` setting (null = on) decides |
-| `STATS_DIGEST_TIME` | worker | `09:00` | Local time of the digests |
+| `STATS_DIGEST_ENABLED` | worker | on with a bot token | Monday and 1st-of-month progress digests and, since P9.9, the messages for the proposals of the weekly reviews; `false` = off for everyone; otherwise each user's `stats_digest_enabled` setting (null = on) decides |
+| `STATS_DIGEST_TIME` | worker | `09:00` | Local time of the digests; a proposal's message does not wait for it |
 
 ## Configuration added for Hevy (Phase 9)
 P9.11 ([ADR 0040](docs/decisions/0040-hevy-per-user-keys-event-sync-and-routine-push.md)).
@@ -686,7 +702,8 @@ curl -s -H 'X-API-Key: dev-key-1' 'http://localhost:8000/v1/stats/heatmap?year=2
 # e1RM records with the value they beat, newest first (default period all)
 curl -s -H 'X-API-Key: dev-key-1' 'http://localhost:8000/v1/stats/prs?period=year&exercise_id=1'
 
-# Body measurements and goals (P9.1, ADR 0042; in the API only, the web shows them from P9.8).
+# Body measurements and goals (P9.1, ADR 0042; the web shows them from P9.8, and the bot's /progress
+# the trend and the goals).
 # One sample, idempotent: 201 the first time, 200 with the same row again
 curl -s -X PUT -H 'X-API-Key: dev-key-1' -H 'Content-Type: application/json' \
   -d '{"kind":"weight","value":78.4,"measured_at":"2026-10-18T07:42:10+03:00"}' \
@@ -712,9 +729,9 @@ curl -s -H 'X-API-Key: dev-key-1' -H 'Content-Type: application/json' \
 # windows, or "insufficient_data" with what is missing
 curl -s -H 'X-API-Key: dev-key-1' http://localhost:8000/v1/nutrition/tdee
 
-# Proposals of the weekly reviews (P9.5, P9.6, ADR 0045, ADR 0046; in the API only, the web's inbox
-# comes with P9.8). What waits, at most one per program and one for the calorie and protein targets:
-# typed changes, each with its reason
+# Proposals of the weekly reviews (P9.5, P9.6, ADR 0045, ADR 0046; in the Telegram chat since P9.9, the
+# web's inbox comes with P9.8). What waits, at most one per program and one for the calorie and protein
+# targets: typed changes, each with its reason
 curl -s -H 'X-API-Key: dev-key-1' 'http://localhost:8000/v1/proposals?status=pending'
 # Approve the changes with index 0 and 2 ({} approves them all): a program's as one new version of
 # it, targets into the nutrition profile
@@ -860,6 +877,7 @@ workflow (manual dispatch) runs the same on a GitHub-hosted runner and uploads t
 | [0045](docs/decisions/0045-weekly-proposals-from-fixed-rules.md) | Weekly proposals from fixed rules: typed changes with their reasons, approved by the user as one program version |
 | [0046](docs/decisions/0046-calorie-targets-with-hard-limits.md) | Calorie and protein targets: an estimate from the food log and the weight, hard limits first, the user approves |
 | [0047](docs/decisions/0047-llm-drafts-judged-by-the-rules.md) | LLM drafts: one request when the user asks, four kinds of change, judged by the rules; body and food data never leave |
+| [0048](docs/decisions/0048-proposals-in-the-chat-one-weekly-message.md) | Proposals in the Telegram chat: one message each, decided by a press; the week stays Monday's message |
 
 ## Status
 - [x] Phase 1 — Foundation, OAuth, Strava client

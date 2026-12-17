@@ -46,6 +46,7 @@ All diagrams are Mermaid, so GitHub renders them inline. They describe the desig
 - [40. State — Hevy connection](#40-state--hevy-connection-p912-adr-0040)
 - [41. Sequence — weekly reviews, a draft, and approval of a proposal](#41-sequence--weekly-reviews-a-draft-and-approval-of-a-proposal-p95-to-p97-adr-0045-to-adr-0047)
 - [42. State — proposal](#42-state--proposal-p95-to-p97-adr-0045-to-adr-0047)
+- [43. Sequence — a proposal in the chat](#43-sequence--a-proposal-in-the-chat-p99-adr-0048)
 
 ---
 
@@ -79,7 +80,7 @@ flowchart LR
             poller["Poller<br/>getUpdates long polling"]
             dispatch["Dispatcher<br/>linked chats · /link /unlink<br/>unknown chat → hint"]
             links["ChatLinks<br/>chat → user cache (BOT_CHAT_CACHE_S)"]
-            cmds["Commands<br/>/week /last /stats /status"]
+            cmds["Commands and features<br/>/week /last /stats /progress /status<br/>a proposal's buttons (P9.9)"]
             assistant["Assistant<br/>Claude tool use (optional)"]
             readapi["ReadApi<br/>httpx → /v1/*<br/>service key + X-Acting-User"]
         end
@@ -103,7 +104,7 @@ flowchart LR
             retry["retry_webhooks<br/>(cron 5 min)"]
             notify["notify_new_activity · notify_hevy_workout (P9.15)"]
             purge["purge_user"]
-            digest["digest_tick<br/>(cron 5 min)"]
+            digest["digest_tick · proposal_tick (P9.9)<br/>(cron 5 min)"]
             notifier["Notifier<br/>TelegramNotifier · NullNotifier"]
             hjobs["hevy_backfill · hevy_sync · hevy_reproject<br/>hevy_sync_templates · hevy_disconnect · hevy_match_activities (P9.15)<br/>hevy_sync_body (P9.16) · hevy_push_routines (P9.17)<br/>schedule_hevy_sync (cron every minute) · schedule_hevy_templates (cron :41)<br/>schedule_hevy_body (cron :23) · schedule_hevy_routines (cron :53)"]
             haccess["HevyAccess<br/>the user's key, active only"]
@@ -201,7 +202,7 @@ flowchart LR
     purge -- "delete the user's rows" --> pg
     notify --> notifier
     notifier -- "sendMessage" --> telegram
-    digest -- "claim, summary SQL" --> pg
+    digest -- "claim, summary SQL, trend, goals, proposals" --> pg
     principal --> props
     props -- "proposals, an approval's program version (P9.5) or targets (P9.6)" --> pg
     review -- "reads training, check-ins, goals, food log, weights · writes proposals, a program's minor changes" --> pg
@@ -450,7 +451,7 @@ erDiagram
     notifications {
         bigint id PK
         bigint user_id FK
-        text kind "new_activity | checkin_* | coach_* | stats_digest_* | hevy_workout"
+        text kind "new_activity | checkin_* | coach_* | stats_digest_* | hevy_workout | proposal (P9.9)"
         bigint object_id "UK with user_id, kind"
         timestamptz sent_at
     }
@@ -511,7 +512,9 @@ estimate is the latest daily weight of `body_measurements` (P9.1), exercise ener
 from `food_logs` and the daily weights at every call: no table holds it.
 
 `notifications.object_id` has no foreign key: a row is the idempotency claim for one message
-(ADR 0012), kept even if the activity is deleted later; only `user_id` is a foreign key.
+(ADR 0012), kept even if the activity is deleted later; only `user_id` is a foreign key. Of a
+`proposal` (P9.9, ADR 0048, migration 0030) it is the proposal's id, and the row stays too when the
+program is deleted with its proposals.
 
 ### Training (Phase 6, per user since Phase 8)
 
@@ -2140,14 +2143,16 @@ sequenceDiagram
 
 ## 33. Sequence — Monday progress digest (P8.11, ADR 0038)
 
-The 1st of the month works the same way with `stats_digest_month` and last month.
+The 1st of the month works the same way with `stats_digest_month` and last month, without the trend
+and the goals. `/progress` makes the same message in the bot for this week up to today, from the routes
+of the API (P9.9, ADR 0048).
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant Cron as worker cron digest_tick (every 5 min)
     participant DB as PostgreSQL
-    participant S as stats service
+    participant S as what the API answers with<br/>(stats, body, goals)
     participant TG as Telegram
 
     Cron->>DB: recipients: users with a linked chat and their settings
@@ -2169,7 +2174,10 @@ sequenceDiagram
                 alt nothing trained, logged or checked in
                     Cron-->>Cron: keep the claim, send nothing
                 else
-                    Cron->>Cron: progress message (user's language, tone, verdict line)
+                    Cron->>S: the trend weight, and the progress of each active goal,<br/>as of today (P9.9)
+                    S->>DB: weights, goals, each goal's series
+                    S-->>Cron: TrendOut, GoalProgressOut
+                    Cron->>Cron: training and the verdict in the user's tone,<br/>then scale, food and goals, the same in every tone
                     Cron->>TG: sendMessage to the linked chat
                     Note over Cron,DB: definite failure → release the claim, next tick retries,<br/>unknown outcome → keep it
                 end
@@ -2524,7 +2532,7 @@ One user's Sunday evening and what they do with it, as flows 7g and 7h of
 active program (the first picture) and of the calorie and protein targets (the second). The third
 picture is a draft, which the user asks for on any day (flow 7i). The rules are
 pure functions over one read; every transaction that writes proposals and a program locks the program
-row first.
+row first. How a review's proposal reaches the user's chat and is decided there: diagram 43.
 
 ```mermaid
 sequenceDiagram
@@ -2726,3 +2734,77 @@ and the next review expires it. A program's is stale once the program has anothe
 targets is stale once a target it replaces, the weight goal or the profile behind its reasons changed,
 once the user could get none any more, and from the eighth day after its Sunday on (flow 7h). A deleted
 program or account takes its proposals with it.
+
+## 43. Sequence — a proposal in the chat (P9.9, ADR 0048)
+
+The reviews of diagram 41 tell nobody: a cron of the worker looks for what they wrote. First the message,
+then a press of its buttons, as flow 7g of [architecture.md](architecture.md) has them.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant W as Worker: cron proposal_tick (every 5 min)
+    participant DB as PostgreSQL
+    participant TG as Telegram
+
+    W->>DB: users with a linked chat and their settings
+    loop each user with the digests on, in their time zone
+        W->>DB: the rules' proposals of today's or yesterday's review,<br/>pending or applied, without a claim
+        loop each that the API would not call stale
+            alt quiet hours
+                W-->>W: hold it until they end
+            else
+                W->>W: the message: why, what changes, the buttons
+                W->>DB: claim (user_id, proposal, its id), COMMIT
+                alt already claimed
+                    W-->>W: send nothing
+                else claimed
+                    W->>TG: sendMessage to the linked chat
+                    Note over W,DB: definite failure → release the claim,<br/>the next tick tries again<br/>unknown outcome → keep it
+                end
+            end
+        end
+    end
+```
+
+Minor changes that the review applied come without the two buttons. From the second day after its
+review on, a proposal is not announced any more.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as User
+    participant TG as Telegram
+    participant B as Bot
+    participant A as API
+    participant DB as PostgreSQL
+
+    U->>TG: presses Approve or Reject
+    TG-->>B: getUpdates: pr:{id}:a or pr:{id}:r
+    B->>A: whose chat is it now?<br/>GET /v1/telegram/chats/{chat_id}
+    alt nobody's
+        B-->>TG: the link hint as a toast
+    else not reached
+        B-->>TG: "API is down", the buttons stay
+    else a user's
+        B->>A: POST /v1/proposals/{id}/approve or reject<br/>as that user
+        A->>DB: decides once (diagram 41)
+        alt 200
+            A-->>B: approved or rejected
+            B-->>TG: the buttons go, "Approved" or "Rejected"
+        else 409 proposal_decided
+            A-->>B: refused
+            B->>A: GET /v1/proposals/{id}
+            A-->>B: approved, rejected or expired
+            B-->>TG: the buttons go, what it is by now
+        else 409 proposal_stale, 422, 400 or 404
+            A-->>B: refused
+            B-->>TG: the buttons go, why nothing changed
+        else not reached, or an error of the API
+            B-->>TG: "API is down", the buttons stay
+        end
+    end
+```
+
+A second tap, an update that Telegram delivers again, and a press after a decision elsewhere end in
+`409 proposal_decided`: nothing changes, and the user hears what is true.

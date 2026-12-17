@@ -1,9 +1,10 @@
 """What the provider is sent for an explanation of a program's proposal, beside the constant
 instructions of `prompt.py` (P9.7, ADR 0047): the fields of these models and nothing else.
 
-For each reason a fixed sentence on what its rule saw, the numbers the rule saw, and the changes
-that follow from it with what was before, what comes after and what lies between. No place, index or
-id is among them: each would be a number that a text may name (`numbers.py`).
+For each reason a fixed sentence on what its rule saw, which claims no more than that rule checks,
+the numbers the rule saw, and the changes that follow from it with what was before, what comes after
+and what lies between. No place, index or id is among them: each would be a number that a text may
+name (`numbers.py`).
 
 What stays here: the names the user gave (a program's, a day's, an exercise's of their own), every
 date, and of a volume cut the trend weight, the goal and its target. Not even the sentence says that
@@ -55,14 +56,15 @@ LANGUAGES: Mapping[BotLang, str] = {"en": "English", "tr": "Turkish"}
 
 # What each rule saw and what it does about it: for the model, which writes the user's text.
 _STALLED = (
-    "In the last sessions with all the planned sets the weight was the same, and neither the best "
-    "set nor the total of the reps grew. "
+    "In the last sessions with all the planned sets the top weight was the same, and neither the "
+    "best set nor the total reps of the planned sets grew. "
 )
-WHY_STALLED_REPS = f"{_STALLED}A higher rep range, with the weight for it, gives a new way forward."
+WHY_STALLED_REPS = f"{_STALLED}A higher rep range gives a new way forward."
 WHY_STALLED_SWAP = f"{_STALLED}Another exercise for the same muscle takes its place."
 WHY_DELOAD_RPE = (
-    "In the last two sessions the estimated one-rep max fell, and the sets were rated very hard "
-    "(RPE). The exercise is made lighter for a while, so that recovery catches up."
+    "The estimated one-rep max fell over the last two sessions, and the sets that were rated in "
+    "them were very hard on average (RPE). The exercise is made lighter for a while, so that "
+    "recovery catches up."
 )
 WHY_DELOAD_MISSED = (
     "In each of the last two sessions a working set stayed under the planned minimum of reps. The "
@@ -79,14 +81,15 @@ _LOW_ADHERENCE = (
     f"In each of the last two weeks fewer than {LOW_SHARE:.0%} of the planned days were trained. "
 )
 WHY_FEWER_DAYS = f"{_LOW_ADHERENCE}The program is made again with one day less a week."
-WHY_SHORTER_SESSIONS = f"{_LOW_ADHERENCE}The days stay, with less in each."
+WHY_SHORTER_SESSIONS = f"{_LOW_ADHERENCE}The days stay, with less to do in them."
 WHY_VOLUME_CUT = (
-    "The estimated one-rep max of the main lifts fell within the last four weeks. Exercises with "
-    "enough sets get one set less, so that recovery catches up."
+    "The estimated one-rep max of the main lifts fell within the last four weeks; "
+    "`strength_change_percent` is the median of their changes. The exercises in `changes` get one "
+    "set less, so that recovery catches up."
 )
 WHY_TEMPLATE_SWITCH = (
     "The person set a strength goal for this exercise, and the program was built for muscle "
-    "growth. The exercises get the sets, the reps and the rest of a strength program."
+    "growth. It becomes a strength program, with the sets, the reps and the rest for it."
 )
 WHY_FEW_SETS = (
     "The planned sets a week for this muscle lie under the least the app plans for a muscle, "
@@ -99,7 +102,7 @@ WHY_MANY_SETS = (
 WHY_DRAFT = (
     "The person asked for changes in their own words, which are not known here. An AI model "
     "drafted this one, and the rules of the app let it stand. With a higher rep range the app sets "
-    "the weight for it."
+    "a lower weight where a recent session gives it one."
 )
 
 Amount = int | SnapshotKg
@@ -143,7 +146,8 @@ class ReasonFacts(BaseModel):
     why: str
     exercise: str | None = None
     muscle: Muscle | None = None
-    weight_lifted_kg: SnapshotKg | None = None
+    # Of the later session alone: the ones before it can have had another.
+    last_session_top_weight_kg: SnapshotKg | None = None
     sessions: int | None = None
     reps_by_session: list[SessionFacts] | None = None
     planned_rep_min: int | None = None
@@ -197,7 +201,7 @@ def _reason(reason: Reason, names: Mapping[int, str], changes: list[ChangeFacts]
             return ReasonFacts(
                 why=WHY_STALLED_REPS if reason.action == "reps" else WHY_STALLED_SWAP,
                 exercise=_name(reason.exercise_id, names),
-                weight_lifted_kg=reason.weight_kg,
+                last_session_top_weight_kg=reason.weight_kg,
                 sessions=len(reason.reps),
                 reps_by_session=_sessions(reason.reps),
                 changes=changes,
@@ -206,7 +210,7 @@ def _reason(reason: Reason, names: Mapping[int, str], changes: list[ChangeFacts]
             return ReasonFacts(
                 why=WHY_DELOAD_RPE if reason.trigger == "rpe" else WHY_DELOAD_MISSED,
                 exercise=_name(reason.exercise_id, names),
-                weight_lifted_kg=reason.from_kg,
+                last_session_top_weight_kg=reason.from_kg,
                 sessions=len(reason.reps),
                 reps_by_session=_sessions(reason.reps),
                 planned_rep_min=reason.rep_min,
@@ -222,7 +226,7 @@ def _reason(reason: Reason, names: Mapping[int, str], changes: list[ChangeFacts]
             return ReasonFacts(
                 why=WHY_OVERPERFORMANCE,
                 exercise=_name(reason.exercise_id, names),
-                weight_lifted_kg=reason.from_kg,
+                last_session_top_weight_kg=reason.from_kg,
                 sessions=len(reason.reps),
                 reps_by_session=_sessions(reason.reps),
                 planned_rep_max=reason.rep_max,
@@ -262,7 +266,7 @@ def _reason(reason: Reason, names: Mapping[int, str], changes: list[ChangeFacts]
                 why=WHY_DRAFT,
                 exercise=_name(reason.exercise_id, names),
                 muscle=reason.muscle,
-                weight_lifted_kg=reason.from_kg,
+                last_session_top_weight_kg=reason.from_kg,
                 weekly_sets=_step(reason.weekly_sets_before, reason.weekly_sets_after),
                 changes=changes,
             )

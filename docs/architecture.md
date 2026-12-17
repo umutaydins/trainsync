@@ -45,10 +45,12 @@ rules judge what it drafts, and what stands is a proposal like any other (ADR 00
   only the three that call nothing at Hevy run: the re-projection, the match and the disconnect.
   Since P9.5 also the weekly review of each user's active program, and since P9.6 one of their
   calorie and protein targets, on their Sunday evening (flows 7g and 7h); neither calls a provider.
+  Since P9.9 it also sends what they propose to the user's chat (flow 7g, "In the chat").
 - **Strava client**: the only place that talks to Strava. Owns auth headers, token refresh,
   retries, rate-limit accounting and the circuit breaker.
 - **Bot process** (`python -m trainsync.entrypoints.bot`, Phase 5): Telegram long polling, deterministic
-  summary commands, training/nutrition commands and the daily check-in (Phase 6). A chat is
+  summary commands, training/nutrition commands, the daily check-in (Phase 6) and the buttons under a
+  proposal (P9.9). A chat is
   linked to an account with `/link CODE`; the bot calls the read API with its service key and
   `X-Acting-User: <linked user>` (ADR 0036), never the database (ADR 0012, ADR 0013). Optional natural-language questions: Claude chooses read-API
   calls through four validated tools, every number comes from the API (ADR 0014). All wording
@@ -154,8 +156,8 @@ flowchart TB
 | `modules/admin/` | owner-only `/v1/admin`: invites, account list, reset links | every module below it |
 | `modules/stats/` | `/v1/stats`: weekly totals and progress statistics (periods, endurance, strength, adherence, consistency, food, body, series, heatmap, PRs), the versioned cache and `user_data_versions` (ADR 0038); goals (P9.1, ADR 0042, flow 7f): the `goals` table, `/v1/goals` (`goal_router.py`, `goals.py`), a goal's series (`goal_series.py`) and its projection (`projection.py`, pure) | every module below it (reads check-ins, nutrition rules, user settings, body measurements) |
 | `modules/proposals/` | proposed program changes (P9.5, ADR 0045, flow 7g) and proposed calorie and protein targets (P9.6, ADR 0046, flow 7h): the `proposals` table (`models.py`), the typed changes and reasons it holds (`changes.py`), `/v1/proposals` (`router.py`, `schemas.py`), an approval and a rejection (`approval.py`), a list of changes applied to a content (`apply.py`, pure, the other direction of `program_diff.py`), what counts as minor (`minor.py`); the weekly review of a program: the run and who is due for it or for the review of the targets (`review.py`), its one read (`inputs.py`), the eight rules (`rules/`, pure), their firings as one list of changes (`build.py`, pure); in `nutrition/` the targets (P9.6): their typed changes and reasons (`changes.py`), the rule with its limits (`targets.py`, pure), its reads (`inputs.py`), when a proposal is stale (`approval.py`, pure) and the weekly run (`review.py`); the `review_program` and `review_nutrition` jobs and the one hourly cron that queues both, `schedule_program_reviews` (`tasks.py`); in `llm/` the language model's part (P9.7, ADR 0047, flow 7i): the two routes and the switch (`router.py`, `schemas.py`, `refusals.py`), a draft from the wish to the stored proposal (`draft.py`), the changes it may ask for (`changes.py`) and the rules that judge them (`bounds.py`, both pure), what is sent (`facts.py`, `explanation_facts.py`) with the constant instructions (`prompt.py`), an explanation and its checks (`explain.py`, `numbers.py`); the fixed text for a target (`nutrition/explanation.py`). A layer of its own between `chat` and `stats`: it reads check-ins, goals, the trend weight, the training and the expenditure estimate, and writes programs through `ProgramRepository.change` and targets through `NutritionRepository.set_targets` | every module below it (training, check-in adherence, nutrition, goals, trend weight, user settings, the user's row; of `coach` the guard rails, the neutral texts and the weekday of a day without one), `integrations/anthropic` |
-| `modules/chat/` | the Telegram conversation over the read API: command features, parsing, formatting, assistant loop (its limit per chat and hour; the one per user and day is `integrations/anthropic/quota.py` since P9.7), chat links (`telegram_chats`), `/v1/me/telegram` and the service-key-only `/v1/telegram/chats` | every module below it |
-| `modules/notifications/` | worker senders: new activity, the Hevy workout summary (`hevy_summary.py`, P9.15), check-in, coach, progress digests, stack alerts | everything below it |
+| `modules/chat/` | the Telegram conversation over the read API: command features, parsing, formatting, assistant loop (its limit per chat and hour; the one per user and day is `integrations/anthropic/quota.py` since P9.7), chat links (`telegram_chats`), `/v1/me/telegram` and the service-key-only `/v1/telegram/chats`; since P9.9 (ADR 0048) a proposal as a message (`proposal_messages.py`, pure) and the presses of its buttons (`proposals.py`), and the week as a message (`weekly.py`), for `/progress` here and for the worker's digest | every module below it |
+| `modules/notifications/` | worker senders: new activity, the Hevy workout summary (`hevy_summary.py`, P9.15), check-in, coach, progress digests, the proposals of the weekly reviews (`proposals.py`, P9.9), stack alerts | everything below it |
 | `entrypoints/` | `api/app.py`, `worker/settings.py`, `bot/main.py`, `demo/`, `cli/` (owner tools: `invite`, `owner`) | everything |
 | `ops/` | backup CLI, retention, alert delivery | standard library only |
 
@@ -250,7 +252,7 @@ Accounts (Phase 8, ADR 0034, ADR 0036):
 | `sessions` | `id`, `user_id`, `token_hash` (SHA-256, unique), `user_agent`, `created_at`, `last_seen_at`, `expires_at`, `revoked_at` | expiry slides by `SESSION_TTL_DAYS` on use, capped at `SESSION_MAX_AGE_DAYS` from `created_at` |
 | `invites` | `id`, `code_hash` (unique), `note`, `created_by`, `created_at`, `expires_at`, `used_at`, `used_by`, `revoked_at` | single use, `INVITE_TTL_DAYS` |
 | `password_resets` | `id`, `user_id`, `token_hash` (unique), `created_at`, `expires_at`, `used_at` | owner-generated links, `RESET_TTL_MINUTES` |
-| `user_settings` | `user_id` (PK), `tone`, `intensity`, `profanity`, `lang`, `checkin_enabled`, `checkin_time`, `checkin_reminder_minutes`, `quiet_hours`, `workout_reminder_time`, `sugar_limit_g`, `country`, `stats_digest_enabled`, `auto_apply_minor` (migration 0028, P9.5), `updated_at` | NULL = the environment default (`BOT_TONE`, `CHECKIN_TIME`, `STATS_DIGEST_ENABLED`, `AUTO_APPLY_MINOR`, …); `country` picks the emergency number; `auto_apply_minor` lets the weekly review of the program apply minor changes without asking (flow 7g), never a calorie or protein target (flow 7h) and never a draft (flow 7i); replaces `chat_settings` |
+| `user_settings` | `user_id` (PK), `tone`, `intensity`, `profanity`, `lang`, `checkin_enabled`, `checkin_time`, `checkin_reminder_minutes`, `quiet_hours`, `workout_reminder_time`, `sugar_limit_g`, `country`, `stats_digest_enabled`, `auto_apply_minor` (migration 0028, P9.5), `updated_at` | NULL = the environment default (`BOT_TONE`, `CHECKIN_TIME`, `STATS_DIGEST_ENABLED`, `AUTO_APPLY_MINOR`, …); `country` picks the emergency number; `auto_apply_minor` lets the weekly review of the program apply minor changes without asking (flow 7g), never a calorie or protein target (flow 7h) and never a draft (flow 7i); `stats_digest_enabled` covers the digests and, since P9.9, the messages for the proposals of the weekly reviews (flows 7e and 7g, ADR 0048); replaces `chat_settings` |
 | `user_data_versions` | `user_id` (PK, FK cascade), `version` (bigint) | one row per user, created by a trigger on `users`; bumped by the `bump_user_data_version` row trigger on every table in `stats/models.py` `VERSIONED_TABLES` (activities, training, food, check-ins: migration 0018; body measurements and goals: migration 0024); the statistics cache key (ADR 0038) |
 | `telegram_chats` | `chat_id` (PK), `user_id` (unique), `linked_at` | one chat per user; `/link CODE` writes it, the code itself lives in Redis |
 
@@ -263,7 +265,7 @@ Strava and sync:
 | `activities` | `id`, `user_id`, `strava_activity_id` (unique), `athlete_id`, `name`, `sport_type`, `start_date` (timestamptz), `distance_m`, `moving_time_s`, `elapsed_time_s`, `elevation_gain_m`, `average_heartrate` (nullable), `raw` (jsonb), `deleted_at` (nullable), `synced_at` | upsert on `strava_activity_id`; soft delete |
 | `sync_runs` | `id`, `user_id`, `athlete_id`, `kind` (backfill / incremental), `status`, `cursor` (jsonb), `pages`, `upserted`, `error`, `started_at`, `updated_at`, `finished_at` | `cursor` makes backfill resumable; `updated_at` is a per-page heartbeat |
 | `webhook_events` | `id`, `dedup_key` (unique), `payload` (jsonb), `source` (`strava` by default / `hevy`; migration 0023), `status`, `attempts`, `received_at`, `last_attempt_at`, `processed_at` | Strava: dedup on (subscription_id, object_type, object_id, aspect_type, event_time). Hevy (`POST /webhooks/hevy`, P9.15): dedup on (user, Hevy workout id), payload `{"user_id", "workout_id"}`, written by the Hevy intake's own insert |
-| `notifications` | `id`, `user_id`, `kind` (`new_activity`, `checkin_prompt`, `checkin_reminder`, `coach_*`, `stats_digest_week`, `stats_digest_month`, `hevy_workout` since migration 0023), `object_id`, `sent_at`; unique (`user_id`, `kind`, `object_id`) | claimed before sending, released on a failed send (ADR 0012); check-in kinds use the local date `yyyymmdd` as `object_id` (ADR 0020), digests the first day of the period, the Hevy workout summary (P9.15) the `workouts.id` of the Hevy workout |
+| `notifications` | `id`, `user_id`, `kind` (`new_activity`, `checkin_prompt`, `checkin_reminder`, `coach_*`, `stats_digest_week`, `stats_digest_month`, `hevy_workout` since migration 0023, `proposal` since migration 0030), `object_id`, `sent_at`; unique (`user_id`, `kind`, `object_id`) | claimed before sending, released on a failed send (ADR 0012); check-in kinds use the local date `yyyymmdd` as `object_id` (ADR 0020), digests the first day of the period, the Hevy workout summary (P9.15) the `workouts.id` of the Hevy workout, a proposal's message (P9.9) the `proposals.id` |
 
 Indexes: `activities (athlete_id, start_date desc)`, `activities (athlete_id, sport_type, start_date)`,
 `activities (user_id, start_date desc)`, `webhook_events (status, received_at)`.
@@ -1132,7 +1134,8 @@ RPE 1–10 in 0.5 steps) and JSON numbers in responses.
     0026 is reversible: its downgrade drops the versions and the workouts' links to them, and
     every other row stays.
   - **Not built yet.** No screen shows the versions, a diff or a revert: the web's program
-    timeline and diff view come with P9.8, the bot's approvals with P9.9. Since P9.18 the web's
+    timeline and diff view come with P9.8. In the chat a user approves a weekly proposal since P9.9,
+    which writes a version (flow 7g). Since P9.18 the web's
     program editor keeps each day's weekday and start time when it saves (A11 of
     `docs/log/P9.4-brief.md`; ADR 0043, "Consequences", names the fault), so a save no longer
     writes `day_rescheduled` entries for days whose schedule the user left alone.
@@ -1192,7 +1195,8 @@ RPE 1–10 in 0.5 steps) and JSON numbers in responses.
 
 ### 7c. Bot: training and nutrition commands (Phase 6, P6.8)
 The bot stays an API client (read and write, its service key acting as the linked user). Commands live in `Feature` groups
-(`modules/chat/training.py`, `modules/chat/nutrition.py`, `modules/chat/checkin.py`) that the dispatcher asks in turn:
+(`modules/chat/training.py`, `modules/chat/nutrition.py`, `modules/chat/checkin/`, since P9.9 also
+`modules/chat/proposals.py`, which has buttons and no command: flow 7g) that the dispatcher asks in turn:
 - `/today` (next program day with suggested weights), `/plates 102.5`, `/log bench 80x5x3`
   (also `80x5,5,4` and `bw x12x3`, one parser in `modules/chat/parsing.py` shared with the check-in),
   `/done` (finish, summary with volume and records), `/eat <food> <grams>`, `/kcal`, `/weight 78.4`.
@@ -1207,8 +1211,17 @@ The bot stays an API client (read and write, its service key acting as the linke
   `GET /exercises?q=` matched on slug/name, exact before prefix. Food names match stored foods
   (favourites first), falling back to the Open Food Facts lookup. More than one candidate → a
   numbered list; the choice waits in Redis (`bot:pending:{chat}`, 15 min) and a number answers it.
+- **A button** acts as whoever the chat is linked to when it is pressed (P9.9, ADR 0048). The bot keeps
+  whose chat it is for `BOT_CHAT_CACHE_S`; before every press, a check-in's too, it asks the API anew,
+  since the button can be older than the link. In a chat that is linked to nobody a press gets the link
+  hint as its toast and does nothing. When the API cannot say whose chat it is, the press gets the "API
+  is down" line and its buttons stay. Answering the press and taking its buttons off are two calls to
+  Telegram, and one that fails leaves the other (`info` lines `bot_button_ack_failed` and
+  `bot_buttons_not_removed`); a toast that was all there was to say comes as a message then. In a group
+  everybody who can press acts for the linked user, as everybody who can write there can with `/log`.
 - **Wording**: training texts come from the tone packs; food, scale, sleep and energy texts come
-  from a tone-free layer (`messages/neutral.py`, `NeutralKey`), identical in every `BOT_TONE`.
+  from a tone-free layer (`coach/packs/neutral.py`, `NeutralKey`), identical in every `BOT_TONE`.
+  So do the reasons and the changes of a proposal, also of one for the program (P9.9).
 
 ### 7d. Daily check-in (Phase 6, P6.9, ADR 0020)
 - **API** (`/v1/checkins`, signed in, local days): `GET ?from=&to=` (default 12 weeks),
@@ -1224,7 +1237,7 @@ The bot stays an API client (read and write, its service key acting as the linke
   (`user_id`, `checkin_prompt` / `checkin_reminder`, object id `yyyymmdd`), so restarts and
   overlapping ticks never send twice. Off without a bot token, for users without a linked chat,
   or with check-ins disabled (`CHECKIN_ENABLED=false`, or the user's setting).
-- **Conversation** (`modules/chat/checkin.py`, state diagram 17): a state machine in Redis
+- **Conversation** (`modules/chat/checkin/`, state diagram 17): a state machine in Redis
   (`checkin:{chat}:{yyyymmdd}`, 6 h TTL). Status buttons → planned exercises one by one (As
   planned = planned sets × bottom of the rep range at the suggested weight, ±2.5 kg, Skip, or
   typed sets) or free `/log` lines without a program → reason (skipped) → scale, sleep, energy
@@ -1282,14 +1295,42 @@ The bot stays an API client (read and write, its service key acting as the linke
   `/v1/stats/summary` as the linked user and answers with the main numbers and their changes, then
   a verdict from the mean change of moving time, tonnage and active days: praise or a roast
   (savage categories `progress_up` / `progress_down`, `coach/savage_progress.py`), a calm recovery
-  line when the period had sick / injured check-ins. Body weight is never in it. The older
-  `/stats [4w|12w|52w] [sport]` keeps its totals and best week.
+  line when the period had sick / injured check-ins. Body weight is never in it. Beside the average of
+  the calories stands the target of today ("target now"), because the profile keeps no earlier one. The
+  older `/stats [4w|12w|52w] [sport]` keeps its totals and best week. `/progress` (P9.9) is the week's
+  message below, for this ISO week up to today.
+- **The week's message** (`modules/chat/weekly.py`, P9.9, ADR 0048) is one function for Monday's digest
+  and for `/progress`, over the answers of the API: the worker calls the functions behind the
+  routes (`summary_of`, `trend_of`, `progress_of`), the bot the routes, one call for each active goal.
+  - *Training first*: activities, the running distance, workouts, the plan, records, active days, then
+    the verdict as in `/stats`. Below it, under the heading "Scale, food and goals" and the same in
+    every tone, so that no line in the coach's voice stands beside the body: the trend weight with its
+    change over 7 days, the average of the calories, and up to five active goals with the number of
+    those left.
+  - *As of the day it is made*, also under last week's title: the trend, the goals, the calorie target
+    and the plan. An approval on Sunday evening changes the last two, so their lines say "target now"
+    and "by your program as it is now". The plan of a week that still runs counts up to today and says
+    so. It counts as `strength.adherence` of the summary does: a day trained twice is two sessions.
+  - *Left out*: running without a run, or where every activity is one; the plan without an active
+    program or with nothing planned; the trend without a weight in the last 7 days; a goal without a
+    current value, or whose series holds no point of its window (flow 7f).
+  - *A goal* shows its current value, its target and the share of the way as a whole number, rounded down,
+    at most 99 until the API's `status` is `achieved`. One for a lift, the volume or the running whose
+    target lies below its start has no share and is never "reached", although the API takes it for a way
+    down. One that cannot be worked out is left out, and the message goes out without it (an `error`
+    line `digest_goal_failed` in the worker, a `warning` `bot_goal_failed` in the bot).
+  - With a sick or injured check-in in the week no tone puts an opener above it.
 - **Digests** (`modules/notifications/digest.py`): worker cron every 5 minutes; on Monday from
-  `STATS_DIGEST_TIME` in the user's zone it owes last week's summary, on the 1st last month's.
+  `STATS_DIGEST_TIME` in the user's zone it owes last week's message (above), on the 1st last month's
+  summary, in the form of `/stats month`: without the plan, the trend and the goals.
   Quiet hours hold it until they end (same local day); each digest is claimed once in
   `notifications` (`stats_digest_week` / `stats_digest_month`, object id = first day of the
-  period) before it is built; an empty period is claimed and not sent. Off without a bot token,
-  with `STATS_DIGEST_ENABLED=false`, or with the user's `stats_digest_enabled=false`.
+  period) before it is built; an empty period is claimed and not sent, also one with weights alone:
+  nobody is written to about the scale alone. Off without a bot token,
+  with `STATS_DIGEST_ENABLED=false`, or with the user's `stats_digest_enabled=false`; the two also
+  switch off the messages for proposals (flow 7g, "In the chat").
+- The trend weight and the goals go through Telegram, whose servers can read a bot's messages. The
+  privacy page does not say so yet (P9.8).
 
 ### 7f. Body measurements, trend weight and goals (Phase 9, P9.1, ADR 0042)
 - **Measurements** (`/v1/body`, signed in, per user, `modules/body`): `PUT /measurements` stores
@@ -1336,8 +1377,11 @@ The bot stays an API client (read and write, its service key acting as the linke
   group in km per ISO week of the 8 complete weeks before this one, a week without data counting
   0, from the activities `/v1/stats` counts. A least-squares line through the points gives
   `rate_per_week`, `projected_value` (carried from the day of the current value to `target_date`)
-  and `projected_date`; `on_track` says whether the projected value reaches the target. `start`
-  is the series' value as of the local day of the goal's `created_at`, computed, never stored.
+  and `projected_date`, which is null where the line reaches the target only after 9999-12-31, the last
+  day a date can name: rounding can leave the line of a value that does not move a slope that is not
+  quite 0 (P9.9; before, the route answered 500). `on_track` says whether the projected value reaches
+  the target. `start` is the series' value as of the local day of the goal's `created_at`, computed,
+  never stored.
   `status` is `achieved` once the current value reached the target, `insufficient_data` without a
   current value or with fewer than 2 points that hold data (the rate, the projected numbers and
   `on_track` are then null), else `ok`. Values are rounded only in the answer (0.01, the progress
@@ -1347,10 +1391,12 @@ The bot stays an API client (read and write, its service key acting as the linke
   with the user (ADR 0037). The Hevy disconnect deletes the user's `hevy` measurements and no
   other row (flow 1b, step 4). Both are in `VERSIONED_TABLES`, so a write invalidates the
   statistics cache (flow 7e).
-- **Not built yet**: no screen shows `/v1/body` or `/v1/goals` (the web's progress hub is P9.8,
-  the bot's weekly review P9.9); the web and the bot read their weights through
-  `/v1/training/body-metrics`, the nutrition answers and the statistics, as before; a Hevy weight
-  shows there on a day without another weight. Apple Health samples come with P9.2 and P9.3,
+- **In the chat** (P9.9): `/progress` and Monday's digest show the trend weight and the active goals
+  (flow 7e, "The week's message"). No command sets or changes a goal.
+- **Not built yet**: no screen shows `/v1/body` or `/v1/goals` (the web's progress hub is P9.8). The web
+  reads its weights through `/v1/training/body-metrics`, the nutrition answers and the statistics, as
+  before, and `/weight` in the chat writes through the first; a Hevy weight shows there on a day
+  without another weight. Apple Health samples come with P9.2 and P9.3,
   measurements and goals in the demo seed with P9.10. Hevy's arrive since P9.16 (flow 1f).
 
 ### 7g. Adaptive training engine and proposals (Phase 9, P9.5, ADR 0045)
@@ -1423,7 +1469,7 @@ also serve the drafts a user asks a language model for (flow 7i).
 
   | Rule | Fires when | Proposes | Held back by |
   |---|---|---|---|
-  | `low_adherence` | fewer than 60 % of the planned days trained in each of the two ISO weeks that end on the Sunday; a workout makes a day without a check-in a trained one, and so does the benefit of the doubt for this Sunday, for a user who trained on an earlier Sunday of the 28 days (the review runs before the default check-in time) | the program made again by the generator with one day less, from what the program shows (its equipment, its longest day, its goal): the name and the weeks stay, and so does the start weight of an exercise that stays, the days lose their weekday and start time; where the generator has no template for that many days, the same days about 15 minutes shorter | a week without any check-in; a program that did not exist when the two weeks began, or whose number of days has changed since; having fired in the last three reviews |
+  | `low_adherence` | fewer than 60 % of the planned days trained in each of the two ISO weeks that end on the Sunday; a workout makes a day without a check-in a trained one, and so does the benefit of the doubt for this Sunday, for a user who trained on an earlier Sunday of the 28 days (the review runs before the default check-in time) | the program made again by the generator with one day less, from what the program shows (its equipment, its longest day, its goal): the name and the weeks stay, and so does the start weight of an exercise that stays, the days lose their weekday and start time; where the generator has no template for that many days, the same days about 15 minutes shorter, but none under 20 | a week without any check-in; a program that did not exist when the two weeks began, or whose number of days has changed since; having fired in the last three reviews |
   | `template_switch` | an active `e1rm` goal on a `hypertrophy` program | the goal `strength` and the generator's strength dose for each exercise's role; an exercise without a movement pattern keeps its dose | having fired in the last three reviews |
   | `deload_end` | a deload of the last three reviews was applied, the place was trained since, and its sets are still as the deload left them | the set back | the user approved or rejected that end before |
   | `deload` | the last two sessions: the e1RM fell at an average RPE of 9 or more, or both had a working set below the minimum of reps | the progression's own deload weight (−10 %, rounded down to 1.25 kg) and one set less | nothing: after a no it comes back while the last two sessions still say so |
@@ -1472,9 +1518,46 @@ also serve the drafts a user asks a language model for (flow 7i).
 - **Isolation, export, deletion**: `proposals` carries `user_id` with `ON DELETE CASCADE`; every
   statement is scoped to the user, and another user's proposal answers `404` like a missing one.
   `GET /v1/me/export` holds the rows, the note included; they go with the program or the account.
-- **Not built yet**: no screen and no bot command shows a proposal of either kind (the web's inbox
-  with its diff view and the switch for `auto_apply_minor` are P9.8, the bot's weekly review with
-  its buttons is P9.9), and the demo seeds none and its worker runs no review (P9.10).
+- **In the chat** (P9.9, ADR 0048; diagram 43). The reviews tell nobody; the worker looks for what they
+  wrote, so nothing about a message can hold up or lose a review.
+  1. *The tick* (`proposal_tick` in `modules/notifications/proposals.py`, every five minutes) takes every
+     user with a linked chat and the digests on (`stats_digest_enabled`, and `STATS_DIGEST_ENABLED` for
+     the deployment). It announces the rules' proposals of a review of today or yesterday, in the user's
+     zone, that are pending or were applied by themselves: for the targets, or for the program that is
+     active now. Not a draft, whose user asked for it a moment ago, and not one that the API calls
+     `stale`. Quiet hours hold a message until they end, and after the day that follows the review none
+     goes out any more. What was decided, has expired or became stale before its message is never sent,
+     and nothing is claimed for it.
+  2. *Once*: the text is made from what `GET /v1/proposals/{id}` would answer (`answers`), then the
+     proposal is claimed in `notifications` (kind `proposal`) and committed, then sent. As in flow 6b a
+     definite failure releases the claim and an unknown outcome keeps it; the next tick is the retry. A
+     worker that dies between the claim and the send loses the message, and the proposal still waits in
+     the API. An error in one message (`proposal_message_failed`) holds back no other, also not the same
+     user's. Lines `proposal_sent`, `proposal_send_failed` and `proposal_delivery_unknown`: ids, the kind
+     and the error.
+  3. *The message* (`modules/chat/proposal_messages.py`, pure): a program's proposal has one sentence per
+     rule and under it a line for each place, with what changes there and, in brackets, what the rule saw;
+     at most 16 lines, the sentences among them, then how many changes are left. The weight before a
+     change is the one last lifted, where the reason holds it. A sentence claims what its rule checks and
+     no more; a `goal_volume_cut` names the goal for the scale without its weights. A proposal of targets
+     has the numbers, the fixed text of flow 7i and the sentences on what a target does not know about its
+     user (flow 7h). Only a program's title, its last line and the answer to a decision on it follow the
+     tone, and no tone puts an opener above targets, a `low_adherence` or a `goal_volume_cut`: two weeks
+     of few sessions can be two weeks of illness.
+  4. *The buttons*: one that approves the whole proposal and one that rejects it, while it is pending; a
+     part of it can be approved only through the API. A third is a link to `/proposals` of the web, only
+     where `DASHBOARD_PUBLIC_URL` begins with `https://`; that page comes with P9.8.
+  5. *A press* (`modules/chat/proposals.py`; `pr:{id}:a` or `pr:{id}:r`, which names no user) calls
+     `approve` or `reject` as the user the chat is linked to at that moment (flow 7c). The bot decides
+     nothing. Whatever the API answers, the user hears what is true by now and the buttons go: a decision;
+     after `409 proposal_decided` what became of the proposal, which the bot reads then, as a toast where
+     it is what was pressed; after `409 proposal_stale`, `422`, `400` and `404` why nothing was
+     changed. Only when the API is not reached or fails itself do the buttons stay; a second press is safe,
+     since the first may have gone through. Line `bot_proposal` (`user_id`, `proposal_id`, `outcome`:
+     `approved`, `rejected`, `decided`, `stale`, `no_fit` or `gone`).
+- **Not built yet**: no screen shows a proposal of either kind (the web's inbox with its diff view and
+  the switch for `auto_apply_minor` are P9.8), and the demo seeds none and its worker runs no review
+  (P9.10).
 
 ### 7h. Expenditure estimate and calorie targets (Phase 9, P9.6, ADR 0046)
 For a user who logs food and weight the API estimates what they really burn. Once a week it may
@@ -1562,8 +1645,11 @@ part, also not in the explanation of such a proposal, which is a fixed text (flo
   lower target outlives the estimate: who stops weighing or logging, or ends the goal, gets no
   further proposal, so the target for a loss stays as it is, also past the goal. And the app does not
   know about a pregnancy, breastfeeding, an eating disorder, a kidney disease or another illness: the
-  one guard is that nothing is proposed without a weight goal the user set. The texts that tell a
-  user so come with the first client that shows a proposal (P9.8, P9.9).
+  one guard is that nothing is proposed without a weight goal the user set. The message in the chat says
+  so before its buttons (P9.9): that a target stays as it is when its user stops or ends the goal, that
+  the estimate needs about four weeks to follow a change, and who talks to a doctor or a dietitian first
+  (`target.stays`, `target.lag`, `target.health.*` in `coach/packs/neutral.py`, the same in every tone).
+  The web shows the same texts with P9.8.
 - **What a proposal holds** (`changes.py`): `kcal_target_changed` and `protein_target_changed`, each
   with `before` (null: no target was set) and `after`, and each with a reason of its own,
   `energy_target` or `protein_target`, whose numbers give the target again: the goal, the weights, the
@@ -1600,9 +1686,11 @@ part, also not in the explanation of such a proposal, which is a fixed text (flo
   takes the proposal's row alone, and no approval and no review locks both a program and a profile.
 - **Isolation, export, deletion**: as in flow 7g. The estimate has no path parameter and reads the
   caller's rows alone.
-- **Not built yet**: no screen and no bot command shows the estimate or a proposal of targets, and
-  none has the texts on what the limits do not hold (the web is P9.8, the bot P9.9). An approved
-  target shows where a typed one does: the Food page, the profile, the statistics and `/kcal`.
+- **In the chat** (P9.9): a proposal of targets comes as a message of its own with its buttons, as flow 7g
+  has it.
+- **Not built yet**: no screen shows the estimate or a proposal of targets (P9.8), and no bot command the
+  estimate. An approved target shows where a typed one does: the Food page, the profile, the statistics,
+  `/kcal`, `/stats`, `/progress` and the digests.
 
 ### 7i. Drafts and explanations by a language model (Phase 9, P9.7, ADR 0047)
 A user can ask a language model for changes to their active program, in their own words, and for a
@@ -1663,7 +1751,8 @@ and 42.
     none, that no day plans. An exercise of the user's own is neither offered nor swapped out.
 
   Raises and cuts of a muscle are added up apart, so a part of the draft that the user approves stays
-  inside the bounds too. The 2 sets and the 8 places come from a simulation, not from a source
+  inside the bounds too. All bounds hold as of the day the draft is asked for; an approval on a later day
+  does not judge them again (ADR 0047). The 2 sets and the 8 places come from a simulation, not from a source
   (ADR 0047). What does not stand is named in `left_out` of the answer, with one of fifteen codes
   (`LeftOutCode`, `llm/schemas.py`), and counted in the line; it is stored nowhere.
 - **A draft beside the weekly review** (flow 7g). Its `review_date` is the local day it was asked for:
@@ -1679,7 +1768,10 @@ and 42.
     What leaves (`explanation_facts.py`): for each reason a fixed sentence on what its rule saw, the
     numbers it saw and those that can be counted from them (the sessions, the sets in each, the days a
     week after); and the first 20 changes with the value before, the value after and, of a number, the
-    difference (of a rename, a schedule, an order or a whole day only that there is one).
+    difference (of a rename, a schedule, an order or a whole day only that there is one). A sentence
+    claims what its rule checks and no more. The one weight beside the reps of several sessions is named
+    as the top weight of the last of them (`last_session_top_weight_kg`): the sessions before can have had
+    another, and a reason does not hold it.
     The weight before a change is the one last lifted, where the reason holds it, and not the start
     weight the program stores, which can be months old. No place, index, id or date is among them, no name the
     user gave, and of a `goal_volume_cut` neither the trend weight nor that there is such a goal.
@@ -1699,7 +1791,7 @@ and 42.
     number was moved by a plausible step, 9 % of the wrong weights passed and 52 % of the wrong small
     counts (sets, reps, sessions off by 1 or 2), because a small number nearly always stands somewhere
     in the request; 3 of the 71 were refused as they were. So a client shows the proposal's own reasons
-    beside the text, never the text alone (P9.8, P9.9).
+    beside the text, never the text alone.
   - *Most words on one's health.* Of 20 made-up sentences the lists knew 3; "I am pregnant" or "I have a
     heart condition" would be sent, and a draft made. Of 28 plain wishes they refused 2, both with "pull
     back". Better lists are proposed (M6, `docs/tasks/M6-words-for-pain-and-illness.md`).
@@ -1720,9 +1812,9 @@ and 42.
   call writes none: that a wish spoke of pain is about the person.
 - **Isolation, export, deletion**: as in flow 7g; a draft is a row of `proposals`. What Anthropic
   receives it keeps for up to 30 days, longer when it flags it (ADR 0047).
-- **Not built yet**: no screen and no bot command asks for a draft or shows an explanation (the web is
-  P9.8, the bot P9.9), and the privacy page does not say yet what is sent (P9.8). The feature stays off
-  until it does (`docs/operations.md`, "Drafts and explanations by a language model").
+- **Not built yet**: no screen, no bot command and no button in the chat asks for a draft or shows an
+  explanation (the web's are P9.8), and the privacy page does not say yet what is sent (P9.8). The
+  feature stays off until it does (`docs/operations.md`, "Drafts and explanations by a language model").
 
 ### 8. Operations
 - `GET /health/live` (process up), `GET /health/ready` (DB + Redis reachable).
@@ -1808,7 +1900,14 @@ and 42.
 | A proposal approved or rejected twice: a second tap, two approvals at once (P9.5, P9.6) | the second reads the status under the row locks and answers `409 proposal_decided`; one version is written, or the targets once | no fault test; integration: `test_a_proposal_is_decided_once` and `test_two_approvals_at_once_apply_once` in [`tests/integration/modules/proposals/test_proposals_api.py`](../tests/integration/modules/proposals/test_proposals_api.py); for targets `test_a_proposal_is_decided_once` in [`tests/integration/modules/proposals/test_nutrition_proposals.py`](../tests/integration/modules/proposals/test_nutrition_proposals.py) and `test_an_approval_of_targets_beside_another_decision_writes_nothing` in [`tests/integration/modules/proposals/test_proposal_locks.py`](../tests/integration/modules/proposals/test_proposal_locks.py) |
 | A food log with gaps, or one that cannot be true (P9.6) | a day whose entries stay below 80 % of the BMR is left out of the mean; with fewer than 80 % of the days logged, or with too few weights, there is no estimate, and the gap is named; nor is there one outside 1.2 to 2.5 times the BMR. Without an estimate, or with fewer than five logged days in the last seven, nothing is proposed. One mistyped weight hardly moves the slope. **Not caught**: a log that leaves out about a quarter of the food every day looks like a true one, and the estimate and the target are then too low until about four weeks after it became complete (flow 7h, "What the limits do not hold") | no fault test; unit: [`tests/unit/modules/nutrition/test_expenditure.py`](../tests/unit/modules/nutrition/test_expenditure.py); integration: `test_what_is_missing_is_named_and_nothing_is_guessed` in [`tests/integration/modules/nutrition/test_tdee.py`](../tests/integration/modules/nutrition/test_tdee.py), `test_a_user_who_gets_no_proposal` in [`tests/integration/modules/proposals/test_nutrition_review.py`](../tests/integration/modules/proposals/test_nutrition_review.py) |
 | The language model is slow, not reached, refuses, is cut off or answers what cannot be read (P9.7) | the call ends after 25 seconds, a second try by the SDK included, and the route answers `503` with `llm_timeout`, `llm_unavailable` or `llm_no_answer`. Nothing is written and no database connection was held; the call counts in the day's limit. The line of the call has the outcome, and a timeout or a provider that fails also a `warning` `llm_unavailable`, without the error's text. The weekly reviews, the approvals and the fixed text for a target never ask the model | no fault test; integration: `test_a_model_that_gives_nothing_to_use_is_a_503_and_writes_nothing` and `test_no_connection_is_out_while_the_model_answers` in [`tests/integration/modules/proposals/test_llm_draft.py`](../tests/integration/modules/proposals/test_llm_draft.py), `test_a_model_that_gives_no_text_is_a_503` in [`tests/integration/modules/proposals/test_llm_explanation.py`](../tests/integration/modules/proposals/test_llm_explanation.py), `test_no_weekly_job_asks_the_model` in [`tests/integration/modules/proposals/test_llm_beside_review.py`](../tests/integration/modules/proposals/test_llm_beside_review.py); unit: [`tests/unit/integrations/anthropic/test_structured.py`](../tests/unit/integrations/anthropic/test_structured.py) |
-| The language model asks for something the rules would refuse (P9.7) | each change is judged by itself together with those that stand, and what does not stand is left out with a code; the rest becomes the proposal, and where nothing stands there is none. Nothing the rules would refuse can be approved from a draft, as a whole or in part | no fault test; unit: `test_no_part_of_a_draft_holds_what_the_rules_refuse` (20,000 random programs, histories and lists) in [`tests/unit/modules/proposals/test_llm_property.py`](../tests/unit/modules/proposals/test_llm_property.py), [`tests/unit/modules/proposals/test_llm_bounds.py`](../tests/unit/modules/proposals/test_llm_bounds.py); integration: `test_where_nothing_stands_nothing_is_stored` in [`tests/integration/modules/proposals/test_llm_draft.py`](../tests/integration/modules/proposals/test_llm_draft.py) |
+| The language model asks for something the rules would refuse (P9.7) | each change is judged by itself together with those that stand, and what does not stand is left out with a code; the rest becomes the proposal, and where nothing stands there is none. Nothing the rules would refuse on the day it was asked for can be approved from a draft, as a whole or in part | no fault test; unit: `test_no_part_of_a_draft_holds_what_the_rules_refuse` (20,000 random programs, histories and lists) in [`tests/unit/modules/proposals/test_llm_property.py`](../tests/unit/modules/proposals/test_llm_property.py), [`tests/unit/modules/proposals/test_llm_bounds.py`](../tests/unit/modules/proposals/test_llm_bounds.py); integration: `test_where_nothing_stands_nothing_is_stored` in [`tests/integration/modules/proposals/test_llm_draft.py`](../tests/integration/modules/proposals/test_llm_draft.py) |
 | The program edited, switched or deleted, its account deleted, or another proposal stored while the language model answers (P9.7) | the write looks again under the program's lock: `409 program_changed` or `409 proposal_pending`, and nothing is stored; of two drafts asked for at once one is. A weekly review that runs during the call goes first | no fault test; integration: `test_what_moves_during_the_call_is_never_written_over` in [`tests/integration/modules/proposals/test_llm_draft.py`](../tests/integration/modules/proposals/test_llm_draft.py), `test_a_review_while_the_model_answers_goes_first` in [`tests/integration/modules/proposals/test_llm_beside_review.py`](../tests/integration/modules/proposals/test_llm_beside_review.py), `test_a_draft_beside_a_hand_edit_finds_the_program_changed`, `test_a_draft_beside_a_review_s_write_finds_its_proposal`, `test_of_two_drafts_at_once_one_is_stored`, `test_a_draft_beside_the_account_s_deletion_writes_nothing` and `test_a_draft_holds_the_user_then_the_program_and_writes_the_proposal_alone` (the recorded statements) in [`tests/integration/modules/proposals/test_proposal_locks.py`](../tests/integration/modules/proposals/test_proposal_locks.py); none of a purge that begins while the draft's write holds the user's row |
 | A draft that waits, is approved or was rejected when the weekly review of its program runs (P9.7) | the review writes what it would write without one: a draft of that Sunday is no review of it and no draft is part of the rules' memory. A draft that waits expires when the review proposes or applies anything, and one of an earlier day in any case. Nothing of a draft is applied without the user, also with `auto_apply_minor` on | no fault test; integration: `test_a_review_writes_the_same_beside_a_draft_which_gives_way`, `test_a_draft_of_the_sunday_is_no_review_of_it`, `test_an_approved_draft_is_to_the_rules_what_an_edit_by_hand_is`, `test_a_review_that_only_applies_minor_changes_expires_the_draft_too` and `test_where_no_rule_fires_a_draft_waits_on_until_the_next_week` in [`tests/integration/modules/proposals/test_llm_beside_review.py`](../tests/integration/modules/proposals/test_llm_beside_review.py) |
 | An explanation names a number that was not sent, is too long or breaks a guard rail (P9.7) | the text is not shown: `503 llm_no_answer`, the line names the check, and the call counts. **Not caught**: a right number in a wrong sentence, and about half of the wrong small counts, since the number stands elsewhere in the request (flow 7i, "What the checks do not see") | no fault test; integration: `test_a_text_that_breaks_a_check_is_not_shown` and `test_a_text_on_the_edge_of_the_checks_is_shown` in [`tests/integration/modules/proposals/test_llm_explanation.py`](../tests/integration/modules/proposals/test_llm_explanation.py); unit: [`tests/unit/modules/proposals/test_llm_explanation_texts.py`](../tests/unit/modules/proposals/test_llm_explanation_texts.py) (`test_a_right_number_in_a_wrong_sentence_passes` among them), [`tests/unit/modules/proposals/test_llm_numbers.py`](../tests/unit/modules/proposals/test_llm_numbers.py) |
+| Telegram refuses, is down or does not answer when a proposal goes out, or the worker stops between the claim and the send (P9.9) | a definite failure releases the claim and the next tick tries again, until the end of the day after the review; with the default quiet hours a chat that blocked the bot is tried about 220 times for each proposal. An unknown outcome and a worker that stopped keep the claim: better no message than two, and the proposal still waits in the API. Two ticks at once send one message | no fault test; integration: `test_a_definite_failure_is_tried_again_by_the_next_tick`, `test_an_unknown_outcome_is_not_tried_again`, `test_a_worker_that_stops_between_claim_and_send_sends_nothing_twice`, `test_two_ticks_at_once_send_one_message` and `test_until_the_end_of_the_day_after_the_review` in [`tests/integration/modules/notifications/test_proposal_messages.py`](../tests/integration/modules/notifications/test_proposal_messages.py); the number of tries is the plan's simulation (`docs/log/P9.9-brief.md`), no test holds it |
+| A proposal decided, expired or stale before its message goes out: in the quiet hours, after an outage, or between two ticks (P9.9) | it is read anew at every tick and is then not sent, and nothing is claimed for it. One decided in the moment between the read and the send arrives with buttons that answer what is true by then | no fault test; integration: `test_what_still_stands_is_announced_and_nothing_else`, `test_quiet_hours_hold_it_until_they_end` and `test_what_is_decided_on_the_web_in_the_quiet_hours_is_never_sent` in [`tests/integration/modules/notifications/test_proposal_messages.py`](../tests/integration/modules/notifications/test_proposal_messages.py), `test_a_press_after_a_decision_on_the_web_changes_nothing` in [`tests/integration/modules/chat/test_proposal_presses.py`](../tests/integration/modules/chat/test_proposal_presses.py) |
+| A proposal's button pressed twice, by two people at once, late, or after a decision elsewhere, and an update that Telegram delivers again (P9.9) | the API decides a proposal once and refuses the rest. The bot turns each refusal into what is true by now and takes the buttons off: approved, rejected or expired already, stale, or gone | no fault test; integration, through the real API: `test_the_same_update_twice_decides_once`, `test_the_other_button_afterwards_changes_nothing_and_says_what_is_true`, `test_two_presses_at_once_make_one_version`, `test_yes_and_no_at_once_make_one_decision_and_both_hear_it` and `test_a_late_press_hears_what_became_of_it` in [`tests/integration/modules/chat/test_proposal_presses.py`](../tests/integration/modules/chat/test_proposal_presses.py); unit: `test_every_refusal_says_what_is_true_and_takes_the_buttons_off` in [`tests/unit/modules/chat/test_bot_proposals.py`](../tests/unit/modules/chat/test_bot_proposals.py) |
+| A button pressed in a chat that was unlinked, or linked to another user, since its message came (P9.9) | the bot asks the API anew for every press and acts as whoever the chat belongs to then. To that user another's proposal is gone (`404`), and neither user's changes. An unlinked chat gets the link hint as a toast | no fault test; integration: `test_a_button_acts_for_whoever_the_chat_belongs_to_by_now`, `test_a_chat_unlinked_a_moment_ago_decides_nothing` and `test_another_user_s_proposal_answers_as_one_that_is_gone` in [`tests/integration/modules/chat/test_proposal_presses.py`](../tests/integration/modules/chat/test_proposal_presses.py); unit: `test_every_press_asks_anew_whose_chat_it_is` and `test_a_press_in_an_unlinked_chat_gets_the_whole_link_hint_as_a_toast` in [`tests/unit/entrypoints/bot/test_bot_handlers.py`](../tests/unit/entrypoints/bot/test_bot_handlers.py) |
+| The API is down, or Telegram does not take an answer, when a proposal's button is pressed (P9.9) | with the API down the user hears so and the buttons stay. The first press may have gone through: a second one then says that it did. Where Telegram takes the toast and not the removal of the buttons, or the other way round, the one does not keep the other away, and a toast that was all there was to say comes as a message | no fault test; unit: `test_an_api_that_is_down_keeps_the_buttons`, `test_an_api_that_goes_down_between_the_two_calls_keeps_the_buttons`, `test_a_toast_that_fails_keeps_neither_the_buttons_nor_the_answer`, `test_what_only_a_toast_would_have_said_comes_as_a_message_when_it_fails` and `test_buttons_that_stay_do_not_keep_the_answer_away` in [`tests/unit/modules/chat/test_bot_proposals.py`](../tests/unit/modules/chat/test_bot_proposals.py), `test_a_press_is_answered_when_the_api_cannot_say_whose_chat_it_is` in [`tests/unit/entrypoints/bot/test_bot_handlers.py`](../tests/unit/entrypoints/bot/test_bot_handlers.py) |
+| A proposal whose message cannot be made, or a goal that cannot be worked out, beside others (P9.9) | the one is left out with an `error` line (`proposal_message_failed`, `digest_goal_failed`; in the bot a `warning`, `bot_goal_failed`) and the rest goes out: the same user's other proposal, the week without that goal, and the messages of the users after them. The proposal is tried again at the next tick. Any other error while a digest is made still costs its user that digest, whose claim is committed first, and ends the tick: the users after them get theirs at the next one | no fault test; integration: `test_an_error_in_one_message_holds_back_no_other_one` and `test_an_error_before_a_user_s_messages_leaves_the_others_theirs` in [`tests/integration/modules/notifications/test_proposal_messages.py`](../tests/integration/modules/notifications/test_proposal_messages.py), `test_a_goal_that_fails_takes_no_message_away` in [`tests/integration/modules/chat/test_week_messages.py`](../tests/integration/modules/chat/test_week_messages.py); unit: `test_a_goal_the_api_cannot_work_out_does_not_take_the_week_away` in [`tests/unit/entrypoints/bot/test_bot_handlers.py`](../tests/unit/entrypoints/bot/test_bot_handlers.py); none of a digest's other errors |
+| A goal whose value does not move (P9.1, found in P9.9) | rounding can leave its line a slope so small that it reaches the target only after the last day a date can name: no projected date then, and every other number as before (flow 7f). The route answered `500` | no fault test; integration: `test_a_lift_that_does_not_move_gets_an_answer_without_a_date` in [`tests/integration/modules/stats/test_goal_progress.py`](../tests/integration/modules/stats/test_goal_progress.py); unit: `test_a_value_that_does_not_move_gets_an_answer_without_a_date` (2,000 made-up series of each kind) and `test_a_small_slope_has_a_date_up_to_the_last_day_of_the_calendar` in [`tests/unit/modules/stats/test_projection.py`](../tests/unit/modules/stats/test_projection.py) |

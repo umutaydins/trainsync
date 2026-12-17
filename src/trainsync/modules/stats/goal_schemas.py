@@ -199,8 +199,9 @@ class GoalProgressOut(BaseModel):
     )
     projected_date: date | None = Field(
         description="When the line reaches the target; null with `insufficient_data` or without a "
-        "line (fewer than 2 points), when the line is flat or points away from the target, and "
-        "once achieved"
+        "line (fewer than 2 points), when the line is flat or points away from the target, when it "
+        "is so nearly flat that it would reach the target only after 9999-12-31, the last day a "
+        "date can name, and once achieved"
     )
     on_track: bool | None = Field(
         description="Whether `projected_value` reaches the target; true when achieved; null "

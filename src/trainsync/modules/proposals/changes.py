@@ -85,15 +85,15 @@ Reps = tuple[int, ...]
 
 
 class StalledLiftReason(BaseModel):
-    """Three sessions with all the planned sets at one weight, in which neither the best set nor
-    the total reps grew."""
+    """Three sessions with all the planned sets and the same top weight, in which neither the best
+    set nor the total reps of the planned sets grew."""
 
     model_config = _example(STALLED_LIFT_EXAMPLE)
 
     rule: Literal["stalled_lift"]
     atomic: Atomic
     exercise_id: PlannedExercise
-    weight_kg: Kg = Field(description="The weight of the three sessions")
+    weight_kg: Kg = Field(description="The top weight of the three sessions")
     reps: tuple[Reps, ...] = Field(
         description="The reps of the working sets of the three sessions, which had all the planned "
         "sets, oldest session first"
@@ -215,7 +215,7 @@ class LowAdherenceReason(BaseModel):
     weeks: tuple[AdherenceWeek, ...] = Field(description="The two weeks, the earlier one first")
     action: Literal["fewer_days", "shorter_sessions"] = Field(
         description="`fewer_days`: the program made again with one day less; `shorter_sessions`: "
-        "the same days with less in each"
+        "the same days with less to do in them"
     )
     days_per_week: int = Field(description="The program's days per week at the review")
 

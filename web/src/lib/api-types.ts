@@ -4057,7 +4057,7 @@ export interface components {
             progress_pct: number | null;
             /**
              * Projected Date
-             * @description When the line reaches the target; null with `insufficient_data` or without a line (fewer than 2 points), when the line is flat or points away from the target, and once achieved
+             * @description When the line reaches the target; null with `insufficient_data` or without a line (fewer than 2 points), when the line is flat or points away from the target, when it is so nearly flat that it would reach the target only after 9999-12-31, the last day a date can name, and once achieved
              */
             projected_date: string | null;
             /**
@@ -5093,7 +5093,7 @@ export interface components {
         LowAdherenceReason: {
             /**
              * Action
-             * @description `fewer_days`: the program made again with one day less; `shorter_sessions`: the same days with less in each
+             * @description `fewer_days`: the program made again with one day less; `shorter_sessions`: the same days with less to do in them
              * @enum {string}
              */
             action: "fewer_days" | "shorter_sessions";
@@ -8078,8 +8078,8 @@ export interface components {
         };
         /**
          * StalledLiftReason
-         * @description Three sessions with all the planned sets at one weight, in which neither the best set nor
-         *     the total reps grew.
+         * @description Three sessions with all the planned sets and the same top weight, in which neither the best
+         *     set nor the total reps of the planned sets grew.
          * @example {
          *       "action": "reps",
          *       "atomic": false,
@@ -8146,7 +8146,7 @@ export interface components {
             to_kg?: number | null;
             /**
              * Weight Kg
-             * @description The weight of the three sessions
+             * @description The top weight of the three sessions
              */
             weight_kg: number;
         };

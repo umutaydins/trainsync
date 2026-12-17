@@ -390,7 +390,7 @@ async def test_what_leaves_is_the_exercises_and_the_numbers(
             {
                 "why": facts.WHY_OVERPERFORMANCE,
                 "exercise": "Bench Press",
-                "weight_lifted_kg": 80.0,
+                "last_session_top_weight_kg": 80.0,
                 "sessions": 2,
                 "reps_by_session": [{"sets": 2, "reps": [12, 12]}, {"sets": 2, "reps": [13, 12]}],
                 "planned_rep_max": 10,

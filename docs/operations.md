@@ -156,10 +156,11 @@ SHA/tag, the revision to return to and the pre-deploy backup label. `scripts/mac
 so the LaunchAgent at login) starts the current tag from it when `.env.prod` leaves
 `TRAINSYNC_TAG` empty.
 
-### Before the first Phase 9 deploy (migrations 0020 to 0029)
+### Before the first Phase 9 deploy (migrations 0020 to 0030)
 
-The first deploy of Phase 9 runs migrations 0020 to 0029 at once: Hevy (P9.12 to P9.17), body
-measurements and goals (P9.1), program versions (P9.4) and proposals (P9.5, P9.6). Migration 0024
+The first deploy of Phase 9 runs migrations 0020 to 0030 at once: Hevy (P9.12 to P9.17), body
+measurements and goals (P9.1), program versions (P9.4), proposals (P9.5, P9.6) and the kind of their
+messages in the chat (P9.9). Migration 0024
 moves every `body_metrics` row into `body_measurements`, at 12:00 of its date in its user's time
 zone (`users.timezone`). A zone that PostgreSQL does not know stops it. The whole upgrade runs in one
 transaction, so the database stays at the revision it had before the deploy, and the deploy stops
@@ -201,8 +202,8 @@ tried on a throwaway `postgres:16.16-alpine3.24` with one unknown zone and with 
    5. `scripts/deploy.sh rollback --restored` — starts the previous images without touching
       the database.
 
-What a rollback of each Phase 9 migration loses, read from its `downgrade()`. All ten declare
-`reversible = True`, so `make rollback` after the first Phase 9 deploy downgrades all ten,
+What a rollback of each Phase 9 migration loses, read from its `downgrade()`. All eleven declare
+`reversible = True`, so `make rollback` after the first Phase 9 deploy downgrades all eleven,
 newest first, and restores no backup. That rollback loses every row of the table below: every
 Hevy connection is gone, and each user connects again, which imports their Hevy history again.
 The pre-deploy backup holds the state before the deploy; what was written since is lost either
@@ -210,6 +211,7 @@ way.
 
 | Migration | The downgrade deletes or drops | Afterwards |
 | --- | --- | --- |
+| 0030 the kind of a proposal's message (P9.9) | deletes every `notifications` row with `kind = 'proposal'` and takes the kind out of the check | the marks that a proposal was sent are lost, and nothing else: the proposals stay, with what became of them. After a new upgrade on the day of a review or the day after it, a proposal that still waits, or that the review applied, is announced a second time |
 | 0029 nutrition proposals (P9.6) | deletes every `proposals` row with `kind = 'nutrition'`; drops the index for one pending nutrition proposal per user and the check that none is ever `applied` | every proposal of calorie and protein targets is lost with its decision and note, and with it the target that each approved one replaced; the targets themselves stay in `nutrition_profile` as they are, and every program proposal stays. The code of 0028 makes no such proposal. After a new upgrade the next Sunday's review starts without knowing what was answered before |
 | 0028 proposals (P9.5) | drops `proposals` and `user_settings.auto_apply_minor` | every proposal with its decision and note is lost, and each user's choice on minor changes; the programs keep the changes that were approved or applied. After a new upgrade the next Sunday's review starts without knowing what was answered before |
 | 0027 Hevy routines (P9.17) | turns `pushed` exercise links into `manual`; drops `hevy_routines`, `hevy_connections.routines_created` and `routine_writes` | the routines and the folder already sent stay in Hevy and are no longer counted; the next push after a new upgrade creates a new folder and new routines beside them, which the user deletes in the Hevy app |
@@ -685,7 +687,7 @@ it is linked to (`telegram_chats`, one chat per account).
   `BOT_API_KEY`) plus `X-Acting-User: <user id>` for a linked chat. The API honours that header
   only from a service key; the public gateway strips it, and `make prod-check` proves it never
   reaches the API from outside. The chat → user lookup is cached in the bot for
-  `BOT_CHAT_CACHE_S` (60 s).
+  `BOT_CHAT_CACHE_S` (60 s); for the press of a button it asks anew (P9.9).
 - **Bootstrap chat**: migration 0017 links `TELEGRAM_NOTIFY_CHAT_ID` (else the first of
   `TELEGRAM_ALLOWED_CHAT_IDS`) to the owner and moves that chat's `chat_settings` (language,
   profanity) into the owner's `user_settings`. Afterwards both variables are only the owner's
@@ -820,8 +822,10 @@ Design: [ADR 0038](decisions/0038-progress-stats-aggregation.md), task
 [diagrams §33](diagrams.md#33-sequence--monday-progress-digest-p811-adr-0038).
 
 - **When**: worker cron `digest_tick` every 5 minutes. Every Monday from `STATS_DIGEST_TIME`
-  (09:00) in each user's time zone, last week's progress summary goes to the user's linked chat;
-  on the 1st, last month's. Same text as `/stats`, in the user's language and tone.
+  (09:00) in each user's time zone, last week's message goes to the user's linked chat, in the form of
+  `/progress`: training, then the trend weight, the calories and the goals (P9.9, ADR 0048; flow 7e in
+  [architecture.md](architecture.md) says what each line counts). On the 1st, last month's summary, in
+  the form of `/stats month`. In the user's language and tone.
 - **Once**: each digest is a `notifications` row (`stats_digest_week` / `stats_digest_month`,
   object id = first day of the period, `yyyymmdd`) claimed before sending, so restarts and
   overlapping ticks never send it twice. A period with nothing trained, logged or checked in is
@@ -832,9 +836,15 @@ Design: [ADR 0038](decisions/0038-progress-stats-aggregation.md), task
 - **One user off**: `stats_digest_enabled: false` in `PATCH /v1/me/settings` (null = the
   environment default). Everyone off: `STATS_DIGEST_ENABLED=false` in `.env.prod`, then
   `scripts/mac-prod.sh up` (recreates the worker; startup logs `digests=false`). Without
-  `TELEGRAM_BOT_TOKEN` they are off anyway.
+  `TELEGRAM_BOT_TOKEN` they are off anyway. Since P9.9 both switches also cover the messages for
+  proposals (next section): nobody can have the one without the other.
+- **Before the first deploy with P9.9**: Monday's message and `/progress` carry the trend weight and the
+  goals through Telegram, whose servers can read a bot's messages. The privacy page of the web says so
+  with P9.8 and not yet.
 - **Look**: `scripts/mac-prod.sh logs worker | grep digest_` (`digest_sent`,
-  `digest_send_failed`, `digest_delivery_unknown`);
+  `digest_send_failed`, `digest_delivery_unknown`; `digest_goal_failed`, an `error`: one goal could not
+  be worked out, the message went out without it, and the line has `user_id`, `goal_id` and the type of
+  the error);
   `scripts/mac-prod.sh compose exec postgres psql -U trainsync -c "select user_id, kind, object_id, sent_at from notifications where kind like 'stats_digest_%' order by sent_at desc limit 20"`.
 - **Metrics**: `notifications_total{channel="telegram", outcome="digest_<outcome>"}` (sent,
   empty, quiet, duplicate, failed, unknown) on the worker; `stats_cache_total{outcome}` (`hit`,
@@ -842,6 +852,43 @@ Design: [ADR 0038](decisions/0038-progress-stats-aggregation.md), task
   statistics cache of windows of `STATS_CACHE_MIN_DAYS` (180) or more. A stale cache entry needs
   no action: any write bumps the user's data version and the old key expires after
   `STATS_CACHE_TTL_S`.
+
+## Proposals in the chat
+
+Design: [ADR 0048](decisions/0048-proposals-in-the-chat-one-weekly-message.md), task
+[P9.9](tasks/P9.9-bot-weekly-review.md); flow 7g in [architecture.md](architecture.md), "In the chat",
+and [diagrams §43](diagrams.md#43-sequence--a-proposal-in-the-chat-p99-adr-0048).
+
+- **When**: worker cron `proposal_tick` every 5 minutes. What a weekly review proposed, or applied by
+  itself, goes to the user's linked chat at the next tick, after the end of their quiet hours, and at the
+  latest on the day after the review. What was decided, has expired or is stale by then is not sent.
+- **Once**: one `notifications` row per proposal (`proposal`, object id = `proposals.id`), claimed before
+  the send. A definite failure releases it and the next tick tries again; a timeout after sending keeps
+  it. A worker that dies between the two loses the message: the proposal still waits
+  (`GET /v1/proposals?status=pending`).
+- **Off**: the digests' switches (above).
+- **A press** of a button goes from the bot to the API as the user the chat is linked to at that moment.
+  The bot decides nothing; the API's own lines are `proposal_decided` and `proposal_refused`.
+- **The link to the web** stands in a message only while `DASHBOARD_PUBLIC_URL` begins with `https://`. Its
+  page comes with P9.8.
+- **Look**: `scripts/mac-prod.sh logs worker | grep -E 'proposal_(sent|send|delivery|message)'` and
+  `scripts/mac-prod.sh logs bot | grep -E 'bot_(proposal|button|goal)'`. No line holds a change, a target,
+  a weight or a text.
+
+  | Process | Line | Level | What it means |
+  | --- | --- | --- | --- |
+  | worker | `proposal_sent` | `info` | announced, with `user_id`, `proposal_id` and `kind` |
+  | | `proposal_send_failed` | `warning` | Telegram refused it or was down; the next tick tries again. A chat that blocked the bot writes one at every tick outside the quiet hours, until the day after the review ends |
+  | | `proposal_delivery_unknown` | `warning` | no answer after it was sent; not tried again |
+  | | `proposal_message_failed` | `error` | one message could not be made; the others went out. With the type of the error |
+  | bot | `bot_proposal` | `info` | a press and its `outcome`: `approved`, `rejected`, `decided` (before), `stale`, `no_fit`, `gone` |
+  | | `bot_button_ack_failed`, `bot_buttons_not_removed` | `info` | Telegram did not take the toast, or left the buttons on; a press of an old button changes nothing |
+  | | `bot_goal_failed` | `warning` | `/progress` without one goal, which the API answered with an error |
+
+  `scripts/mac-prod.sh compose exec postgres psql -U trainsync -c "select p.id, p.user_id, p.kind, p.status, p.review_date, n.sent_at from proposals p left join notifications n on n.kind = 'proposal' and n.object_id = p.id and n.user_id = p.user_id where p.source = 'rules' order by p.id desc limit 20"`
+  shows which were announced.
+- **Metrics**: `notifications_total{channel="telegram", outcome="proposal_<outcome>"}` (sent, quiet,
+  duplicate, failed, unknown) on the worker; `quiet` counts every tick that a proposal waits.
 
 ## Owner checks
 
@@ -889,7 +936,7 @@ that command on the Mac.
 | 36 | Profanity switch (P6.13) | with `BOT_INTENSITY=savage`: `/swear max`, then `/kcal` (an opener line on top), `/swear roast`, `/kcal` (none); `scripts/mac-prod.sh restart bot`, `/kcal` (still none) | PENDING | | |
 | 37 | Food roast and sugar data (P6.13) | in savage: "bu akşam baklava yiyeceğim" (a roast, one move, the day's target); `/eat` a high-sugar product found through Open Food Facts (a roast after the log line) | PENDING | | |
 | 38 | Distress reply (P6.13) | in max: "bugün hiçbir şey yemedim" → the calm reply, no swearing, no roast | PENDING | | |
-| 39 | Phase 9 migrations deployed (P9.19) | after `hevy` is merged into `main`, with Hevy still off: the two queries of "Before the first Phase 9 deploy" (`(0 rows)`, then a count and no `ERROR`), then `make deploy`, `scripts/deploy.sh status` and `scripts/mac-prod.sh compose --profile migrate run --rm -T migrate alembic current` (expect `0029 (head)`) | PENDING | | |
+| 39 | Phase 9 migrations deployed (P9.19) | after `hevy` is merged into `main`, with Hevy still off: the two queries of "Before the first Phase 9 deploy" (`(0 rows)`, then a count and no `ERROR`), then `make deploy`, `scripts/deploy.sh status` and `scripts/mac-prod.sh compose --profile migrate run --rm -T migrate alembic current` (expect `0030 (head)`) | PENDING | | |
 | 40 | Hevy on in production (P9.19) | `HEVY_ENABLED=true` in `.env.prod`, `scripts/mac-prod.sh up`, then `ts_get /v1/me/hevy` (Hevy section, "Owner checks 39 to 54: keys"): expect `{"detail":"hevy_not_connected"}`, not `{"detail":"Not Found"}` | PENDING | | |
 | 41 | The real key connects (P9.19 scope item 5) | Me → Connections → the Hevy card: paste your key, "Connect Hevy"; then `ts_get /v1/me/hevy`: `"status":"active"`, your Hevy username, and no field that holds the key | PENDING | | |
 | 42 | Imported count equals Hevy's count (scope item 5) | once the card says "History imported": `ts_get /v1/sync/status` (`hevy.workouts`, `hevy.first_import.finished_at` set) and `hevy_get /v1/workouts/count` (`workout_count`): the two numbers are equal | PENDING | | |
