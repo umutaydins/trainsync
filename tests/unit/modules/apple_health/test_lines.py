@@ -325,6 +325,36 @@ def test_a_source_s_name_has_one_form(sent: str, name: str | None) -> None:
         assert source_name(name) == name
 
 
+@pytest.mark.parametrize(
+    ("sent", "name"),
+    [
+        ("a" + " " * 398 + "b", "a b"),  # b is the 400th
+        ("a" + " " * 399 + "b", "a"),
+        ("a" + " " * 399 + "b" * 1_000, "a"),
+        # Counted as they were sent: this letter came as four characters.
+        ("\u03b1\u0313\u0300\u0345" + " " * 395 + "bc", "\u1f82 b"),
+        ("\u03b1\u0313\u0300\u0345" * 100, "\u1f82" * 100),
+        # What goes out of a name, and the white space before it, do not use the 400 up.
+        (" \t\u00a0" * 400 + "Scale", "Scale"),
+        ("\x00" * 400 + " " * 400 + "Scale", "Scale"),
+        ("a" + "\x00\ud800" * 400 + "b", "ab"),
+    ],
+    ids=[
+        "400",
+        "401",
+        "1,400",
+        "a letter of four",
+        "100 letters of four",
+        "white space first",
+        "NUL and white space first",
+        "what is not stored",
+    ],
+)
+def test_of_a_long_name_the_first_400_characters_are_read(sent: str, name: str) -> None:
+    """E1. A name is cut before it is normalized, which takes time with the square of its length."""
+    assert source_name(sent) == name
+
+
 def test_a_sample_has_its_source_s_name_in_that_form() -> None:
     [sample] = read(f"{WEIGHT.rsplit('|', 1)[0]}| Example’s  iPhone").samples
     assert sample.source_name == "Example’s iPhone"

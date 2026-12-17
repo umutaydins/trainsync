@@ -20,6 +20,10 @@ from trainsync.modules.body.totals import DayTotal
 
 MIN_PARTS = 4
 SOURCE_NAME_CHARS = 100  # what `body_measurements.source_name` holds
+# What is read of a name: 100 characters however they were sent, since none comes apart into more
+# than four. The name can be as long as the body, and to put combining marks in order takes time
+# with the square of their number.
+SOURCE_NAME_READ = 4 * SOURCE_NAME_CHARS
 FIRST_YEAR = 1900
 ONE_DAY = timedelta(days=1)
 # Where a day begins first. A plain day names no zone: it is too far ahead once it is so here.
@@ -88,9 +92,10 @@ def read_lines(lines: Sequence[str], now: datetime) -> LinesRead:
 def source_name(text: str) -> str | None:
     """The name of a sample's source in its one form, since the name is part of the sample's key:
     Unicode NFC, one space for a run of white space, at most 100 characters. What PostgreSQL does
-    not store (half a surrogate pair, a NUL) is left out, so that no name stops the other lines."""
+    not store (half a surrogate pair, a NUL) is left out, so that no name stops the other lines.
+    Of a longer one the first 400 characters are read, not counting white space before them."""
     storable = text.encode(errors="ignore").decode().replace("\x00", "")
-    name = " ".join(unicodedata.normalize("NFC", storable).split())
+    name = " ".join(unicodedata.normalize("NFC", storable.lstrip()[:SOURCE_NAME_READ]).split())
     return name[:SOURCE_NAME_CHARS].rstrip() or None
 
 
