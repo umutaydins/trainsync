@@ -37,7 +37,8 @@ chat belongs to. The plan, a simulation of ten weeks of evenings and nights, and
   the message of a target, before its buttons (ADR 0046).
 - **An explanation runs beside the bot's loop**, as a task that answers later, so that one press holds nobody up. One
   request per user and proposal while a text is under way or was shown. The message says before the press that the
-  numbers go to Anthropic. Targets have no such button: their message holds the fixed text.
+  exercises and the numbers go to Anthropic. Before a text is sent the bot asks anew whose chat it is. Targets have no
+  such button: their message holds the fixed text.
 - **The digests' switch covers all of it** (`stats_digest_enabled`, `STATS_DIGEST_ENABLED`): who turned the digests off
   gets nothing new.
 
