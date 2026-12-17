@@ -153,6 +153,10 @@ async def _seed_alice(sessionmaker: Sessions, who: Account) -> None:
         seed.target(2_290)
         for number, kg in ((-30, 70.4), (-9, 69.3), (-5, 69.1), (0, 68.2), (2, 68.4)):
             seed.weight(MONDAY + timedelta(days=number), kg)
+        # An evening among the noons (J4): her Sunday at 21:00 is Sunday in UTC too, while each noon
+        # is the day before there. A trend by UTC's days has another last week.
+        evening = datetime(2026, 12, 13, 21, tzinfo=AUCKLAND)
+        await _measure(seed, MeasurementKind.WEIGHT, evening, "72.00")
         await _measure(
             seed, MeasurementKind.BODY_FAT_PCT, datetime(2026, 12, 1, tzinfo=UTC), "24.60"
         )
@@ -349,6 +353,28 @@ async def test_progress_of_another_user_is_theirs(world: World) -> None:
     assert (await world.progress(1002)).splitlines() == [
         *expected(answers, "This week (14-16 Dec)", so_far=True),
         goal_line(none, goal),
+    ]
+
+
+async def test_a_lift_s_goal_that_was_set_before_its_first_set_is_reached_once_passed(
+    world: World, sessionmaker: Sessions
+) -> None:
+    """J3: such a goal has no start. The API's status stays what it was, a way down."""
+    carol = await create_user(sessionmaker, "carol@example.com", timezone=AUCKLAND.key)
+    await link_chat(sessionmaker, 1003, carol.id)
+    async with sessionmaker.begin() as session:
+        seed = Seeder(session, carol.id)
+        for day in (14, 15):
+            at = datetime(2026, 12, day, 5, tzinfo=UTC)
+            await seed.workout(at, [Lift("bench-press", 5, 100), Lift("back-squat", 5, 100)])
+    for target, exercise in (("100.00", BENCH), ("120.00", SQUAT)):
+        await _goal(sessionmaker, carol, GoalKind.E1RM, target, exercise)
+    passed, ahead = (goal for _, goal in (await world.answers(carol, "week"))["goals"])
+    assert (passed["start"], passed["current"], passed["status"]) == (None, 116.67, "ok")
+    assert (ahead["start"], ahead["current"], ahead["status"]) == (None, 116.67, "ok")
+    assert [t for t in (await world.progress(1003)).splitlines() if t.startswith("🎯")] == [
+        "🎯 Bench Press, estimated 1RM: 116.67 kg, goal of 100 kg reached",
+        "🎯 Back Squat, estimated 1RM: 116.67 kg → 120 kg",
     ]
 
 

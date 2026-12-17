@@ -500,8 +500,9 @@ _EN: Mapping[NeutralKey, str] = {
     NeutralKey.PROPOSAL_BTN_WEB: "✏️ Review on web",
     NeutralKey.PROPOSAL_BTN_EXPLAIN: "💬 Explain (AI)",
     NeutralKey.EXPLAIN_NOTICE: (
-        "Explain sends the numbers of this proposal to Anthropic, an AI provider, with the "
-        "exercises it names and the loads you lifted, where there are any."
+        "Explain sends the reasons and the numbers of this proposal to Anthropic, an AI provider, "
+        "with the exercises it names and the loads you lifted, where there are any. Your scale "
+        "readings and your goal for the scale are not sent."
     ),
     NeutralKey.EXPLAIN_ASKED: "Asking for an explanation. It can take half a minute.",
     NeutralKey.EXPLAIN_ONCE: "Asked already: the text is on its way, or it was sent.",
@@ -803,8 +804,9 @@ _TR: Mapping[NeutralKey, str] = {
     NeutralKey.PROPOSAL_BTN_WEB: "✏️ Web'de incele",
     NeutralKey.PROPOSAL_BTN_EXPLAIN: "💬 Açıkla (yapay zekâ)",
     NeutralKey.EXPLAIN_NOTICE: (
-        "Açıkla'ya dokunursan bu önerinin sayıları, varsa adı geçen egzersizler ve kaldırdığın "
-        "yükler de dahil, bir yapay zekâ sağlayıcısı olan Anthropic'e gönderilir."
+        "Açıkla'ya dokunursan bu önerinin gerekçeleri ve sayıları, varsa adı geçen egzersizler ve "
+        "kaldırdığın yükler de dahil, bir yapay zekâ sağlayıcısı olan Anthropic'e gönderilir. "
+        "Tartı ölçümlerin ve tartı hedefin gönderilmez."
     ),
     NeutralKey.EXPLAIN_ASKED: "Açıklama isteniyor. Yarım dakika sürebilir.",
     NeutralKey.EXPLAIN_ONCE: "Zaten soruldu: metin yolda ya da gönderildi.",

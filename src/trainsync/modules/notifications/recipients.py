@@ -2,7 +2,8 @@
 
 The worker reads them at send time, so a `/lang`, `/swear` or settings change reaches the next
 reminder, check-in or notification without a restart. `context()` is the user's voice and
-clock for the send (`using_context`).
+clock for the send (`using_context`). A tick over every user reads them once, at its start:
+`linked_chat` says which chat is a user's by the time of their message.
 """
 
 from dataclasses import dataclass
@@ -13,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from trainsync.core.settings import BotLang, Settings
 from trainsync.modules.auth.models import User
 from trainsync.modules.chat.models import TelegramChat
+from trainsync.modules.chat.repository import TelegramChatRepository
 from trainsync.modules.coach.context import UserContext
 from trainsync.modules.users.models import UserSettings
 from trainsync.modules.users.settings import FIELDS, Effective, effective
@@ -82,6 +84,13 @@ async def recipient(
     async with sessionmaker() as session:
         found = await _load(session, settings, user_id)
     return found[0] if found else None
+
+
+async def linked_chat(session: AsyncSession, user_id: int) -> int | None:
+    """The user's chat at this moment, for a message that holds something of theirs: the one read at
+    the start of a tick can be unlinked, or somebody else's, before their turn comes."""
+    chat = await TelegramChatRepository(session).by_user(user_id)
+    return None if chat is None else chat.chat_id
 
 
 async def chat_lang(

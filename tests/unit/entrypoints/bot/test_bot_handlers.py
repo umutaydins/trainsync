@@ -359,6 +359,56 @@ async def test_failed_reply_is_logged_not_raised(
     assert metric("help", "send_failed") - before == 1
 
 
+@pytest.mark.parametrize(
+    "refused",
+    [
+        pytest.param(error(403, "Forbidden: bot was blocked by the user"), id="blocked"),
+        pytest.param(error(429, "Too Many Requests", retry_after=3), id="a flood limit"),
+        pytest.param(httpx.Response(502, text="bad gateway"), id="down"),
+        pytest.param(httpx.ReadTimeout("no answer"), id="no answer"),
+    ],
+)
+async def test_a_reply_that_telegram_does_not_take_is_lost_and_the_bot_goes_on(
+    telegram: TelegramApi,
+    dispatcher: Dispatcher,
+    send: respx.Route,
+    refused: httpx.Response | Exception,
+) -> None:
+    """Whatever kept it away, also a flood limit that outlasts the client's tries: an error out of
+    `handle` ends the process, and Telegram delivers the update again to the next one (P9.9, J1)."""
+
+    def only_the_help(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content)["text"] == MSG.help():
+            return ok({})
+        if isinstance(refused, Exception):
+            raise refused
+        return refused
+
+    send.mock(side_effect=only_the_help)
+    lost, denied = metric("status", "send_failed"), metric("status", "denied")
+    poller = Poller(telegram, dispatcher)
+    with capture_logs() as logs:
+        await poller.handle(
+            [
+                update(ALLOWED, "/status"),
+                update(STRANGER, "/status", 2),
+                update(ALLOWED, "/help", 3),
+            ]
+        )
+    assert [(m["chat_id"], m["text"]) for m in sent_messages(send)] == [(ALLOWED, MSG.help())]
+    failed = [dict(entry) for entry in logs if entry["event"] == "bot_reply_failed"]
+    assert all(entry.pop("error") for entry in failed)
+    line = {"event": "bot_reply_failed", "log_level": "warning"}
+    assert failed == [
+        {**line, "chat_id": ALLOWED, "command": "status"},
+        {**line, "chat_id": STRANGER, "command": "unlinked"},
+    ]
+    outcomes = [e["outcome"] for e in logs if e["event"] == "bot_update"]
+    assert outcomes == ["send_failed", "ok"]
+    assert (metric("status", "send_failed"), metric("status", "denied")) == (lost + 1, denied + 1)
+    assert poller.offset == 4
+
+
 async def test_updates_without_text_are_ignored(dispatcher: Dispatcher, send: respx.Route) -> None:
     await dispatcher.handle(Update.model_validate({"update_id": 3}))
     assert send.call_count == 0

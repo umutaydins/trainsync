@@ -444,10 +444,11 @@ changes that a review applied for you are told without those buttons. With a `DA
 begins with `https://` there is also a link to the web's inbox, a page that comes with P9.8. In a group
 everybody can press, as everybody can `/log` there.
 Where `PROPOSALS_LLM_ENABLED` is on, a program's proposal also has a button that asks Claude for an
-explanation; the message says before the press what goes to Anthropic: the numbers, with the exercises the
-proposal names and the loads you lifted, where there are any. The text, or why there is none, follows
-within half a minute, while the bot goes on answering everybody else. One press asks at most once, and a
-second one asks for nothing while a text is under way or was sent.
+explanation; the message says before the press what goes to Anthropic: the reasons and the numbers, with the
+exercises the proposal names and the loads you lifted, where there are any, and not your scale readings or
+your goal for the scale. The text, or why there is none, follows within half a minute, while the bot goes
+on answering everybody else. One press asks at most once, and a second one asks for nothing while a text
+is under way or was sent.
 
 **Natural-language questions** (optional): with `ANTHROPIC_API_KEY` set, any plain text such as
 "how far did I run in September?" goes to Claude with four tools that map 1:1 to read endpoints

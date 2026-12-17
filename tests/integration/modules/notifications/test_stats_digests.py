@@ -3,10 +3,12 @@
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from typing import Any
 
 import httpx
 import pytest
 import respx
+from prometheus_client import REGISTRY
 from pydantic import SecretStr
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -18,11 +20,14 @@ from tests.support.messages import NEUTRAL_EN as MSG
 from tests.support.stats_data import Lift, Seeder
 from tests.support.telegram import BOT_TOKEN, BOT_URL, TELEGRAM, ok, sent_messages
 from trainsync.integrations.telegram.client import TelegramApi
+from trainsync.modules.chat.repository import TelegramChatRepository
 from trainsync.modules.coach.categories import Category
 from trainsync.modules.coach.lines import SAVAGE_MAX
 from trainsync.modules.coach.packs import messages_for
 from trainsync.modules.coach.voice import build_voice
+from trainsync.modules.notifications import digest
 from trainsync.modules.notifications.digest import DigestDeps, run_digests
+from trainsync.modules.stats.totals import StatsSummary
 from trainsync.modules.users.settings import UserSettingsRepository
 
 ISTANBUL, NEW_YORK = "Europe/Istanbul", "America/New_York"
@@ -79,6 +84,11 @@ async def _set(
         )
 
 
+def _metric(outcome: str) -> float:
+    labels = {"channel": "telegram", "outcome": outcome}
+    return REGISTRY.get_sample_value("notifications_total", labels) or 0.0
+
+
 def _deps(
     sessionmaker: async_sessionmaker[AsyncSession], api: TelegramApi, clock: Clock, redis: Redis
 ) -> DigestDeps:
@@ -109,6 +119,67 @@ async def test_monday_morning_sends_last_week_once_in_each_zone(
     assert first["text"].startswith("Your week (19-25 Oct)")
     assert "Workouts 1 · sets 1 · 400 kg" in first["text"]
     assert second["chat_id"] == 1002
+
+
+@pytest.mark.parametrize("to_idle", [True, False], ids=["it is somebody else's now", "nobody's"])
+async def test_a_chat_that_is_not_the_user_s_any_more_gets_no_digest_of_theirs(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    users: Users,
+    telegram: tuple[TelegramApi, respx.Route],
+    redis: Redis,
+    to_idle: bool,
+) -> None:
+    """P9.9, J2: the tick reads its users once, and the message to Istanbul comes first. Nothing
+    stays claimed, so the digest goes to the chat that New York links next."""
+    api, send = telegram
+    clock = Clock(datetime(2026, 10, 26, 13, 0, tzinfo=UTC))  # Mon 16:00 Istanbul, 09:00 NY
+
+    async def changed(request: httpx.Request) -> httpx.Response:
+        async with sessionmaker.begin() as session:
+            chats = TelegramChatRepository(session)
+            if to_idle:
+                await chats.link(1002, users.idle, clock.now)
+            else:
+                await chats.unlink_user(users.new_york)
+        return ok({})
+
+    send.mock(side_effect=changed)
+    deps = _deps(sessionmaker, api, clock, redis)
+    before = _metric("digest_unlinked")
+    outcomes = await run_digests(deps)
+    assert (outcomes[users.istanbul], outcomes[users.new_york]) == (["sent"], ["unlinked"])
+    assert [m["chat_id"] for m in sent_messages(send)] == [1001]
+    assert _metric("digest_unlinked") == before + 1
+
+    send.mock(side_effect=None, return_value=ok({}))
+    await link_chat(sessionmaker, 1004, users.new_york)
+    outcomes = await run_digests(deps)
+    assert (outcomes[users.istanbul], outcomes[users.new_york]) == (["duplicate"], ["sent"])
+    assert [m["chat_id"] for m in sent_messages(send)] == [1001, 1004]
+
+
+async def test_a_chat_that_changes_while_the_digest_is_made_is_seen_too(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    users: Users,
+    telegram: tuple[TelegramApi, respx.Route],
+    redis: Redis,
+) -> None:
+    """Its user took another one, and the old one went to somebody else."""
+    api, send = telegram
+    real = digest.summary_of
+
+    async def meanwhile(*args: Any) -> StatsSummary:
+        summary = await real(*args)
+        await link_chat(sessionmaker, 1004, users.istanbul)
+        await link_chat(sessionmaker, 1001, users.idle)
+        return summary
+
+    clock = Clock(datetime(2026, 10, 26, 6, 0, tzinfo=UTC))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(digest, "summary_of", meanwhile)
+        outcomes = await run_digests(_deps(sessionmaker, api, clock, redis))
+    assert outcomes[users.istanbul] == ["sent"]
+    assert [m["chat_id"] for m in sent_messages(send)] == [1004]
 
 
 async def test_quiet_hours_hold_the_digest_and_the_first_sends_the_month(

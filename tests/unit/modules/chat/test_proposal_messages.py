@@ -584,8 +584,9 @@ Under the 6 planned sets a week that the app plans for a muscle at least. One se
 
 Nothing changes until you approve. Approving applies all of it.
 
-Explain sends the numbers of this proposal to Anthropic, an AI provider, with the exercises it \
-names and the loads you lifted, where there are any."""
+Explain sends the reasons and the numbers of this proposal to Anthropic, an AI provider, with the \
+exercises it names and the loads you lifted, where there are any. Your scale readings and your \
+goal for the scale are not sent."""
     )
     assert reply.keyboard == (
         (Button("✅ Approve", "pr:12:a"), Button("❌ Reject", "pr:12:r")),
@@ -952,9 +953,9 @@ def test_the_notice_in_turkish_stands_below_the_last_line() -> None:
     reply = message(answered((PAST, [sets(3, 4)])), "tr", explain=True)
     footer = FOOTERS["neutral", "tr"]
     assert reply.text.endswith(
-        f"\n\n{footer}\n\nAçıkla'ya dokunursan bu önerinin sayıları, varsa adı geçen "
-        "egzersizler ve kaldırdığın yükler de dahil, bir yapay zekâ sağlayıcısı olan Anthropic'e "
-        "gönderilir."
+        f"\n\n{footer}\n\nAçıkla'ya dokunursan bu önerinin gerekçeleri ve sayıları, varsa adı "
+        "geçen egzersizler ve kaldırdığın yükler de dahil, bir yapay zekâ sağlayıcısı olan "
+        "Anthropic'e gönderilir. Tartı ölçümlerin ve tartı hedefin gönderilmez."
     )
     assert reply.keyboard is not None
     assert reply.keyboard[-1] == (Button("💬 Açıkla (yapay zekâ)", "pr:12:e"),)

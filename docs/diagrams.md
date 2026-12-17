@@ -2180,8 +2180,9 @@ sequenceDiagram
                     S->>DB: weights, goals, each goal's series
                     S-->>Cron: TrendOut, GoalProgressOut
                     Cron->>Cron: training and the verdict in the user's tone,<br/>then scale, food and goals, the same in every tone
-                    Cron->>TG: sendMessage to the linked chat
-                    Note over Cron,DB: definite failure → release the claim, next tick retries,<br/>unknown outcome → keep it
+                    Cron->>DB: the user's chat as it is now (P9.9)
+                    Cron->>TG: sendMessage to that chat
+                    Note over Cron,DB: no chat any more → release the claim, send nothing<br/>definite failure → release the claim, next tick retries,<br/>unknown outcome → keep it
                 end
             end
         end
@@ -2758,11 +2759,11 @@ sequenceDiagram
                 W-->>W: hold it until they end
             else
                 W->>W: the message: why, what changes, the buttons
-                W->>DB: claim (user_id, proposal, its id), COMMIT
-                alt already claimed
+                W->>DB: claim (user_id, proposal, its id),<br/>the user's chat as it is now, COMMIT
+                alt already claimed, or no chat any more (then without a claim)
                     W-->>W: send nothing
                 else claimed
-                    W->>TG: sendMessage to the linked chat
+                    W->>TG: sendMessage to that chat
                     Note over W,DB: definite failure → release the claim,<br/>the next tick tries again<br/>unknown outcome → keep it
                 end
             end

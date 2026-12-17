@@ -5,8 +5,9 @@ the trend weight and the goals as they are that day (P9.9, `chat/weekly.py`); on
 month's summary alone. Quiet hours hold it until they end (the same local day). Each digest is
 claimed once in `notifications` (object id: the first day of the period as yyyymmdd) before it is
 built, so two cron runs or a restart never send it twice; a period with nothing in it is claimed
-and not sent. Delivery errors follow the check-in prompt: released after a definite failure, kept
-after an unknown outcome.
+and not sent. The user's chat is read again right before the send, as for a proposal: who has none
+by then gets nothing, and the claim is released. Delivery errors follow the check-in prompt:
+released after a definite failure, kept after an unknown outcome.
 """
 
 from dataclasses import dataclass
@@ -42,7 +43,7 @@ from trainsync.modules.coach.schedule import is_quiet
 from trainsync.modules.coach.voice import CoachVoice
 from trainsync.modules.notifications.checkin import day_key
 from trainsync.modules.notifications.models import NotificationKind
-from trainsync.modules.notifications.recipients import Recipient, recipients
+from trainsync.modules.notifications.recipients import Recipient, linked_chat, recipients
 from trainsync.modules.notifications.repository import NotificationRepository
 from trainsync.modules.stats.goal_router import progress_of
 from trainsync.modules.stats.goals import GoalRepository
@@ -149,7 +150,7 @@ async def run_digests(deps: DigestDeps) -> dict[int, list[str]]:
 
 
 async def digests_for(deps: DigestDeps, who: Recipient) -> list[str]:
-    """Outcomes: disabled / quiet / duplicate / empty / sent / unknown / failed."""
+    """Outcomes: disabled / quiet / duplicate / empty / unlinked / sent / unknown / failed."""
     if not who.settings.stats_digest_enabled:
         return ["disabled"]
     now = deps.clock()
@@ -173,8 +174,14 @@ async def _one(
     text = await _text(deps, principal, digest, now)
     if text is None:
         return _count("empty")  # keep the claim: nothing to say about this period
+    async with deps.sessionmaker.begin() as session:
+        chat_id = await linked_chat(session, who.user_id)
+        if chat_id is None:
+            notes = NotificationRepository(session, who.user_id)
+            await notes.release(digest.kind, digest.object_id)
+            return _count("unlinked")
     try:
-        await telegram.send_message(who.chat_id, text)
+        await telegram.send_message(chat_id, text)
     except TelegramDeliveryUnknownError as exc:
         log.warning("digest_delivery_unknown", kind=digest.kind.value, error=str(exc))
         return _count("unknown")

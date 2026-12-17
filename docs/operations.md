@@ -835,7 +835,8 @@ Design: [ADR 0038](decisions/0038-progress-stats-aggregation.md), task
   object id = first day of the period, `yyyymmdd`) claimed before sending, so restarts and
   overlapping ticks never send it twice. A period with nothing trained, logged or checked in is
   claimed and not sent. A definite send failure releases the claim (the next tick retries); a
-  timeout after sending keeps it.
+  timeout after sending keeps it. A user whose chat was unlinked, or linked to somebody else, since
+  the tick began gets nothing, and the claim is released too (P9.9).
 - **Quiet hours**: a digest that falls in the user's quiet hours waits until they end (same local
   day), unlike the coach's timed messages, which are dropped.
 - **One user off**: `stats_digest_enabled: false` in `PATCH /v1/me/settings` (null = the
@@ -852,7 +853,7 @@ Design: [ADR 0038](decisions/0038-progress-stats-aggregation.md), task
   the error);
   `scripts/mac-prod.sh compose exec postgres psql -U trainsync -c "select user_id, kind, object_id, sent_at from notifications where kind like 'stats_digest_%' order by sent_at desc limit 20"`.
 - **Metrics**: `notifications_total{channel="telegram", outcome="digest_<outcome>"}` (sent,
-  empty, quiet, duplicate, failed, unknown) on the worker; `stats_cache_total{outcome}` (`hit`,
+  empty, quiet, duplicate, unlinked, failed, unknown) on the worker; `stats_cache_total{outcome}` (`hit`,
   `miss`, `error` = Redis unavailable, computed instead) on the API and the worker for the
   statistics cache of windows of `STATS_CACHE_MIN_DAYS` (180) or more. A stale cache entry needs
   no action: any write bumps the user's data version and the old key expires after
@@ -869,8 +870,9 @@ and [diagrams §43](diagrams.md#43-sequence--a-proposal-in-the-chat-p99-adr-0048
   latest on the day after the review. What was decided, has expired or is stale by then is not sent.
 - **Once**: one `notifications` row per proposal (`proposal`, object id = `proposals.id`), claimed before
   the send. A definite failure releases it and the next tick tries again; a timeout after sending keeps
-  it. A worker that dies between the two loses the message: the proposal still waits
-  (`GET /v1/proposals?status=pending`).
+  it. Nothing stays claimed for a user whose chat was unlinked, or linked to somebody else, since the
+  tick began: they get it in the chat they link next, if that is in time. A worker that dies between
+  the two loses the message: the proposal still waits (`GET /v1/proposals?status=pending`).
 - **Off**: the digests' switches (above).
 - **A press** of a button goes from the bot to the API as the user the chat is linked to at that moment.
   The bot decides nothing; the API's own lines are `proposal_decided` and `proposal_refused`.
@@ -893,7 +895,7 @@ and [diagrams §43](diagrams.md#43-sequence--a-proposal-in-the-chat-p99-adr-0048
   | | `proposal_message_failed` | `error` | one message could not be made; the others went out. With the type of the error |
   | bot | `bot_proposal` | `info` | a press and its `outcome`: `approved`, `rejected`, `decided` (before), `stale`, `no_fit`, `gone`; of an explanation `explained` once its text was sent, `gone`, or the API's code (`llm_daily_limit`, `llm_timeout`, `llm_unavailable`, `llm_no_answer`, `llm_disabled`) |
   | | `bot_chat_changed` | `info` | an explanation or its refusal was not sent: since the press the chat was unlinked or linked to another user |
-  | | `bot_reply_failed`, `bot_read_api_failed` | `warning` | Telegram did not take a message, or the API was not reached; not only for proposals. After an explanation the next press asks again |
+  | | `bot_reply_failed`, `bot_read_api_failed` | `warning` | Telegram did not take a message, also under a flood limit that outlasts the client's tries, or the API was not reached; not only for proposals. Such a message is lost, and the bot goes on. After an explanation the next press asks again |
   | | `bot_later_failed` | `error` | an explanation ended in an error that no code expected, named by its type; the bot goes on |
   | | `bot_button_ack_failed`, `bot_buttons_not_removed` | `info` | Telegram did not take the toast, or left the buttons on; a press of an old button changes nothing |
   | | `bot_goal_failed` | `warning` | `/progress` without one goal, which the API answered with an error |
@@ -901,7 +903,7 @@ and [diagrams §43](diagrams.md#43-sequence--a-proposal-in-the-chat-p99-adr-0048
   `scripts/mac-prod.sh compose exec postgres psql -U trainsync -c "select p.id, p.user_id, p.kind, p.status, p.review_date, n.sent_at from proposals p left join notifications n on n.kind = 'proposal' and n.object_id = p.id and n.user_id = p.user_id where p.source = 'rules' order by p.id desc limit 20"`
   shows which were announced.
 - **Metrics**: `notifications_total{channel="telegram", outcome="proposal_<outcome>"}` (sent, quiet,
-  duplicate, failed, unknown) on the worker; `quiet` counts every tick that a proposal waits.
+  duplicate, unlinked, failed, unknown) on the worker; `quiet` counts every tick that a proposal waits.
 
 ## Owner checks
 

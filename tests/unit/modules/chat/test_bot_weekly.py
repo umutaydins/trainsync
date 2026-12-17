@@ -422,6 +422,60 @@ async def test_less_than_before_is_no_way_to_a_goal_of_more(
 
 
 @pytest.mark.parametrize(
+    ("current", "status", "line"),
+    [
+        pytest.param(116.67, "ok", "116.67 kg, goal of 100 kg reached", id="past it"),
+        pytest.param(116.67, "insufficient_data", "116.67 kg, goal of 100 kg reached", id="once"),
+        pytest.param(100.0, "achieved", "100 kg, goal of 100 kg reached", id="on it"),
+        # 100.004 is past it to the API, which answers 100.0.
+        pytest.param(100.0, "ok", "100 kg, goal of 100 kg reached", id="on it by rounding"),
+        pytest.param(99.4, "ok", "99.4 kg → 100 kg", id="short of it"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("kind", "name"),
+    [
+        ("e1rm", "Bench Press, estimated 1RM"),
+        ("weekly_volume", "Volume, last full week"),
+        ("running_km", "Running, last full week"),
+    ],
+)
+async def test_a_goal_of_more_without_a_start_is_reached_from_its_target_on(
+    kind: str, name: str, current: float, status: str, line: str
+) -> None:
+    """J3: set before the first value, it has no start, and the API takes it for a way down once it
+    is passed: `ok`, or `insufficient_data` with one value alone."""
+    state = goal(
+        kind,
+        "Bench Press",
+        start=None,
+        progress_pct=None,
+        target=100.0,
+        current=current,
+        status=status,
+    )
+    if kind == "running_km":
+        line = line.replace("kg", "km")
+    if kind == "weekly_volume":  # whole kilograms
+        line = line.replace("116.67", "117").replace("99.4", "99")
+    found = await lines(goals=[state])
+    assert [text for text in found if text.startswith("🎯")] == [f"🎯 {name}: {line}"]
+
+
+@pytest.mark.parametrize(
+    ("kind", "line"),
+    [("weight", "Scale trend: 79.5 kg → 75 kg"), ("body_fat_pct", "BF trend: 79.5% → 75%")],
+)
+async def test_a_goal_that_can_go_down_is_not_reached_above_its_target(
+    kind: str, line: str
+) -> None:
+    """Without a start too: there the API's `ok` is right."""
+    state = goal(kind, start=None, progress_pct=None, status="ok", current=79.5, target=75.0)
+    found = await lines(goals=[state])
+    assert [text for text in found if text.startswith("🎯")] == [f"🎯 {line}"]
+
+
+@pytest.mark.parametrize(
     "state",
     [
         pytest.param(goal(points=[]), id="carried forward"),

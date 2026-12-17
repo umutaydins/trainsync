@@ -142,7 +142,11 @@ def _goal(progress: GoalProgressOut, exercise: str | None, msg: Messages) -> str
         # The API takes a target below the start for a way down, whatever the kind: 5 km a week
         # would have "reached" one of 25 that was set after a week of 30.
         return msg.neutral(NeutralKey.GOAL, **fields)
-    if progress.status is GoalStatus.ACHIEVED:
+    reached = progress.status is GoalStatus.ACHIEVED
+    if progress.kind in ONLY_UPWARD and start is None:
+        # Set before the first value: the API takes it for a way down too, once it is passed.
+        reached = progress.current >= progress.target
+    if reached:
         return msg.neutral(NeutralKey.GOAL_REACHED, **fields)
     if share is None or share < 0:  # no start to count from, or further away than at the start
         return msg.neutral(NeutralKey.GOAL, **fields)

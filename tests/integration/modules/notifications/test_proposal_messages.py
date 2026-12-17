@@ -570,6 +570,70 @@ async def test_an_error_before_a_user_s_messages_leaves_the_others_theirs(world:
     }
 
 
+# ---------------------------------------------------------------- a chat that changes within a tick
+
+
+def while_sending(world: World, change: Callable[[TelegramChatRepository], Awaitable[Any]]) -> None:
+    """Somebody links or unlinks a chat while the next message is on its way."""
+
+    async def changed(request: httpx.Request) -> httpx.Response:
+        async with world.sessionmaker.begin() as session:
+            await change(TelegramChatRepository(session))
+        world.send.mock(side_effect=None, return_value=ok({}))
+        return ok({})
+
+    world.send.mock(side_effect=changed)
+
+
+@pytest.mark.parametrize("to_carol", [True, False], ids=["it is Carol's now", "nobody's"])
+async def test_a_chat_that_is_not_the_user_s_any_more_gets_nothing_of_theirs(
+    world: World, to_carol: bool
+) -> None:
+    """J2: the tick reads its users once, and the message to Alice comes before Bob's. Nothing stays
+    claimed, so Bob gets his in the chat that he links next."""
+    carol = await add_user(world.sessionmaker, "carol@example.com", AUCKLAND, 1003, 115)
+    of_alice, of_bob = [await world.propose_targets(user) for user in (world.alice, world.bob)]
+
+    async def change(chats: TelegramChatRepository) -> None:
+        if to_carol:
+            await chats.link(world.bob.chat, carol.id, world.now)
+        else:
+            await chats.unlink_user(world.bob.id)
+
+    while_sending(world, change)
+    before = _metric("proposal_unlinked")
+    assert await world.tick() == {
+        world.alice.id: ["sent"],
+        world.bob.id: ["unlinked"],
+        carol.id: [],
+    }
+    assert [body["chat_id"] for body in world.sent()] == [world.alice.chat]
+    assert await world.claims() == {(world.alice.id, of_alice)}
+    assert _metric("proposal_unlinked") == before + 1
+
+    await link_chat(world.sessionmaker, 1004, world.bob.id)
+    assert (await world.tick())[world.bob.id] == ["sent"]
+    assert [body["chat_id"] for body in world.sent()] == [world.alice.chat, 1004]
+    assert await world.claims() == {(world.alice.id, of_alice), (world.bob.id, of_bob)}
+
+
+async def test_who_moved_to_another_chat_within_the_tick_gets_it_there(world: World) -> None:
+    for user in (world.alice, world.bob):
+        await world.propose_targets(user)
+    while_sending(world, lambda chats: chats.link(1004, world.bob.id, world.now))
+    assert await world.tick() == {world.alice.id: ["sent"], world.bob.id: ["sent"]}
+    assert [body["chat_id"] for body in world.sent()] == [world.alice.chat, 1004]
+
+
+async def test_every_message_asks_anew_whose_chat_it_is(world: World) -> None:
+    """Also the second one of the same user."""
+    for_program, _ = await world.propose(world.alice), await world.propose_targets(world.alice)
+    while_sending(world, lambda chats: chats.unlink_user(world.alice.id))
+    assert (await world.tick())[world.alice.id] == ["sent", "unlinked"]
+    assert len(world.sent()) == 1
+    assert await world.claims() == {(world.alice.id, for_program)}
+
+
 # ---------------------------------------------------------------- the opener of max profanity
 
 LOW_ADHERENCE = {

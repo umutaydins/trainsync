@@ -267,6 +267,38 @@ async def test_everybody_else_is_answered_while_a_text_is_under_way(
     assert of(logs, "bot_proposal") == [line("explained")]
 
 
+async def test_a_flood_limit_on_another_reply_leaves_the_text_under_way(
+    http: httpx.AsyncClient, router: respx.MockRouter
+) -> None:
+    """J1: it ended the process, which gave the key back, and Telegram delivered the press again to
+    the next one: one more paid request at each start while the limit lasted."""
+    refused = asyncio.Event()
+
+    async def after_the_other(request: httpx.Request) -> httpx.Response:
+        await refused.wait()
+        return explained()
+
+    def limited(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content)["chat_id"] == CHAT:
+            return ok({})
+        refused.set()
+        return error(429, "Too Many Requests", retry_after=3)
+
+    router["explain"].mock(side_effect=after_the_other)
+    router["send"].mock(side_effect=limited)
+    bot = Bot(http, router)
+    with capture_logs() as logs:
+        async with asyncio.timeout(5):  # red instead of two that wait for each other
+            await Poller(bot.telegram, bot.dispatcher).handle(
+                [press(), message(OTHER_CHAT, "/help")]
+            )
+        await finished(bot.dispatcher)
+    assert [entry["chat_id"] for entry in of(logs, *WENT_WRONG)] == [OTHER_CHAT]
+    assert bot.messages[-1] == (CHAT, SHOWN["en"])
+    assert router["explain"].call_count == 1
+    assert bot.store.ttls == {KEY: 8 * 24 * 3600}
+
+
 async def test_its_question_whose_chat_it_is_overwrites_no_newer_answer(
     http: httpx.AsyncClient, router: respx.MockRouter
 ) -> None:

@@ -10,6 +10,9 @@ minutes that looks by itself, so no review queues anything and a lost job loses 
 - "Sent" is a claim in `notifications` (`proposal`, object id = the proposal's), committed before
   the send, released after a definite failure and kept after an unknown outcome, as in flow 6b. A
   worker that dies between the claim and the send loses the message; the proposal waits on the web.
+- The user's chat is read again with the claim, right before the send: it can have been unlinked, or
+  linked to somebody else, since the tick began. Who has none by then gets nothing, and nothing
+  stays claimed.
 - An error in one message holds back no other one, neither another user's nor the same user's.
 """
 
@@ -34,7 +37,7 @@ from trainsync.modules.coach.context import using_context
 from trainsync.modules.coach.schedule import is_quiet
 from trainsync.modules.notifications.digest import CRON_MINUTES, DIGEST_CTX_KEY, DigestDeps
 from trainsync.modules.notifications.models import NotificationKind
-from trainsync.modules.notifications.recipients import Recipient, recipients
+from trainsync.modules.notifications.recipients import Recipient, linked_chat, recipients
 from trainsync.modules.notifications.repository import NotificationRepository
 from trainsync.modules.proposals.models import Proposal
 from trainsync.modules.proposals.repository import ProposalRepository
@@ -64,7 +67,7 @@ async def run_proposals(deps: DigestDeps) -> dict[int, list[str]]:
 
 
 async def proposals_for(deps: DigestDeps, telegram: TelegramApi, who: Recipient) -> list[str]:
-    """Outcomes: disabled / quiet / duplicate / sent / unknown / failed / error."""
+    """Outcomes: disabled / quiet / duplicate / unlinked / sent / unknown / failed / error."""
     if not who.settings.stats_digest_enabled:
         return ["disabled"]
     now = deps.clock()
@@ -119,9 +122,13 @@ async def _announce(
         notes = NotificationRepository(session, who.user_id)
         if not await notes.claim(NotificationKind.PROPOSAL, proposal.id, now):
             return _count("duplicate")
+        chat_id = await linked_chat(session, who.user_id)
+        if chat_id is None:
+            await notes.release(NotificationKind.PROPOSAL, proposal.id)
+            return _count("unlinked")
     fields = {"user_id": who.user_id, "proposal_id": proposal.id}
     try:
-        await telegram.send_message(who.chat_id, text, reply.keyboard)
+        await telegram.send_message(chat_id, text, reply.keyboard)
     except TelegramDeliveryUnknownError as exc:
         log.warning("proposal_delivery_unknown", **fields, error=str(exc))
         return _count("unknown")  # keep the claim: better no message than two

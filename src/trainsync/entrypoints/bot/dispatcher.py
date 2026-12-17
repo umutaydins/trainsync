@@ -190,6 +190,9 @@ class Dispatcher:
         BOT_UPDATES.labels(label, outcome).inc()
 
     async def _send(self, chat_id: int, reply: Reply, label: str, outcome: str) -> str:
+        """A reply that Telegram does not take is lost, also for a flood limit that outlasts the
+        client's tries: raised, it would end the process, and the next one would get the update
+        again."""
         if not reply.text:
             return "duplicate"  # a feature recognised a redelivered update: nothing to say
         text = reply.text
@@ -199,7 +202,7 @@ class Dispatcher:
                 text = await self._voice.decorate(text)
         try:
             await self._telegram.send_message(chat_id, text, reply.keyboard)
-        except (TelegramError, TelegramUnavailableError) as exc:
+        except (TelegramError, TelegramRetryAfterError, TelegramUnavailableError) as exc:
             log.warning("bot_reply_failed", chat_id=chat_id, command=label, error=str(exc))
             return "send_failed"
         return outcome
@@ -297,11 +300,7 @@ class Dispatcher:
                 await self._send_beside(chat_id, down)
 
     async def _send_beside(self, chat_id: int, reply: Reply) -> bool:
-        try:
-            return await self._send(chat_id, reply, "button", "ok") == "ok"
-        except TelegramRetryAfterError as exc:
-            log.warning("bot_reply_failed", chat_id=chat_id, command="button", error=str(exc))
-            return False
+        return await self._send(chat_id, reply, "button", "ok") == "ok"
 
     async def _answer(self, query: CallbackQuery, chat_id: int, toast: str = "") -> bool:
         """Stops the button's spinner; False when Telegram did not take it."""
