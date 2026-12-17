@@ -1,6 +1,6 @@
 """Requests and answers of `/v1/body` (P9.1, ADR 0042; the totals of a day P9.2, ADR 0049).
 
-Units are fixed per kind (`KIND_UNITS`); the server never converts. Every number of an answer is
+Units are fixed per kind (`KIND_UNITS`); these routes never convert. Every number of an answer is
 a JSON number.
 """
 

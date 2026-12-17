@@ -64,8 +64,10 @@ router = APIRouter(prefix=INGEST_PATH, tags=["me"])
         "- **Start date**: ISO 8601 with time and offset; a day's total takes a plain day too.\n\n"
         "A line that cannot be used is left out and the others are stored; `problems` has each "
         "kind of problem with its first line. A day's total of 0 is left out without one. A sample "
-        "that trainsync has is not stored again, and of two totals of a day the higher stays, so "
-        "the same lines can be sent any number of times. No answer repeats what a line held."
+        "that trainsync has is not stored again. Of two totals of one kind and day the higher "
+        "stays if they came in separate requests; different ones in a single request are all "
+        "refused. So the same lines can be sent any number of times. No answer repeats what a line "
+        "held."
     ),
     response_model=IngestOut,
     responses={

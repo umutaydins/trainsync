@@ -66,8 +66,9 @@ def no_line_used(sent: int, line: int, problem: str) -> str:
 # ---------------------------------------------------------------- what can be wrong with a line
 
 
-# Of a line with several faults only the first is named, in the order parts, kind, value, unit,
-# date, so that the counts add up to the lines.
+# Of a line with several faults only the first is named, so that the counts add up to the lines. The
+# order: parts, kind, value not a plain number, unit, two readings, range, date. Whether a value has
+# two readings or is too high depends on its unit. Several totals of a day are judged last.
 class ProblemCode(StrEnum):
     """`unknown_kind` counts as `ignored`, `no_samples` is not about a line, and every other one
     counts as `refused`."""

@@ -293,7 +293,7 @@ export interface paths {
         };
         /**
          * My steps or active energy per day
-         * @description One total per day, as your phone worked it out and your iOS Shortcut sent it: trainsync adds nothing up, and of several totals of a day the highest is kept. The day is the one your phone wrote. A day without a total is left out. `to` defaults to today in your time zone, `from` to 89 days before `to`.
+         * @description One total per day, as your phone worked it out and your iOS Shortcut sent it: trainsync adds nothing up. Of the totals of a day that came in separate requests the highest is kept. The day is the one your phone wrote. A day without a total is left out. `to` defaults to today in your time zone, `from` to 89 days before `to`.
          */
         get: operations["get_daily_totals_v1_body_daily_totals_get"];
         put?: never;
@@ -515,7 +515,7 @@ export interface paths {
          *     - **Unit**: kg, lb or st; cm, m, in or ft; kcal or kJ. It is not read for a body fat, a heart rate and steps, which have one unit each.
          *     - **Start date**: ISO 8601 with time and offset; a day's total takes a plain day too.
          *
-         *     A line that cannot be used is left out and the others are stored; `problems` has each kind of problem with its first line. A day's total of 0 is left out without one. A sample that trainsync has is not stored again, and of two totals of a day the higher stays, so the same lines can be sent any number of times. No answer repeats what a line held.
+         *     A line that cannot be used is left out and the others are stored; `problems` has each kind of problem with its first line. A day's total of 0 is left out without one. A sample that trainsync has is not stored again. Of two totals of one kind and day the higher stays if they came in separate requests; different ones in a single request are all refused. So the same lines can be sent any number of times. No answer repeats what a line held.
          */
         post: operations["ingest_v1_health_ingest_post"];
         delete?: never;

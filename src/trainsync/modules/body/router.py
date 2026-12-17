@@ -186,9 +186,9 @@ async def get_trend(
     summary="My steps or active energy per day",
     description=(
         "One total per day, as your phone worked it out and your iOS Shortcut sent it: trainsync "
-        "adds nothing up, and of several totals of a day the highest is kept. The day is the one "
-        "your phone wrote. A day without a total is left out. `to` defaults to today in your time "
-        "zone, `from` to 89 days before `to`."
+        "adds nothing up. Of the totals of a day that came in separate requests the highest is "
+        "kept. The day is the one your phone wrote. A day without a total is left out. `to` "
+        "defaults to today in your time zone, `from` to 89 days before `to`."
     ),
     response_model=DailyTotalsOut,
     response_model_by_alias=True,

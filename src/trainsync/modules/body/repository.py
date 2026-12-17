@@ -27,6 +27,16 @@ type HevyRemoval = Literal["all", "none"] | date
 
 
 @dataclass(frozen=True, slots=True)
+class SampleValue:
+    """One sample of a device, before it is stored."""
+
+    kind: MeasurementKind
+    measured_at: datetime
+    value: Decimal
+    source_name: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class DayValue:
     """A provider's value of `kind` on a local date (Hevy keeps one per date)."""
 

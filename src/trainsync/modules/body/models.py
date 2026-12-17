@@ -42,7 +42,8 @@ class MeasurementSource(StrEnum):
     HEVY = "hevy"  # Hevy's body measurements, one per kind and date (P9.16)
 
 
-# One unit per kind: the server never converts.
+# One unit per kind, and nothing here converts: what comes in another unit is converted before it
+# gets here (`modules/apple_health/kinds.py`).
 KIND_UNITS: dict[MeasurementKind, str] = {
     MeasurementKind.WEIGHT: "kg",
     MeasurementKind.BODY_FAT_PCT: "%",
