@@ -49,6 +49,7 @@ def gateway() -> Iterator[respx.MockRouter]:
         router.get("/webhooks/hevy").respond(405)
         router.get("/auth/strava/login").respond(302, headers={"Location": "https://strava"})
         router.get("/v1/sync/status").respond(401)
+        router.post("/v1/health/ingest").respond(401)
         router.get("/v1/auth/registration").respond(200, json={"mode": "invite"})
         router.route(name="fallback").respond(404)
         yield router
@@ -76,6 +77,7 @@ def test_healthy_gateway_passes(
     assert "auth: /auth/strava/login forwarded (302)" in out
     assert "webhooks: /webhooks/strava forwarded (403)" in out
     assert "webhooks: /webhooks/hevy forwarded (405)" in out
+    assert "ok    api: /v1/health/ingest refuses a made-up token (401)" in out
     assert "blocked: /metrics is 404 (404)" in out
     assert "blocked: /webhooks is 404 (404)" in out
     assert "FAIL" not in out
@@ -128,6 +130,38 @@ def test_an_allowlisted_route_that_is_not_served_fails(
     code, out = _run(capsys, "--url", BASE)
     assert code == 1
     assert f"FAIL  api: /v1/sync/status forwarded ({status})" in out
+
+
+@pytest.mark.parametrize("status", [200, 400, 403, 404, 422, 429, 500, 502, 503])
+def test_a_made_up_health_token_must_be_refused_with_401(
+    gateway: respx.MockRouter, capsys: pytest.CaptureFixture[str], status: int
+) -> None:
+    """P9.2: for a probe of a route each of these below 500 but the 404 counts as forwarded; here
+    nothing but the 401 shows that the route is there and that its credential is asked for."""
+    gateway.post("/v1/health/ingest").respond(status)
+    code, out = _run(capsys, "--url", BASE)
+    assert code == 1
+    assert f"FAIL  api: /v1/health/ingest refuses a made-up token ({status})" in out
+    assert out.count("FAIL  ") == 1
+
+
+def test_the_refusal_is_asked_for_with_a_token_nobody_was_given(
+    gateway: respx.MockRouter, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ingest = gateway.post("/v1/health/ingest").respond(401)
+    _, out = _run(capsys, "--url", BASE)
+    [call] = ingest.calls
+    assert call.request.headers["Authorization"] == "Bearer public-check-not-a-token"
+    assert "public-check-not-a-token" not in out
+
+
+def test_an_ingest_that_cannot_be_reached_fails(
+    gateway: respx.MockRouter, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gateway.post("/v1/health/ingest").mock(side_effect=httpx.ReadTimeout("timed out"))
+    code, out = _run(capsys, "--url", BASE)
+    assert code == 1
+    assert "FAIL  api: /v1/health/ingest refuses a made-up token (ReadTimeout: timed out)" in out
 
 
 def test_missing_security_headers_fail(

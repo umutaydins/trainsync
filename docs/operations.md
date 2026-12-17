@@ -108,9 +108,10 @@ The LaunchAgent runs at login, so a reboot brings the stack back only once a use
 The gateway's access and error logs never carry the query string of `/webhooks/strava` (Strava's
 subscription handshake sends `hub.verify_token` there) or the `X-API-Key` header: a Caddy log
 filter rendered by `scripts/render_gateway.py`, checked by `make prod-check`. Nor do they carry
-the `Authorization` value of `/webhooks/hevy` (Hevy's webhook secret, P9.15): Caddy logs no
+the `Authorization` value of `/webhooks/hevy` (Hevy's webhook secret, P9.15) or of
+`/v1/health/ingest` (a user's health token, P9.2): Caddy logs no
 credentials unless `log_credentials` is set, which the Caddyfile does not; `make prod-check`
-checks it with a canary value. Lines written
+checks it with a canary value for each. Lines written
 before that filter (deploys before 2026-10-19) may still hold the verify token: `docker compose
 logs` keeps them until the gateway container is recreated, which the next deploy does; rotate
 `STRAVA_WEBHOOK_VERIFY_TOKEN` (Rotating secrets) if those logs ever left the Mac.
@@ -286,10 +287,19 @@ The web app calls the backend from its server-side BFF, so no CORS configuration
 probe of every allowlisted route is forwarded (not 404, not 5xx; the `webhooks` route has two,
 `/webhooks/strava` and `/webhooks/hevy`, which answers a `GET` with the API's 405 since it takes
 only `POST`), every blocked probe (`/metrics`, `/docs`, `/`, `/webhooks`, …) is 404, and
-`/health/live` carries the gateway's security headers. The
+`/health/live` carries the gateway's security headers. A `POST` to `/v1/health/ingest` with a
+made-up token must be answered with 401 and nothing else (P9.2): that shows from outside that the
+route for Apple Health samples is there and asks for its token. It stores nothing; each run leaves
+one `health_ingest_refused` warning in the api's log. The
 scheduled workflow `.github/workflows/public-check.yml` runs it every 6 hours from GitHub's
 network once the repository variable `PUBLIC_CHECK_URL` is set (it skips while it is not).
 GitHub runs schedules only from the default branch, so it starts after the Phase 7 merge.
+
+**Between a merge and its deploy** the scheduled check can be red without anything being wrong: it
+runs `main`'s list of routes against the version that is still in production. So it is with P9.2,
+from the merge until `make deploy`: `/v1/health/ingest` does not exist there yet, and the check says
+`FAIL  api: /v1/health/ingest refuses a made-up token (404)`. The next run after the deploy is green;
+if that line is still red then, the route is missing.
 
 Run from the Mac itself (or any tailnet device), the Funnel name resolves to the Mac's tailnet
 address and the request never touches Funnel's public relays. `public_check.py` then prints

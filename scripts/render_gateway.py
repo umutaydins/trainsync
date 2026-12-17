@@ -30,6 +30,7 @@ class Route:
     probes: list[str]
     rate_limit: str | None = None
     when_env: str | None = None
+    refuses: list[str] = field(default_factory=list)  # for the checks; nothing is rendered from it
 
     def matches(self, path: str) -> bool:
         # Caddy's `path` matcher: exact, or a `*` wildcard (fnmatch's `*` also crosses `/`, as

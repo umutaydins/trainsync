@@ -7,10 +7,12 @@
 3. A missing secret stops compose before anything starts, and the app itself exits with a message
    that names the variable.
 4. The stack starts (own project name and port), then a curl matrix built from routes.toml: every
-   probe of every allowlisted route is forwarded, everything else is 404; body limit, auth rate
-   limit and security headers hold, and the gateway strips X-Acting-User.
+   probe of every allowlisted route is forwarded, every path a route refuses answers a made-up
+   token with 401, everything else is 404; body limit, auth rate limit and security headers hold,
+   and the gateway strips X-Acting-User.
 5. The gateway's logs (access and error) never show the webhook query string (Strava's
-   hub.verify_token), an X-API-Key value or the Authorization value of Hevy's webhook.
+   hub.verify_token), an X-API-Key value, the Authorization value of Hevy's webhook or a token
+   sent to the ingest of health samples.
 
     uv run python scripts/prod_check.py [--keep]
 """
@@ -27,7 +29,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from render_gateway import CADDYFILE, load, render
+from render_gateway import CADDYFILE, Gateway, load, render
 
 ROOT = Path(__file__).resolve().parents[1]
 DUMMY_ENV = ROOT / "deploy" / "prod-check.env"
@@ -52,6 +54,8 @@ BASE = "http://127.0.0.1:18080"
 LONG_RUNNING = ("postgres", "redis", "api", "worker", "bot", "gateway", "backup")
 # Sent as Hevy sends its webhook secret (P9.15): `Authorization: Bearer <secret>`.
 HEVY_LOG_CANARY = "prodcheck-hevy-log-canary"
+# Sent to the paths a route refuses, as a Shortcut sends its health token (P9.2).
+HEALTH_LOG_CANARY = "prodcheck-health-log-canary"
 
 
 def fail(message: str) -> None:
@@ -168,12 +172,14 @@ def check_routes() -> None:
             if status == 404:
                 fail(f"{route.name}: {probe} is not forwarded")
             probes += 1
+    refused = check_refusals(gateway)
     for path in gateway.blocked_probes:
         status, _ = request(path)
         if status != 404:
             fail(f"{path} must be 404 through the gateway, got {status}")
     print(
         f"  routes: {forwarded} forwarded ({probes} probes),"
+        f" {refused} asked with a made-up token (401),"
         f" {len(gateway.blocked_probes)} blocked (404)"
     )
 
@@ -197,6 +203,16 @@ def check_routes() -> None:
     check_acting_user_stripped()
 
 
+def check_refusals(gateway: Gateway) -> int:
+    """How many paths were asked; each must answer a made-up token with 401 and nothing else."""
+    paths = [path for route in gateway.routes if not route.when_env for path in route.refuses]
+    for path in paths:
+        status, _ = request(path, "POST", b"{}", _bearer(HEALTH_LOG_CANARY))
+        if status != 401:
+            fail(f"{path} must answer a made-up token with 401, got {status}")
+    return len(paths)
+
+
 def check_acting_user_stripped() -> None:
     """A tooling key (not a service key) with X-Acting-User is a 403 at the API (ADR 0036). Through
     the gateway the header is gone, so the same call is anything but that 403."""
@@ -205,6 +221,10 @@ def check_acting_user_stripped() -> None:
     if status == 403:
         fail("X-Acting-User reached the API through the gateway")
     print(f"  X-Acting-User is stripped by the gateway ({status} without it)")
+
+
+def _bearer(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
 
 
 def _dummy(key: str) -> str:
@@ -225,20 +245,19 @@ def check_logs() -> None:
     request("/v1/sync/status", headers={"X-API-Key": api_key})  # 401: only the log matters
     # Hevy's webhook secret travels in `Authorization` (P9.15). The API answers 404 here (Hevy is
     # off in deploy/prod-check.env); the gateway has logged the request by then.
-    hevy_headers = {
-        "Authorization": f"Bearer {HEVY_LOG_CANARY}",
-        "Content-Type": "application/json",
-    }
-    request("/webhooks/hevy", "POST", b'{"workoutId": "prodcheck"}', hevy_headers)
+    hevy = _bearer(HEVY_LOG_CANARY)
+    request("/webhooks/hevy", "POST", b'{"workoutId": "prodcheck"}', hevy)
+    # A health token travels the same way (P9.2); `check_refusals` has sent the canary.
     time.sleep(1)
     logs = compose("logs", "--no-color", "gateway").stdout
-    for path in ("/webhooks/strava", "/webhooks/hevy"):
+    for path in ("/webhooks/strava", "/webhooks/hevy", "/v1/health/ingest"):
         if f'"uri":"{path}"' not in logs:
             fail(f"no access log line for {path}: is the gateway logging?")
-    for secret in (token, "hub.verify_token", "prodcheck-challenge", api_key, HEVY_LOG_CANARY):
+    canaries = (api_key, HEVY_LOG_CANARY, HEALTH_LOG_CANARY)
+    for secret in (token, "hub.verify_token", "prodcheck-challenge", *canaries):
         if secret in logs:
             fail(f"the gateway log contains {secret!r}")
-    print("  gateway logs: no webhook query string, no API key, no Hevy webhook secret")
+    print("  gateway logs: no webhook query string, no API key, no Hevy secret, no health token")
 
 
 def main() -> int:

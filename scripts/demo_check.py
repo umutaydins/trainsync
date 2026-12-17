@@ -7,7 +7,8 @@
    through the gateway: reads return the seeded data, the published demo account signs in (the
    web's way in), every other kind of write is 403 with the demo message, /metrics is 404. The
    seeded workouts hold both sources, app and hevy, while Hevy is off: `/v1/me/hevy` is 404 and a
-   write to it or to `/webhooks/hevy` is the demo 403 (P9.19). The in-stack reset command runs
+   write to it or to `/webhooks/hevy` is the demo 403 (P9.19). No health token can be made and
+   nothing can be sent to the ingest of health samples (P9.2). The in-stack reset command runs
    again cleanly.
 3. Tear down with volumes.
 
@@ -194,6 +195,8 @@ def check_writes() -> None:
         ("GET", "/auth/strava/login", None),
         ("PUT", "/v1/me/hevy", b"{}"),
         ("POST", "/webhooks/hevy", b"{}"),
+        ("POST", "/v1/me/apple-health/token", None),
+        ("POST", "/v1/health/ingest", b"{}"),
     ]
     for method, path, body in writes:
         status, headers, raw = request(path, method, body)

@@ -103,6 +103,20 @@ def test_the_hevy_webhook_is_in_the_webhooks_route_with_a_probe_of_its_own() -> 
     assert matcher in gateway.render()
 
 
+def test_the_ingest_of_health_samples_is_the_one_path_that_must_refuse() -> None:
+    """P9.2: it has a credential of its own, so both checks ask it for a 401. It goes through the
+    API's route with its body limit, and what a route refuses changes nothing in the Caddyfile."""
+    routes = gateway.load().routes
+    assert {route.name: route.refuses for route in routes if route.refuses} == {
+        "api": ["/v1/health/ingest"]
+    }
+    (api,) = [route for route in routes if route.name == "api"]
+    assert (api.max_body, api.rate_limit, api.when_env) == ("1MB", None, None)
+    first = next(route for route in routes if route.matches("/v1/health/ingest"))
+    assert first == api
+    assert "/v1/health" not in gateway.render()
+
+
 def test_sign_in_is_rate_limited_before_the_general_api_route_matches() -> None:
     names = [route.name for route in gateway.load().routes]
     assert names.index("account") < names.index("api")

@@ -9,6 +9,8 @@
 # rate_limit  optional per-client-IP limit: `<events>/<window>` (window in Caddy duration units).
 # probes      paths `make prod-check` and `make public-check` request (GET) to prove the route is
 #             forwarded: one for each kind of path the route serves.
+# refuses     optional: paths behind a credential of their own. Both checks send a POST with a
+#             made-up bearer token, and the answer must be exactly 401.
 # when_env    optional: only routed when this env var is "true" in the gateway container.
 
 [[route]]
@@ -40,6 +42,8 @@ name = "api"
 paths = ["/v1/*"]
 max_body = "1MB"
 probes = ["/v1/sync/status"]
+# Apple Health by an iOS Shortcut (P9.2): the one route that a user's health token opens.
+refuses = ["/v1/health/ingest"]
 
 [[route]]
 name = "health"

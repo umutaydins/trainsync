@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Bring the compose stack up, prove it is healthy and that the OAuth flow stores an athlete with
-# encrypted tokens, then tear it down again (always, even on failure).
+# Bring the compose stack up, prove it is healthy, that the OAuth flow stores an athlete with
+# encrypted tokens and that the commands of the Apple Health guide work, then tear it down again
+# (always, even on failure).
 #
 # Host ports: API_HOST_PORT (8000), WEB_HOST_PORT (3000), FAKE_STRAVA_HOST_PORT (8001),
 # FAKE_HEVY_HOST_PORT (8002), WORKER_METRICS_HOST_PORT (9100) and BOT_METRICS_HOST_PORT (9101)
@@ -39,7 +40,8 @@ sql() { compose exec -T postgres psql -U trainsync -d trainsync -tAc "$1"; }
 # The compose dev defaults (docker-compose.yml): the owner tooling key and the owner's email.
 KEY=dev-key-1
 OWNER=owner@example.com
-OWNER_PASSWORD=dev-smoke-owner-password
+# With the two characters that JSON escapes: the guide's login has to send them too.
+OWNER_PASSWORD='dev-smoke-"owner"\password'
 
 echo "smoke: starting stack"
 compose up -d --build --wait --wait-timeout 180
@@ -122,6 +124,60 @@ code=$(write -H 'Content-Type: text/plain' -H "Origin: $WEB" -H "X-CSRF-Token: $
 [ "$code" = "415" ] || fail "BFF write with a non-JSON body: $code"
 rm -rf "$web_dir"
 echo "  login gate, BFF, CSRF and session isolation OK"
+
+echo "smoke: apple health guide"
+# The commands of docs/apple-health-shortcut.md (P9.2), cut out of it and run as a reader pastes
+# them, so that the guide cannot drift from what works.
+guide_block() {
+  local block
+  block=$(sed -n "/<!-- cut: $1 -->/,/<!-- \/cut -->/p" docs/apple-health-shortcut.md \
+    | sed -e '/<!--/d' -e '/```/d')
+  [ -n "$block" ] || fail "the guide has no block $1"
+  printf '%s\n' "$block"
+}
+# guide BLOCK [NAME=value ...]: the variables are what the guide has the reader type before.
+guide() {
+  local block
+  block=$(guide_block "$1")
+  shift
+  env TS_URL="$API" "$@" bash -c "$block"
+}
+# The header value in the answer to a new token. No token is printed, also not in a failure.
+made() {
+  local value
+  case "$1" in "{\"url\":\"$API/v1/health/ingest\","*) ;; *) fail "the guide made no health token";; esac
+  value=$(sed -n 's/.*"authorization":"\(Bearer [^"]*\)".*/\1/p' <<<"$1")
+  [ -n "$value" ] || fail "the answer holds no header value"
+  printf '%s' "$value"
+}
+# expect WHAT ANSWER STATUS [TEXT]: the answer ends with the status and holds the text.
+expect() {
+  case "$2" in *"${4:-}"*$'\n'"$3") ;; *) fail "$1: $2";; esac
+}
+answer=$(guide login-token TS_EMAIL="$OWNER" TS_PASSWORD="$OWNER_PASSWORD")
+replaced=$(made "$answer")
+answer=$(guide owner-token TS_KEY="$KEY")
+health=$(made "$answer")
+expect "a replaced health token" "$(guide check-token TS_HEALTH="$replaced")" 401
+expect "the check of a token" "$(guide check-token TS_HEALTH="$health")" 200 '"code":"no_samples"'
+expect "the example" "$(guide send TS_HEALTH="$health")" 200 '"inserted":2,"updated":0,"duplicate":0,'
+expect "the example again" "$(guide send TS_HEALTH="$health")" 200 '"inserted":0,"updated":0,"duplicate":2,'
+expect "a made-up health token" "$(guide send TS_HEALTH="Bearer smoke-not-a-health-token")" 401
+samples=$(sql "select count(*) from body_measurements m join users u on u.id = m.user_id where m.source = 'apple_health' and u.role = 'owner'")
+[ "$samples" = "2" ] || fail "expected the 2 samples of the guide's example, got $samples"
+# The JSON example holds the same two samples and a total of steps.
+json_example=$(guide_block json)
+answer=$(curl -sS -w '\n%{http_code}' -H "Authorization: $health" -H 'Content-Type: application/json' \
+  -d "$json_example" "$API/v1/health/ingest")
+expect "the JSON example" "$answer" 200 '"inserted":1,"updated":0,"duplicate":2,'
+steps=$(sql "select value from daily_totals where kind = 'steps' and date = '2026-10-18'")
+[ "$steps" = "8214.00" ] || fail "expected 8214 steps of the JSON example, got $steps"
+# Removing the token, as the guide says: the same command with DELETE.
+remove=$(guide_block owner-token)
+env TS_URL="$API" TS_KEY="$KEY" bash -c "${remove/-X POST/-X DELETE}" >/dev/null
+tokens=$(sql "select count(*) from health_ingest_tokens")
+[ "$tokens" = "0" ] || fail "expected no health token after its removal, got $tokens"
+echo "  token by login and by key, the example twice, a made-up and a replaced token refused, the token removed"
 
 echo "smoke: dev-default warning"
 # The stack runs with ENV=prod on the DEV-ONLY defaults, so every process must say so.
