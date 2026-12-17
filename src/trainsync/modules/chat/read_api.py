@@ -20,6 +20,7 @@ from trainsync.modules.chat.router import ChatOwner, LinkIn
 from trainsync.modules.checkin.router import CheckinIn, CheckinOut, CheckinSummary
 from trainsync.modules.coach.mode import CURRENT_USER
 from trainsync.modules.nutrition.schemas import DaySummary, FoodList, FoodLookup, LogIn, LogOut
+from trainsync.modules.proposals.schemas import ApproveIn, ProposalOut, RejectIn
 from trainsync.modules.stats.periods import Period
 from trainsync.modules.stats.totals import ActivitySummary, StatsSummary, WeeklyStats
 from trainsync.modules.sync.router import SyncStatusOut
@@ -34,14 +35,17 @@ from trainsync.modules.users.schemas import SettingsOut, SettingsPatch
 ACTING_USER_HEADER = "X-Acting-User"
 HTTP_BAD_REQUEST = 400
 HTTP_NOT_FOUND = 404
+HTTP_UNPROCESSABLE = 422
 
 
 class ReadApiError(Exception):
-    """The API answered with an error or could not be reached."""
+    """The API answered with an error or could not be reached (`status` None). `code` is the reason
+    it gave, such as `proposal_stale`; it is no part of the text, which goes into log lines."""
 
-    def __init__(self, message: str, status: int | None = None) -> None:
+    def __init__(self, message: str, status: int | None = None, code: str | None = None) -> None:
         super().__init__(message)
         self.status = status
+        self.code = code
 
 
 class ReadApi:
@@ -157,7 +161,19 @@ class ReadApi:
         params = {"to": today.isoformat()}
         return await self._get("/v1/checkins/summary", params, CheckinSummary)
 
-    # ---------------------------------------------------------------- transport
+    # ---------------------------------------------------------------- proposals (P9.9)
+
+    async def proposal(self, proposal_id: int) -> ProposalOut:
+        return await self._get(f"/v1/proposals/{proposal_id}", {}, ProposalOut)
+
+    async def approve_proposal(self, proposal_id: int) -> ProposalOut:
+        """Every change of it."""
+        body = ApproveIn().model_dump(mode="json")
+        return await self._send("POST", f"/v1/proposals/{proposal_id}/approve", body, ProposalOut)
+
+    async def reject_proposal(self, proposal_id: int) -> ProposalOut:
+        body = RejectIn().model_dump(mode="json")
+        return await self._send("POST", f"/v1/proposals/{proposal_id}/reject", body, ProposalOut)
 
     # ---------------------------------------------------------------- chats and settings (P8.4)
 
@@ -186,6 +202,8 @@ class ReadApi:
     async def patch_settings(self, body: SettingsPatch) -> SettingsOut:
         changes = body.model_dump(mode="json", exclude_unset=True)
         return await self._send("PATCH", "/v1/me/settings", changes, SettingsOut)
+
+    # ---------------------------------------------------------------- transport
 
     async def _get[M: BaseModel](self, path: str, params: dict[str, Any], model: type[M]) -> M:
         response = await self._request("GET", path, params=params)
@@ -223,10 +241,20 @@ class ReadApi:
         except httpx.HTTPError as exc:
             raise ReadApiError(f"{method} {path}: {type(exc).__name__}") from None
         if response.status_code not in (200, 201, 204):
-            raise ReadApiError(
-                f"{method} {path}: HTTP {response.status_code}", response.status_code
-            )
+            status = response.status_code
+            raise ReadApiError(f"{method} {path}: HTTP {status}", status, _code(response))
         return response
+
+
+def _code(response: httpx.Response) -> str | None:
+    """The `detail` of an error of the API; None for a list of validation errors, and for an answer
+    that is not the API's (a gateway's page)."""
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    detail = body.get("detail") if isinstance(body, dict) else None
+    return detail if isinstance(detail, str) else None
 
 
 def _params(

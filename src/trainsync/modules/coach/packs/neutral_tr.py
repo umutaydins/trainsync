@@ -196,5 +196,7 @@ PACK = MessagePack(
         Key.PROPOSAL_FOOTER: (
             "Sen onaylayana kadar hiçbir şey değişmez. Onaylarsan hepsi birden uygulanır.",
         ),
+        Key.PROPOSAL_APPROVED: ("Onaylandı. Değişiklikler programında.",),
+        Key.PROPOSAL_REJECTED: ("Reddedildi. Programın olduğu gibi kalıyor.",),
     },
 )

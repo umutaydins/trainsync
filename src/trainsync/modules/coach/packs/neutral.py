@@ -166,6 +166,17 @@ class NeutralKey(StrEnum):
     TARGET_HEALTH_CALORIES = "target.health.calories"
     TARGET_HEALTH_PROTEIN = "target.health.protein"
     TARGETS_FOOTER = "targets.footer"
+    # The answer to a press (P9.9): what is true by then. For a program's proposal the two on a
+    # decision that went through are in the tone packs.
+    TARGETS_APPROVED = "targets.approved"
+    TARGETS_REJECTED = "targets.rejected"
+    TARGETS_PROTEIN_VALUE = "targets.protein_value"
+    PROPOSAL_WAS_APPROVED = "proposal.was_approved"
+    PROPOSAL_WAS_REJECTED = "proposal.was_rejected"
+    PROPOSAL_EXPIRED = "proposal.expired"
+    PROPOSAL_STALE = "proposal.stale"
+    PROPOSAL_NO_FIT = "proposal.no_fit"
+    PROPOSAL_GONE = "proposal.gone"
 
 
 def _fields(*names: str) -> frozenset[str]:
@@ -302,6 +313,15 @@ NEUTRAL_FIELDS: Mapping[NeutralKey, frozenset[str]] = {
     NeutralKey.TARGET_HEALTH_CALORIES: _fields(),
     NeutralKey.TARGET_HEALTH_PROTEIN: _fields(),
     NeutralKey.TARGETS_FOOTER: _fields(),
+    NeutralKey.TARGETS_APPROVED: _fields("targets"),
+    NeutralKey.TARGETS_REJECTED: _fields(),
+    NeutralKey.TARGETS_PROTEIN_VALUE: _fields("value"),
+    NeutralKey.PROPOSAL_WAS_APPROVED: _fields(),
+    NeutralKey.PROPOSAL_WAS_REJECTED: _fields(),
+    NeutralKey.PROPOSAL_EXPIRED: _fields(),
+    NeutralKey.PROPOSAL_STALE: _fields(),
+    NeutralKey.PROPOSAL_NO_FIT: _fields(),
+    NeutralKey.PROPOSAL_GONE: _fields(),
 }
 
 _EN: Mapping[NeutralKey, str] = {
@@ -544,6 +564,28 @@ _EN: Mapping[NeutralKey, str] = {
         "raised risk of kidney disease, let a doctor or a dietitian set the amount."
     ),
     NeutralKey.TARGETS_FOOTER: "Nothing changes until you approve. Approving applies all of it.",
+    NeutralKey.TARGETS_APPROVED: "Approved. New in your daily targets: {targets}.",
+    NeutralKey.TARGETS_REJECTED: "Rejected. Your targets stay as they are.",
+    NeutralKey.TARGETS_PROTEIN_VALUE: "{value} of protein",
+    NeutralKey.PROPOSAL_WAS_APPROVED: (
+        "You have approved this proposal already. It stays approved."
+    ),
+    NeutralKey.PROPOSAL_WAS_REJECTED: (
+        "You have rejected this proposal already. Nothing was changed."
+    ),
+    NeutralKey.PROPOSAL_EXPIRED: (
+        "This proposal has expired, and nothing was changed. A later weekly review can bring a new "
+        "one."
+    ),
+    NeutralKey.PROPOSAL_STALE: (
+        "Not approved: what this proposal was worked out from has changed since, or it is more "
+        "than a week old. A later weekly review can bring a new one."
+    ),
+    NeutralKey.PROPOSAL_NO_FIT: ("Not approved: these changes do not fit your program any more."),
+    NeutralKey.PROPOSAL_GONE: (
+        "This proposal is not there any more, or it belongs to another account than the one linked "
+        "to this chat."
+    ),
 }
 
 _TR: Mapping[NeutralKey, str] = {
@@ -798,6 +840,21 @@ _TR: Mapping[NeutralKey, str] = {
     NeutralKey.TARGETS_FOOTER: (
         "Sen onaylayana kadar hiçbir şey değişmez. Onaylarsan hepsi birden uygulanır."
     ),
+    NeutralKey.TARGETS_APPROVED: "Onaylandı. Günlük hedeflerinde yeni olan: {targets}.",
+    NeutralKey.TARGETS_REJECTED: "Reddedildi. Hedeflerin olduğu gibi kalıyor.",
+    NeutralKey.TARGETS_PROTEIN_VALUE: "{value} protein",
+    NeutralKey.PROPOSAL_WAS_APPROVED: "Bu öneriyi zaten onayladın. Onaylı kalıyor.",
+    NeutralKey.PROPOSAL_WAS_REJECTED: "Bu öneriyi zaten reddettin. Hiçbir şey değişmedi.",
+    NeutralKey.PROPOSAL_EXPIRED: (
+        "Bu önerinin süresi doldu ve hiçbir şey değişmedi. Sonraki bir haftalık değerlendirme "
+        "yenisini getirebilir."
+    ),
+    NeutralKey.PROPOSAL_STALE: (
+        "Onaylanmadı: bu önerinin dayandığı bilgiler o zamandan beri değişti ya da öneri bir "
+        "haftadan eski. Sonraki bir haftalık değerlendirme yenisini getirebilir."
+    ),
+    NeutralKey.PROPOSAL_NO_FIT: "Onaylanmadı: bu değişiklikler artık programına uymuyor.",
+    NeutralKey.PROPOSAL_GONE: "Bu öneri artık yok ya da bu sohbete bağlı hesaba ait değil.",
 }
 
 NEUTRAL_TEXTS: Mapping[BotLang, Mapping[NeutralKey, str]] = {"en": _EN, "tr": _TR}

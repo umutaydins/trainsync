@@ -224,5 +224,7 @@ PACK = MessagePack(
             "Weekly review. Small stuff, already in your program, as your settings say",
         ),
         Key.PROPOSAL_FOOTER: ("Nothing moves until you approve. Approving applies all of it.",),
+        Key.PROPOSAL_APPROVED: ("Approved. It's in the program.",),
+        Key.PROPOSAL_REJECTED: ("Rejected. The program stays as it is.",),
     },
 )

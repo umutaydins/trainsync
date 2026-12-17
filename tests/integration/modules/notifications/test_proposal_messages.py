@@ -15,7 +15,6 @@ from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
-from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -31,20 +30,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from structlog.testing import capture_logs
 
 from tests.conftest import make_settings
-from tests.support.accounts import Account, signed_in
-from tests.support.eaters import add_eater
-from tests.support.lifters import BENCH, SQUAT, add_program, add_rows
+from tests.support.accounts import signed_in
+from tests.support.lifters import SQUAT, add_rows
 from tests.support.linked import link_chat
-from tests.support.proposals import (
-    SUNDAY,
-    add_nutrition_proposal,
-    add_proposal,
-    draft_reason,
-    protein_target,
-    sets_change,
-    volume_reason,
-)
-from tests.support.reviews import ex, program
+from tests.support.proposals import SUNDAY, add_proposal, sets_change, volume_reason
+from tests.support.proposed import User, add_user, propose, propose_targets
 from tests.support.telegram import (
     BOT_TOKEN,
     BOT_URL,
@@ -72,14 +62,11 @@ from trainsync.modules.proposals.approval import approve, reject
 from trainsync.modules.proposals.models import Proposal, ProposalKind, ProposalSource
 from trainsync.modules.proposals.repository import ProposalRepository
 from trainsync.modules.proposals.schemas import ProposalOut
-from trainsync.modules.stats.models import Goal, GoalKind
 from trainsync.modules.training.models import ChangeSource
-from trainsync.modules.training.program_snapshot import ProgramSnapshot
 from trainsync.modules.training.repository import ProgramRepository
 
 type Sessions = async_sessionmaker[AsyncSession]
 
-D = Decimal
 AUCKLAND, LOS_ANGELES = ZoneInfo("Pacific/Auckland"), ZoneInfo("America/Los_Angeles")
 MONDAY, TUESDAY = SUNDAY + timedelta(days=1), SUNDAY + timedelta(days=2)
 WEB = "https://dash.example"
@@ -92,20 +79,6 @@ def local(day: date, hour: int, minute: int = 0, zone: ZoneInfo = AUCKLAND) -> d
 
 # The first tick after the evening's first review, by each user's own clock.
 EVENING = {"alice": local(SUNDAY, 20, 40), "bob": local(SUNDAY, 20, 40, LOS_ANGELES)}
-
-
-@dataclass
-class User:
-    account: Account
-    zone: ZoneInfo
-    chat: int
-    program: int
-    content: ProgramSnapshot
-    exercise: int
-
-    @property
-    def id(self) -> int:
-        return self.account.id
 
 
 @dataclass
@@ -163,56 +136,17 @@ class World:
     async def propose(
         self, user: User, *, source: ProposalSource = ProposalSource.RULES, **fields: Any
     ) -> int:
-        """One set more of the first exercise; each user has another exercise and other sets."""
-        planned = user.content.days[0].exercises[0]
-        reason = volume_reason() if source is ProposalSource.RULES else draft_reason(user.exercise)
-        return await add_proposal(
-            self.sessionmaker,
-            user.id,
-            user.program,
-            [sets_change(user.exercise, planned.sets, planned.sets + 1)],
-            [reason],
-            source=source,
-            **fields,
-        )
+        return await propose(self.sessionmaker, user, source=source, **fields)
 
     async def propose_targets(self, user: User) -> int:
-        before = 120 if user is self.alice else 115
-        return await add_nutrition_proposal(self.sessionmaker, user.id, [protein_target(before)])
-
-
-async def add_user(
-    sessionmaker: Sessions, email: str, zone: ZoneInfo, chat: int, protein: int, **settings: Any
-) -> User:
-    """Who the proposals of `World` fit: 180 cm, a goal for the scale, and an active program."""
-    squats = email.startswith("alice")
-    exercise, sets = (SQUAT, 3) if squats else (BENCH, 5)
-    content = program([ex(exercise, sets, 5, 8, 60)])
-    account = await add_eater(
-        sessionmaker,
-        email,
-        zone,
-        NutritionProfile(
-            sex="male",
-            birth_year=1991,
-            height_cm=D("180.0"),
-            activity_baseline="light",
-            protein_target_g=protein,
-        ),
-        {},
-        {},
-        Goal(kind=GoalKind.WEIGHT.value, target=D("75.00"), active=True),
-    )
-    async with sessionmaker.begin() as session:
-        await add_program(session, account.id, program([ex(SQUAT, 1, 1, 1)]), active=False)
-        program_id, _ = await add_program(session, account.id, content)
-    await link_chat(sessionmaker, chat, account.id, **settings)
-    return User(account, zone, chat, program_id, content, exercise)
+        return await propose_targets(self.sessionmaker, user)
 
 
 @pytest.fixture
 async def world(sessionmaker: Sessions, redis: Redis) -> AsyncIterator[World]:
-    alice = await add_user(sessionmaker, "alice@example.com", AUCKLAND, 1001, 120)
+    alice = await add_user(
+        sessionmaker, "alice@example.com", AUCKLAND, 1001, 120, exercise=SQUAT, sets=3
+    )
     bob = await add_user(sessionmaker, "bob@example.com", LOS_ANGELES, 1002, 115, lang="tr")
     async with httpx.AsyncClient() as http:
         with respx.mock(assert_all_called=False) as mock:
@@ -588,23 +522,52 @@ async def test_two_ticks_at_once_send_one_message(world: World) -> None:
     assert _metric("proposal_duplicate") == before + 1
 
 
-async def test_an_error_in_one_user_s_message_leaves_the_others_theirs(world: World) -> None:
+async def test_an_error_in_one_message_holds_back_no_other_one(world: World) -> None:
+    """Neither the same user's, from the read of the row on, nor another user's (D3)."""
     broken = await world.propose(world.alice)
     async with world.sessionmaker.begin() as session:
         secret = [{"change": {"type": "unheard of", "after": 987.65}, "reason": 0, "minor": False}]
         await session.execute(update(Proposal).where(Proposal.id == broken).values(payload=secret))
-    await world.propose(world.bob)
+    targets = await world.propose_targets(world.alice)
+    of_bob = await world.propose(world.bob)
     with capture_logs() as logs:
+        assert await world.tick() == {world.alice.id: ["error", "sent"], world.bob.id: ["sent"]}
+    (line,) = [entry for entry in logs if entry["event"] == "proposal_message_failed"]
+    assert line == {
+        "event": "proposal_message_failed",
+        "log_level": "error",
+        "user_id": world.alice.id,
+        "proposal_id": broken,
+        "error": "ValidationError",
+    }
+    assert "987" not in str(logs)
+    (body,) = world.sent(world.alice)
+    assert body["text"].startswith("Weekly review: a proposal for your daily targets")
+    assert len(world.sent(world.bob)) == 1
+    assert await world.claims() == {(world.alice.id, targets), (world.bob.id, of_bob)}
+
+
+async def test_an_error_before_a_user_s_messages_leaves_the_others_theirs(world: World) -> None:
+    for user in (world.alice, world.bob):
+        await world.propose(user)
+    real = ProposalRepository.to_announce
+
+    async def failing(self: ProposalRepository, first: date) -> list[Proposal]:
+        rows = await real(self, first)
+        if any(row.user_id == world.alice.id for row in rows):
+            raise ConnectionError("value 987.65")
+        return rows
+
+    with pytest.MonkeyPatch.context() as patch, capture_logs() as logs:
+        patch.setattr(ProposalRepository, "to_announce", failing)
         assert await world.tick() == {world.alice.id: ["error"], world.bob.id: ["sent"]}
     (line,) = [entry for entry in logs if entry["event"] == "proposal_message_failed"]
     assert line == {
         "event": "proposal_message_failed",
         "log_level": "error",
         "user_id": world.alice.id,
-        "error": "ValidationError",
+        "error": "ConnectionError",
     }
-    assert "987" not in str(logs)
-    assert len(world.sent(world.bob)) == 1
 
 
 # ---------------------------------------------------------------- the opener of max profanity

@@ -285,3 +285,9 @@ Haftalık değerlendirme: ayarlarında yazdığı gibi programına işlenen kü�
 ## proposal.footer
 Sen onaylayana kadar hiçbir şey değişmez. Onaylarsan hepsi birden uygulanır.
 
+## proposal.approved
+Onaylandı. Değişiklikler programında.
+
+## proposal.rejected
+Reddedildi. Programın olduğu gibi kalıyor.
+

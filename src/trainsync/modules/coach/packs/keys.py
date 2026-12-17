@@ -164,6 +164,9 @@ class Key(StrEnum):
     PROPOSAL_TITLE = "proposal.title"
     PROPOSAL_APPLIED = "proposal.applied"
     PROPOSAL_FOOTER = "proposal.footer"
+    # The answer to a press that went through on a program's proposal.
+    PROPOSAL_APPROVED = "proposal.approved"
+    PROPOSAL_REJECTED = "proposal.rejected"
 
 
 def _fields(*names: str) -> frozenset[str]:
@@ -304,6 +307,8 @@ FIELDS: Mapping[Key, frozenset[str]] = {
     Key.PROPOSAL_TITLE: _fields(),
     Key.PROPOSAL_APPLIED: _fields(),
     Key.PROPOSAL_FOOTER: _fields(),
+    Key.PROPOSAL_APPROVED: _fields(),
+    Key.PROPOSAL_REJECTED: _fields(),
 }
 
 # Answers that stay calm in every tone: no pushing on rest or on being sick or injured

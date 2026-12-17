@@ -12,6 +12,7 @@ import pytest
 import respx
 from prometheus_client import REGISTRY
 from pydantic import SecretStr
+from structlog.testing import capture_logs
 
 from tests.conftest import make_settings
 from tests.support.chat_links import ChatLinksApi, chat_links
@@ -26,6 +27,7 @@ from tests.support.telegram import (
     ok,
     sent_messages,
 )
+from trainsync.core.settings import BotLang
 from trainsync.entrypoints.bot import main as bot_main
 from trainsync.entrypoints.bot.dispatcher import (
     Commands,
@@ -39,8 +41,11 @@ from trainsync.entrypoints.bot.dispatcher import (
 from trainsync.entrypoints.bot.polling import Poller
 from trainsync.integrations.telegram.client import TelegramApi, Update
 from trainsync.modules.chat.assistant import Asker
+from trainsync.modules.chat.common import Press, PressResult
+from trainsync.modules.chat.language import LanguageFeature
+from trainsync.modules.chat.links import ChatLinks
 from trainsync.modules.chat.read_api import ReadApi
-from trainsync.modules.coach.packs import Key, NeutralKey
+from trainsync.modules.coach.packs import PACKS, Key, Messages, NeutralKey
 from trainsync.modules.stats.examples import PROGRESS_EXAMPLE
 from trainsync.modules.stats.totals import SUMMARY_EXAMPLE
 
@@ -132,6 +137,22 @@ def update(chat_id: int, text: str, update_id: int = 1) -> Update:
     return Update.model_validate(message_update(update_id, chat_id, text))
 
 
+def press(chat_id: int, data: str = "pr:12:a") -> Update:
+    message = {"message_id": 70, "chat": {"id": chat_id}}
+    query = {"id": "cq-1", "data": data, "message": message}
+    return Update.model_validate({"update_id": 1, "callback_query": query})
+
+
+@pytest.fixture
+def answer(fake_api: respx.MockRouter) -> respx.Route:
+    """The answer to a button's query, which stops its spinner."""
+    return fake_api.post(f"{BOT_URL}/answerCallbackQuery").mock(return_value=ok())
+
+
+def toasts(route: respx.Route) -> list[str | None]:
+    return [json.loads(call.request.content).get("text") for call in route.calls]
+
+
 async def test_a_linked_chat_gets_the_reply_others_only_the_link_hint(
     dispatcher: Dispatcher, fake_api: respx.MockRouter, send: respx.Route
 ) -> None:
@@ -160,6 +181,101 @@ async def test_a_linked_chat_gets_the_reply_others_only_the_link_hint(
     assert (froms, tos) == (["2026-10-12", "2026-10-05"], ["2026-10-15", "2026-10-11"])
     last = fake_api["summary"].calls.last.request
     assert (last.headers["X-API-Key"], last.headers["X-Acting-User"]) == ("bot-key", "1")
+
+
+@pytest.mark.parametrize("lang", ["en", "tr"])
+async def test_a_press_in_an_unlinked_chat_gets_the_whole_link_hint_as_a_toast(
+    http: httpx.AsyncClient,
+    telegram: TelegramApi,
+    fake_api: respx.MockRouter,
+    send: respx.Route,
+    answer: respx.Route,
+    lang: BotLang,
+) -> None:
+    """P9.9: no feature sees the press. Telegram shows 200 characters of a toast, which leaves 61
+    for the dashboard's address."""
+    seen: list[str] = []
+
+    class Spy(LanguageFeature):
+        async def press(self, press: Press) -> PressResult | None:
+            seen.append(press.data)
+            return None
+
+    msg = Messages(PACKS["neutral", lang])
+    links = chat_links(http, API, lambda: NOW)
+    address = "https://" + "d" * 53
+    bot = Dispatcher(
+        telegram,
+        Commands(ReadApi(http, API, SecretStr("bot-key")), lambda: NOW, msg),
+        links,
+        msg,
+        features=[Spy(links, msg, None)],
+        dashboard_url=address,
+    )
+    denied = metric("button", "denied")
+    with capture_logs() as logs:
+        await bot.handle(press(STRANGER))
+    assert logs == [{"event": "bot_chat_unlinked", "log_level": "info", "chat_id": STRANGER}]
+    hint = msg.neutral(NeutralKey.LINK_HINT, url=address)
+    assert (len(address), len(hint) <= 200, toasts(answer)) == (61, True, [hint])
+    assert (seen, send.call_count) == ([], 0)
+    assert metric("button", "denied") - denied == 1
+    await bot.handle(press(ALLOWED))
+    assert seen == ["pr:12:a"]
+
+
+async def test_a_hint_that_telegram_does_not_take_is_no_error(
+    dispatcher: Dispatcher, fake_api: respx.MockRouter, send: respx.Route, answer: respx.Route
+) -> None:
+    answer.mock(return_value=error(400, "Bad Request: query is too old"))
+    await dispatcher.handle(press(STRANGER))
+    assert (answer.call_count, send.call_count) == (1, 0)
+
+
+async def test_a_press_is_answered_when_the_api_cannot_say_whose_chat_it_is(
+    http: httpx.AsyncClient, telegram: TelegramApi
+) -> None:
+    """P9.9, D8: the spinner stops, the line says why, and the buttons stay for another try."""
+    with respx.mock(assert_all_called=False) as router:
+        links = ChatLinksApi().link(ALLOWED)
+        links.down = True
+        links.install(router, API)
+        send = router.post(f"{BOT_URL}/sendMessage").mock(return_value=ok({}))
+        answer = router.post(f"{BOT_URL}/answerCallbackQuery").mock(return_value=ok())
+        edit = router.post(f"{BOT_URL}/editMessageReplyMarkup").mock(return_value=ok())
+        commands = Commands(ReadApi(http, API, SecretStr("bot-key")), lambda: NOW, MSG)
+        bot = Dispatcher(telegram, commands, chat_links(http, API, lambda: NOW), MSG)
+        await bot.handle(press(ALLOWED))
+        assert [m["text"] for m in sent_messages(send)] == [MSG(Key.API_DOWN)]
+        assert (toasts(answer), edit.call_count) == ([None], 0)
+        await bot.handle(update(ALLOWED, "/help"))
+        assert [m["text"] for m in sent_messages(send)] == [MSG(Key.API_DOWN)] * 2
+        assert answer.call_count == 1  # a message has no query to answer
+
+
+@pytest.mark.parametrize("data", ["pr:12:a", "ci:20261015:0:rest"], ids=["a proposal", "check-in"])
+async def test_every_press_asks_anew_whose_chat_it_is(
+    http: httpx.AsyncClient, telegram: TelegramApi, data: str
+) -> None:
+    """P9.9, D9: a message may act on an answer that is up to a minute old, a button may not."""
+    with respx.mock(assert_all_called=False) as router:
+        owners = ChatLinksApi().link(ALLOWED).install(router, API)
+        send = router.post(f"{BOT_URL}/sendMessage").mock(return_value=ok({}))
+        answer = router.post(f"{BOT_URL}/answerCallbackQuery").mock(return_value=ok())
+        read_api = ReadApi(http, API, SecretStr("bot-key"))
+        links = ChatLinks(read_api, lambda: NOW, ttl_s=60)
+        commands = Commands(read_api, lambda: NOW, MSG)
+        bot = Dispatcher(telegram, commands, links, MSG, dashboard_url=DASHBOARD)
+        for _ in range(2):
+            await bot.handle(update(ALLOWED, "/help"))
+        assert owners.reads == 1
+        await bot.handle(press(ALLOWED, data))
+        assert owners.reads == 2
+        owners.chats.clear()  # unlinked on the web, within the minute
+        await bot.handle(press(ALLOWED, data))
+    hint = MSG.neutral(NeutralKey.LINK_HINT, url=DASHBOARD)
+    assert toasts(answer) == [MSG(Key.CHECKIN_STALE), hint]
+    assert send.call_count == 2
 
 
 async def test_poller_replies_to_linked_chats_and_advances_offset(

@@ -290,3 +290,9 @@ Weekly review. Small stuff, already in your program, as your settings say
 ## proposal.footer
 Nothing moves until you approve. Approving applies all of it.
 
+## proposal.approved
+Approved. It's in the program.
+
+## proposal.rejected
+Rejected. The program stays as it is.
+

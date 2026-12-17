@@ -89,20 +89,26 @@ def proposal_message(
     proposal: ProposalOut, msg: Messages, dashboard_url: str, *, explain: bool
 ) -> Reply:
     """The message of a proposal that waits, or of one the review applied by itself: that one has
-    nothing to decide. `plain`, so that no tone puts an opener above it (ADR 0048): for targets,
-    and for what follows from a low adherence, which can be two weeks of illness, or from a goal
-    for the scale."""
-    pending = proposal.status is ProposalStatus.PENDING
+    nothing to decide."""
+    pending, calm = proposal.status is ProposalStatus.PENDING, is_calm(proposal)
     if proposal.kind is ProposalKind.NUTRITION:
         text = _targets(proposal, msg)
-        return Reply(text, _buttons(proposal.id, msg, dashboard_url, pending), plain=True)
+        return Reply(text, _buttons(proposal.id, msg, dashboard_url, pending), plain=calm)
     explain = explain and pending
     text = _program(proposal, msg, pending)
     if explain:
         text = f"{text}\n\n{msg.neutral(NeutralKey.EXPLAIN_NOTICE)}"
-    calm = any(isinstance(r, LowAdherenceReason | GoalVolumeCutReason) for r in proposal.reasons)
     keyboard = _buttons(proposal.id, msg, dashboard_url, pending, explain=explain)
     return Reply(text, keyboard, plain=calm)
+
+
+def is_calm(proposal: ProposalOut) -> bool:
+    """No tone puts an opener above its message or above the answer to its buttons (ADR 0048): for
+    targets, and for what follows from a low adherence, which can be two weeks of illness, or from a
+    goal for the scale."""
+    return proposal.kind is ProposalKind.NUTRITION or any(
+        isinstance(reason, LowAdherenceReason | GoalVolumeCutReason) for reason in proposal.reasons
+    )
 
 
 def callback(proposal_id: int, action: str) -> str:

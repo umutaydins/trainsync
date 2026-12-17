@@ -192,5 +192,7 @@ PACK = MessagePack(
             "Weekly review: small changes made to your program, as your settings say",
         ),
         Key.PROPOSAL_FOOTER: ("Nothing changes until you approve. Approving applies all of it.",),
+        Key.PROPOSAL_APPROVED: ("Approved. The changes are in your program.",),
+        Key.PROPOSAL_REJECTED: ("Rejected. Your program stays as it is.",),
     },
 )

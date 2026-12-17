@@ -10,6 +10,7 @@ minutes that looks by itself, so no review queues anything and a lost job loses 
 - "Sent" is a claim in `notifications` (`proposal`, object id = the proposal's), committed before
   the send, released after a definite failure and kept after an unknown outcome, as in flow 6b. A
   worker that dies between the claim and the send loses the message; the proposal waits on the web.
+- An error in one message holds back no other one, neither another user's nor the same user's.
 """
 
 from datetime import datetime, timedelta
@@ -35,6 +36,7 @@ from trainsync.modules.notifications.digest import CRON_MINUTES, DIGEST_CTX_KEY,
 from trainsync.modules.notifications.models import NotificationKind
 from trainsync.modules.notifications.recipients import Recipient, recipients
 from trainsync.modules.notifications.repository import NotificationRepository
+from trainsync.modules.proposals.models import Proposal
 from trainsync.modules.proposals.repository import ProposalRepository
 from trainsync.modules.proposals.router import answers
 from trainsync.modules.proposals.schemas import ProposalOut
@@ -48,7 +50,7 @@ ANNOUNCED_FOR = timedelta(days=1)
 
 async def run_proposals(deps: DigestDeps) -> dict[int, list[str]]:
     """One tick for every linked user: user id → the outcome of each proposal that waits to be
-    announced. An error in one user's messages leaves the others theirs."""
+    announced."""
     if deps.telegram is None:
         return {}
     outcomes: dict[int, list[str]] = {}
@@ -57,37 +59,50 @@ async def run_proposals(deps: DigestDeps) -> dict[int, list[str]]:
             with using_context(who.context()):
                 outcomes[who.user_id] = await proposals_for(deps, deps.telegram, who)
         except Exception as exc:
-            # The type alone: a database error's text holds the statement's values.
-            log.error("proposal_message_failed", user_id=who.user_id, error=type(exc).__name__)
-            outcomes[who.user_id] = ["error"]
+            outcomes[who.user_id] = [_error(exc, user_id=who.user_id)]
     return outcomes
 
 
 async def proposals_for(deps: DigestDeps, telegram: TelegramApi, who: Recipient) -> list[str]:
-    """Outcomes: disabled / quiet / duplicate / sent / unknown / failed."""
+    """Outcomes: disabled / quiet / duplicate / sent / unknown / failed / error."""
     if not who.settings.stats_digest_enabled:
         return ["disabled"]
     now = deps.clock()
-    waiting = await _waiting(deps, who, now)
-    if waiting and is_quiet(now, who.settings.quiet_window, who.settings.zone):
-        return [_count("quiet") for _ in waiting]
-    return [await _announce(deps, telegram, who, proposal, now) for proposal in waiting]
+    outcomes: list[str] = []
+    for row in await _waiting(deps, who, now):
+        # Each on its own, from the read on: a program's proposal that cannot be shown would else
+        # keep the targets of the same evening away until they are too old.
+        try:
+            proposal = await _answer(deps, who, row, now)
+            if proposal.stale:
+                continue
+            if is_quiet(now, who.settings.quiet_window, who.settings.zone):
+                outcomes.append(_count("quiet"))
+            else:
+                outcomes.append(await _announce(deps, telegram, who, proposal, now))
+        except Exception as exc:
+            outcomes.append(_error(exc, user_id=who.user_id, proposal_id=row.id))
+    return outcomes
 
 
-async def _waiting(deps: DigestDeps, who: Recipient, now: datetime) -> list[ProposalOut]:
-    """What was not announced yet, as the API would answer it now; none that is stale."""
+async def _waiting(deps: DigestDeps, who: Recipient, now: datetime) -> list[Proposal]:
+    """What was not announced yet, also what is stale."""
     first = local_today(now, who.settings.zone) - ANNOUNCED_FOR
     async with deps.sessionmaker() as session:
         notes = NotificationRepository(session, who.user_id)
-        rows = [
+        return [
             row
             for row in await ProposalRepository(session, who.user_id).to_announce(first)
             if await notes.sent_at(NotificationKind.PROPOSAL, row.id) is None
         ]
-        if not rows:
-            return []
-        principal = Principal(who.user_id, UserRole.USER, who.settings.timezone)
-        return [a for a in await answers(session, principal, rows, now) if not a.stale]
+
+
+async def _answer(deps: DigestDeps, who: Recipient, row: Proposal, now: datetime) -> ProposalOut:
+    """As the API would answer it now."""
+    principal = Principal(who.user_id, UserRole.USER, who.settings.timezone)
+    async with deps.sessionmaker() as session:
+        (proposal,) = await answers(session, principal, [row], now)
+    return proposal
 
 
 async def _announce(
@@ -117,6 +132,12 @@ async def _announce(
         return _count("failed")  # the next tick tries again
     log.info("proposal_sent", **fields, kind=proposal.kind.value)
     return _count("sent")
+
+
+def _error(exc: Exception, **ids: int) -> str:
+    """The type of the error alone: a database error's text holds the statement's values."""
+    log.error("proposal_message_failed", **ids, error=type(exc).__name__)
+    return "error"
 
 
 def _count(outcome: str) -> str:
