@@ -5,6 +5,7 @@ line that cannot be used is left out and named by its number, and the others are
 that comes back as a problem holds a word of a line: its source can name a person.
 """
 
+import re
 import unicodedata
 from collections import Counter, defaultdict
 from collections.abc import Sequence
@@ -24,6 +25,9 @@ SOURCE_NAME_CHARS = 100  # what `body_measurements.source_name` holds
 # than four. The name can be as long as the body, and to put combining marks in order takes time
 # with the square of their number.
 SOURCE_NAME_READ = 4 * SOURCE_NAME_CHARS
+# How a date is written. `fromisoformat` reads more: the week `2026-W42` as its Monday, a guess, and
+# forms no phone is known to write.
+DATE_FORM = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 FIRST_YEAR = 1900
 ONE_DAY = timedelta(days=1)
 # Where a day begins first. A plain day names no zone: it is too far ahead once it is so here.
@@ -128,7 +132,7 @@ def _checked(start: datetime | None, missing: ProblemCode, now: datetime) -> dat
 def _moment(text: str) -> datetime | None:
     """ISO 8601 with a time and an offset, as the phone wrote it."""
     try:
-        moment = datetime.fromisoformat(text.strip())
+        moment = datetime.fromisoformat(_dated(text))
     except ValueError:
         return None
     return moment if moment.tzinfo is not None else None
@@ -137,9 +141,18 @@ def _moment(text: str) -> datetime | None:
 def _plain_day(text: str) -> datetime | None:
     """`2026-10-18` as the moment that day begins somewhere."""
     try:
-        return datetime.combine(date.fromisoformat(text.strip()), time(), FIRST_ZONE)
+        return datetime.combine(date.fromisoformat(_dated(text)), time(), FIRST_ZONE)
     except ValueError:
         return None
+
+
+def _dated(text: str) -> str:
+    """The text without the white space around it. Raises `ValueError`, as `fromisoformat` does, if
+    it does not begin with a date in that form."""
+    stripped = text.strip()
+    if DATE_FORM.match(stripped) is None:
+        raise ValueError("no date")
+    return stripped
 
 
 def _problems(faults: dict[int, ProblemCode]) -> list[IngestProblem]:

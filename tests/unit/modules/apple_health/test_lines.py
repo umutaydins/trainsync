@@ -227,6 +227,24 @@ def test_a_total_needs_its_day(text: str) -> None:
     assert problems(result) == [(ProblemCode.DAY, 1, 1)]
 
 
+@pytest.mark.parametrize("day", ["2026-W42", "2026-W42-7", "2026W42", "2026W427", "20261018"])
+@pytest.mark.parametrize(
+    ("line", "code"),
+    [
+        ("steps | 8214 | count | {day}", ProblemCode.DAY),
+        ("steps | 8214 | count | {day}T07:42:10+03:00", ProblemCode.DAY),
+        ("weight | 78.4 | kg | {day}T07:42:10+03:00", ProblemCode.START_DATE),
+    ],
+    ids=["a total's day", "a total's day with a time", "a sample"],
+)
+def test_a_date_is_year_month_and_day_with_hyphens(line: str, code: ProblemCode, day: str) -> None:
+    """H3: no other form of ISO 8601. A week alone would be its Monday, the 12th, and no phone is
+    known to write the exact ones."""
+    result = read(line.format(day=day))
+    assert (result.samples, result.totals, result.refused) == ([], [], 1)
+    assert problems(result) == [(code, 1, 1)]
+
+
 @pytest.mark.parametrize(
     "line",
     [

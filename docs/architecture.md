@@ -997,7 +997,8 @@ it. The code is `modules/apple_health`, the writes are `modules/body`'s; diagram
    body mass, height and resting heart rate as samples, steps and active energy as one total per day.
    Units are converted to kg, cm and kcal (`UNITS`), a missing one is never taken for kg, and a body fat up
    to 1 is a share. A value is a plain number with a point or a comma; one that can be read as thousands
-   and as decimals is refused, not guessed. A sample's date needs a time and an offset; a total takes a
+   and as decimals is refused, not guessed. A date is written `YYYY-MM-DD` and in no other form of ISO
+   8601 (a week would be read as its Monday). A sample's needs a time and an offset; a total takes the
    plain day too, and its day is the one the phone wrote. Several different values for one kind and day in
    one request are all refused, since nobody knows which is right, and nothing is ever added up. Each fault
    has a fixed code and text (`PROBLEM_TEXTS`), of a line with several only the first is named, and a
@@ -1018,8 +1019,9 @@ it. The code is `modules/apple_health`, the writes are `modules/body`'s; diagram
    same counts and the problems' codes; a body refused whole is `health_ingest_refused` at `info` with its
    `status`. No line and no answer of this route holds a value, a date of a sample, a source's name or the
    token.
-   `last_request_at` is when a request under this token last passed steps 2 and 3 and arrived whole,
-   whatever came of it but a 5xx; `last_data_at` when one last had a line that could be used, new or known.
+   `last_request_at` is when a request under this token last passed steps 2 and 3 and either arrived whole,
+   whatever came of it but a 5xx, or was a `413` for its bytes, which is read only up to the bound of step
+   4; `last_data_at` when one last had a line that could be used, new or known.
    The two are all the server knows about the phone: nothing tells the user that a Shortcut has stopped.
 8. What the user sees: a sample is a measurement like any other (flow 7f), so a weight from the phone is in
    the day's weight, the trend, the goals, the statistics, the BMR and the estimate of what they burn. Which

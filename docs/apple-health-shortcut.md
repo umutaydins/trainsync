@@ -25,7 +25,7 @@ name is there too. The names can differ a little on your iPhone. We have not fou
 ## 1. What it does, and what it does not
 
 - **It needs an unlocked iPhone.** A phone that has been locked for a while cannot read Health. A run at
-  that moment brings no data, and nobody tells you.
+  that moment brings no data. Whether the iPhone tells you is not known **(untried)**, see section 13.
 - **It catches up.** Every run sends the last days again, and trainsync keeps each sample once. A day that
   was missed comes with a later run, as long as the whole day is still within the days the Shortcut looks at.
 - **Steps and active energy are one total per day.** Of two totals of a day the larger one stays, because
@@ -81,8 +81,14 @@ screen once, because you have to copy it.
    ```
    <!-- /cut -->
 
-   The answer is one line like the one below. If it holds `detail` instead, the e-mail address or the
-   password was wrong: go back to step 2. After five wrong passwords you have to wait 15 minutes.
+   The answer is one line like the one below. If it holds `detail` instead, no token was made:
+
+   - `Not Found`: the address of step 1 is wrong, for example because it has a slash at its end. Go back to
+     step 1.
+   - `sign in or send a valid API key`: the e-mail address or the password was wrong. Go back to step 2. After
+     five wrong passwords you get this answer for the right one too, for up to 15 minutes.
+
+   This is a good answer:
 
    ```json
    {"url":"https://trainsync.example.ts.net/v1/health/ingest","authorization":"Bearer EXAMPLE-not-a-real-health-token-00000000000"}
@@ -188,13 +194,13 @@ The words at the start of a line stay English, whatever language your iPhone spe
 2. Set its Type to the first column of the table, for example Weight. One list has Body Mass in place of
    Weight **(one source)**.
 3. Set the filter to: Start Date, is in the last, 14 days.
-4. Sort by Start Date, and leave Limit off.
+4. Sort by Start Date, and leave Limit off **(untried)**.
 5. Leave Group By off. For these kinds it would add the values of a day up, a heart rate included
    **(one source)**.
 6. Add the action **Repeat with Each**. It goes through the samples that were found.
 7. Inside the loop, add the action **Text**.
 8. Write one line into it. What stands in brackets is not typed: insert the variable Repeat Item there, tap
-   it and choose that detail.
+   it and choose that detail **(untried)**.
 
    ```text
    weight | [Value] | [Unit] | [Start Date] | [Source]
@@ -235,7 +241,7 @@ The words at the start of a line stay English, whatever language your iPhone spe
    line of its own. To tell them apart, insert them with Select Variable and tap the one below each loop
    **(untried)**.
 2. Add the action **Get Contents of URL**. Put the value of `url` into it.
-3. Tap Show More, and set Method to POST.
+3. Tap Show More **(untried)**, and set Method to POST.
 4. Under Headers, add a header. Its key is `Authorization`. Its text is the value of `authorization`: the word
    `Bearer`, one space and the token.
 5. Set Request Body to JSON.
@@ -257,8 +263,8 @@ put these before the block for the total. We know none of the names for sure **(
 
 ## 7. The first run, by hand
 
-1. Unlock the iPhone, open the Shortcuts app and tap your Shortcut. This run has to be by hand: an automation
-   cannot show the questions that come now.
+1. Unlock the iPhone, open the Shortcuts app and tap your Shortcut. Do this run by hand: an automation may
+   not be able to show the questions that come now **(untried)**.
 2. iOS asks which kinds of Health data Shortcuts may read. Allow all that your blocks use.
 3. iOS may ask whether the Shortcut may send data to your server. Allow it always **(untried)**.
 4. Read the answer. This one is good:
