@@ -38,17 +38,22 @@ def test_a_limit_out_of_range_is_refused(limit: int) -> None:
 
 
 @pytest.mark.parametrize("name", ["docker-compose.yml", "compose.prod.yml"])
-def test_the_api_service_gets_the_switch_and_the_key(name: str) -> None:
+def test_the_api_gets_the_switch_and_the_key_and_the_worker_the_switch_alone(name: str) -> None:
     """A switch that the compose file does not pass can never be turned on (P9.19). Beside the
-    bot, which answers questions with it, the key goes to the one service that drafts."""
+    bot, which answers questions with it, the key goes to the one service that drafts. The worker
+    only shows the button of the explanation (P9.9)."""
     compose = yaml.safe_load((REPO_ROOT / name).read_text(encoding="utf-8"))
     passed: dict[str, Any] = {
         service: spec.get("environment") or {} for service, spec in compose["services"].items()
     }
     assert {s for s, env in passed.items() if "ANTHROPIC_API_KEY" in env} == {"api", "bot"}
-    assert {s for s, env in passed.items() if "PROPOSALS_LLM_ENABLED" in env} == {"api"}
+    switch = {
+        service: env["PROPOSALS_LLM_ENABLED"]
+        for service, env in passed.items()
+        if "PROPOSALS_LLM_ENABLED" in env
+    }
+    assert switch == dict.fromkeys(("api", "worker"), "${PROPOSALS_LLM_ENABLED:-false}")
     api = passed["api"]
-    assert api["PROPOSALS_LLM_ENABLED"] == "${PROPOSALS_LLM_ENABLED:-false}"
     assert api["PROPOSALS_LLM_DAILY_LIMIT"] == "${PROPOSALS_LLM_DAILY_LIMIT:-10}"
     assert api["ANTHROPIC_API_KEY"] == "${ANTHROPIC_API_KEY:-}"
     assert api["ASSISTANT_MODEL"] == passed["bot"]["ASSISTANT_MODEL"]

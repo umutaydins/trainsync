@@ -50,7 +50,8 @@ rules judge what it drafts, and what stands is a proposal like any other (ADR 00
   retries, rate-limit accounting and the circuit breaker.
 - **Bot process** (`python -m trainsync.entrypoints.bot`, Phase 5): Telegram long polling, deterministic
   summary commands, training/nutrition commands, the daily check-in (Phase 6) and the buttons under a
-  proposal (P9.9). A chat is
+  proposal (P9.9). It handles one update at a time, for everybody; only an explanation runs beside that
+  (flow 7c). A chat is
   linked to an account with `/link CODE`; the bot calls the read API with its service key and
   `X-Acting-User: <linked user>` (ADR 0036), never the database (ADR 0012, ADR 0013). Optional natural-language questions: Claude chooses read-API
   calls through four validated tools, every number comes from the API (ADR 0014). All wording
@@ -1219,6 +1220,18 @@ The bot stays an API client (read and write, its service key acting as the linke
   Telegram, and one that fails leaves the other (`info` lines `bot_button_ack_failed` and
   `bot_buttons_not_removed`); a toast that was all there was to say comes as a message then. In a group
   everybody who can press acts for the linked user, as everybody who can write there can with `/log`.
+- **What takes too long for the loop** (P9.9, ADR 0048). The bot handles one update after the other, so
+  what waits in it keeps everybody waiting. A press can hand the dispatcher a follow-up
+  (`PressResult.later` in `modules/chat/common.py`): the press is answered at once, and the follow-up
+  runs as a task of its own, in the context of the user who pressed (who it acts as, language, tone),
+  whatever update comes next. Only the explanation of a proposal uses it (flow 7g, "In the chat").
+  Before it sends anything the dispatcher asks the API once more whose chat it is, without keeping the
+  answer: where the chat is not that user's any more, nothing is sent (`info` line
+  `bot_chat_changed`). Where the API cannot say, only the "API is down" line goes out, which is about
+  nobody. No error in a follow-up ends the process, a flood limit of Telegram's on its message included:
+  it ends in one line (`bot_read_api_failed`, `bot_reply_failed`, or the `error` `bot_later_failed` with
+  the type of an error that no code expected). When the bot stops, what still runs is cancelled and has
+  ended before the HTTP client and Redis close.
 - **Wording**: training texts come from the tone packs; food, scale, sleep and energy texts come
   from a tone-free layer (`coach/packs/neutral.py`, `NeutralKey`), identical in every `BOT_TONE`.
   So do the reasons and the changes of a proposal, also of one for the program (P9.9).
@@ -1546,7 +1559,10 @@ also serve the drafts a user asks a language model for (flow 7i).
      of few sessions can be two weeks of illness.
   4. *The buttons*: one that approves the whole proposal and one that rejects it, while it is pending; a
      part of it can be approved only through the API. A third is a link to `/proposals` of the web, only
-     where `DASHBOARD_PUBLIC_URL` begins with `https://`; that page comes with P9.8.
+     where `DASHBOARD_PUBLIC_URL` begins with `https://`; that page comes with P9.8. A fourth asks for an
+     explanation: only under a program's proposal that is pending, and only while
+     `PROPOSALS_LLM_ENABLED` is on for the worker, which has the switch without the key. Where it stands,
+     the message ends with the sentence that the numbers go to Anthropic.
   5. *A press* (`modules/chat/proposals.py`; `pr:{id}:a` or `pr:{id}:r`, which names no user) calls
      `approve` or `reject` as the user the chat is linked to at that moment (flow 7c). The bot decides
      nothing. Whatever the API answers, the user hears what is true by now and the buttons go: a decision;
@@ -1555,6 +1571,21 @@ also serve the drafts a user asks a language model for (flow 7i).
      changed. Only when the API is not reached or fails itself do the buttons stay; a second press is safe,
      since the first may have gone through. Line `bot_proposal` (`user_id`, `proposal_id`, `outcome`:
      `approved`, `rejected`, `decided`, `stale`, `no_fit` or `gone`).
+  6. *An explanation* (`pr:{id}:e`) is the one press that waits for a language model (flow 7i), so its
+     text comes later, beside the bot's loop (flow 7c), and the buttons stay. **One press costs at most
+     one call of the route**: the key `bot:explained:{user}:{proposal}` in Redis is set before the call,
+     for 60 seconds and only if it is not there. It stays for 8 days once the text was sent and goes when
+     none was: after a refusal, when Telegram did not take the text or did not say so, when the chat
+     changed hands, and when the bot stops. So a double tap, an update that Telegram delivers again and a
+     press after the text hear that it was asked already, and after a failure the next press asks again.
+     The call has 30 seconds, every other call the bot makes of the API 10. The text comes with the
+     sentence that an AI model wrote it and that the app's own reasons count, which stand in the message
+     above it.
+     `llm_daily_limit`, `llm_timeout`, `llm_unavailable`, `llm_no_answer` and `llm_disabled` each have a
+     sentence, and so has a proposal that is gone; an API that is not reached gives the usual line. The
+     `outcome` of `bot_proposal` is `explained`, `gone` or that code; no line holds the text. None of
+     these answers gets an opener. *Not covered*: a bot that is stopped while it still handles a later
+     update of the same batch gets the press again from Telegram and asks a second time.
 - **Not built yet**: no screen shows a proposal of either kind (the web's inbox with its diff view and
   the switch for `auto_apply_minor` are P9.8), and the demo seeds none and its worker runs no review
   (P9.10).
@@ -1812,9 +1843,11 @@ and 42.
   call writes none: that a wish spoke of pain is about the person.
 - **Isolation, export, deletion**: as in flow 7g; a draft is a row of `proposals`. What Anthropic
   receives it keeps for up to 30 days, longer when it flags it (ADR 0047).
-- **Not built yet**: no screen, no bot command and no button in the chat asks for a draft or shows an
-  explanation (the web's are P9.8), and the privacy page does not say yet what is sent (P9.8). The
-  feature stays off until it does (`docs/operations.md`, "Drafts and explanations by a language model").
+- **In the chat** a button under a program's proposal asks for its explanation (P9.9; flow 7g, "In the
+  chat", point 6). Nothing in the chat asks for a draft.
+- **Not built yet**: no screen asks for a draft or shows an explanation (the web's are P9.8), and the
+  privacy page does not say yet what is sent (P9.8). The feature stays off until it does
+  (`docs/operations.md`, "Drafts and explanations by a language model").
 
 ### 8. Operations
 - `GET /health/live` (process up), `GET /health/ready` (DB + Redis reachable).
@@ -1832,7 +1865,8 @@ and 42.
   `docs/hevy-setup.md`.
 - Drafts and explanations by a language model (P9.7, ADR 0047, flow 7i): off unless
   `PROPOSALS_LLM_ENABLED` is on with `ANTHROPIC_API_KEY`; both compose files pass the two to the
-  `api` service, which the bot's key alone does not turn on. What has to be there first, what it
+  `api` service, which the bot's key alone does not turn on, and since P9.9 the switch without the key
+  to the `worker`, for the button in the chat. What has to be there first, what it
   costs and what its lines say: `docs/operations.md`, "Drafts and explanations by a language model".
 - Public demo (P7.9, ADR 0028): `compose.demo.yml` runs the same image with `DEMO_MODE=true`.
   `DemoReadOnlyMiddleware` answers every non-GET request and `/auth/strava/*` with
@@ -1909,5 +1943,6 @@ and 42.
 | A proposal's button pressed twice, by two people at once, late, or after a decision elsewhere, and an update that Telegram delivers again (P9.9) | the API decides a proposal once and refuses the rest. The bot turns each refusal into what is true by now and takes the buttons off: approved, rejected or expired already, stale, or gone | no fault test; integration, through the real API: `test_the_same_update_twice_decides_once`, `test_the_other_button_afterwards_changes_nothing_and_says_what_is_true`, `test_two_presses_at_once_make_one_version`, `test_yes_and_no_at_once_make_one_decision_and_both_hear_it` and `test_a_late_press_hears_what_became_of_it` in [`tests/integration/modules/chat/test_proposal_presses.py`](../tests/integration/modules/chat/test_proposal_presses.py); unit: `test_every_refusal_says_what_is_true_and_takes_the_buttons_off` in [`tests/unit/modules/chat/test_bot_proposals.py`](../tests/unit/modules/chat/test_bot_proposals.py) |
 | A button pressed in a chat that was unlinked, or linked to another user, since its message came (P9.9) | the bot asks the API anew for every press and acts as whoever the chat belongs to then. To that user another's proposal is gone (`404`), and neither user's changes. An unlinked chat gets the link hint as a toast | no fault test; integration: `test_a_button_acts_for_whoever_the_chat_belongs_to_by_now`, `test_a_chat_unlinked_a_moment_ago_decides_nothing` and `test_another_user_s_proposal_answers_as_one_that_is_gone` in [`tests/integration/modules/chat/test_proposal_presses.py`](../tests/integration/modules/chat/test_proposal_presses.py); unit: `test_every_press_asks_anew_whose_chat_it_is` and `test_a_press_in_an_unlinked_chat_gets_the_whole_link_hint_as_a_toast` in [`tests/unit/entrypoints/bot/test_bot_handlers.py`](../tests/unit/entrypoints/bot/test_bot_handlers.py) |
 | The API is down, or Telegram does not take an answer, when a proposal's button is pressed (P9.9) | with the API down the user hears so and the buttons stay. The first press may have gone through: a second one then says that it did. Where Telegram takes the toast and not the removal of the buttons, or the other way round, the one does not keep the other away, and a toast that was all there was to say comes as a message | no fault test; unit: `test_an_api_that_is_down_keeps_the_buttons`, `test_an_api_that_goes_down_between_the_two_calls_keeps_the_buttons`, `test_a_toast_that_fails_keeps_neither_the_buttons_nor_the_answer`, `test_what_only_a_toast_would_have_said_comes_as_a_message_when_it_fails` and `test_buttons_that_stay_do_not_keep_the_answer_away` in [`tests/unit/modules/chat/test_bot_proposals.py`](../tests/unit/modules/chat/test_bot_proposals.py), `test_a_press_is_answered_when_the_api_cannot_say_whose_chat_it_is` in [`tests/unit/entrypoints/bot/test_bot_handlers.py`](../tests/unit/entrypoints/bot/test_bot_handlers.py) |
+| An explanation asked for in the chat takes long, fails, is asked for twice, or ends after its chat changed hands, the bot stopped or Telegram refused it (P9.9) | it runs beside the bot's loop, so everybody else is answered meanwhile. A second press, two at once and an update delivered again ask for nothing while a text is under way or was sent; after a failure the next press asks again. A refusal, an API that is not reached and an error that no code expected end in a sentence or a line, never in the end of the process. A chat that is not the user's any more gets nothing. A bot that stops cancels the call and gives the key back; one that is killed leaves it for at most 60 seconds, in which a press hears that it was asked already. **Not caught**: a press delivered again after a stop within its batch asks a second time (flow 7g, "In the chat", point 6) | no fault test; integration, through the real API with a scripted model: `test_a_double_tap_and_an_update_delivered_again_ask_once`, `test_two_presses_at_once_ask_once`, `test_after_a_failure_the_next_press_asks_again`, `test_each_refusal_of_the_route_has_its_sentence`, `test_nothing_is_sent_to_a_chat_that_is_not_the_user_s_any_more` and `test_a_bot_that_stops_gives_back_what_it_asked_for` in [`tests/integration/modules/chat/test_proposal_explanations.py`](../tests/integration/modules/chat/test_proposal_explanations.py); unit: `test_everybody_else_is_answered_while_a_text_is_under_way`, `test_an_api_that_is_not_reached_is_said_once`, `test_what_telegram_does_not_take_ends_in_one_line_and_can_be_asked_again` and `test_an_error_nobody_expected_ends_in_a_line_with_its_type_alone` in [`tests/unit/modules/chat/test_bot_explanations.py`](../tests/unit/modules/chat/test_bot_explanations.py) |
 | A proposal whose message cannot be made, or a goal that cannot be worked out, beside others (P9.9) | the one is left out with an `error` line (`proposal_message_failed`, `digest_goal_failed`; in the bot a `warning`, `bot_goal_failed`) and the rest goes out: the same user's other proposal, the week without that goal, and the messages of the users after them. The proposal is tried again at the next tick. Any other error while a digest is made still costs its user that digest, whose claim is committed first, and ends the tick: the users after them get theirs at the next one | no fault test; integration: `test_an_error_in_one_message_holds_back_no_other_one` and `test_an_error_before_a_user_s_messages_leaves_the_others_theirs` in [`tests/integration/modules/notifications/test_proposal_messages.py`](../tests/integration/modules/notifications/test_proposal_messages.py), `test_a_goal_that_fails_takes_no_message_away` in [`tests/integration/modules/chat/test_week_messages.py`](../tests/integration/modules/chat/test_week_messages.py); unit: `test_a_goal_the_api_cannot_work_out_does_not_take_the_week_away` in [`tests/unit/entrypoints/bot/test_bot_handlers.py`](../tests/unit/entrypoints/bot/test_bot_handlers.py); none of a digest's other errors |
 | A goal whose value does not move (P9.1, found in P9.9) | rounding can leave its line a slope so small that it reaches the target only after the last day a date can name: no projected date then, and every other number as before (flow 7f). The route answered `500` | no fault test; integration: `test_a_lift_that_does_not_move_gets_an_answer_without_a_date` in [`tests/integration/modules/stats/test_goal_progress.py`](../tests/integration/modules/stats/test_goal_progress.py); unit: `test_a_value_that_does_not_move_gets_an_answer_without_a_date` (2,000 made-up series of each kind) and `test_a_small_slope_has_a_date_up_to_the_last_day_of_the_calendar` in [`tests/unit/modules/stats/test_projection.py`](../tests/unit/modules/stats/test_projection.py) |

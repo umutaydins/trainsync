@@ -527,8 +527,12 @@ a third party.
      limits → "Workspace limits" (`platform.claude.com/docs/en/manage-claude/workspaces`, "Setting
      workspace limits", read on 2026-12-16). The app limits calls and not money.
 - **On**: `ANTHROPIC_API_KEY` and `PROPOSALS_LLM_ENABLED=true` in `.env.prod`, then
-  `scripts/mac-prod.sh up` (`restart` would keep the old values). Both are needed, and the switch goes to the `api` service
-  alone. **The key goes to the bot too, where it turns the bot's natural-language questions on** (ADR
+  `scripts/mac-prod.sh up` (`restart` would keep the old values). Both are needed. The switch goes to the
+  `api` service and, for the button under a program's proposal in the chat, to the `worker`, which has no
+  key: with the switch on and no key the button stands there and a press answers that explanations are off
+  on this server. A message keeps the buttons it was sent with, so the button comes with the next
+  proposals, and after the switch goes off a press of an old one gets the same answer. **The key goes to
+  the bot too, where it turns the bot's natural-language questions on** (ADR
   0014): the two share one variable. Check: `scripts/mac-prod.sh logs api | grep proposals_llm_enabled`
   shows a line with the `model`, and `ts_get /v1/proposals` ("Owner checks 39 to 54: keys" above) has
   `"llm_enabled":true`. The switch is for every account: there is no setting per user.
@@ -545,7 +549,8 @@ a third party.
   more than twice as many tokens in. Another `ASSISTANT_MODEL` has another price, and so has the model
   Anthropic falls back to when the first one declines. The owner's own calls have no limit.
 - **The daily limit**: `PROPOSALS_LLM_DAILY_LIMIT` (10), drafts and explanations together, per user and local
-  day; a call that failed counts. With 0 only the owner can ask. The explanation of a calorie or protein
+  day, an explanation asked for in the chat among them; a call that failed counts. With 0 only the owner can
+  ask. The explanation of a calorie or protein
   target is a fixed text: it costs nothing and counts for nothing.
 - **"It did not answer"**: a first draft after a quiet day can end in `503 llm_timeout`, and asking again is
   the answer. Anthropic prepares the form of the answer at its first use and forgets it about a day after
@@ -871,9 +876,14 @@ and [diagrams §43](diagrams.md#43-sequence--a-proposal-in-the-chat-p99-adr-0048
   The bot decides nothing; the API's own lines are `proposal_decided` and `proposal_refused`.
 - **The link to the web** stands in a message only while `DASHBOARD_PUBLIC_URL` begins with `https://`. Its
   page comes with P9.8.
+- **An explanation** (only with the switch of "Drafts and explanations by a language model" above) comes
+  up to half a minute after its press, beside the bot's loop. The Redis key
+  `bot:explained:<user id>:<proposal id>` keeps a second press from paying for a second one: 60 seconds
+  while it is asked for, 8 days once the text was sent, gone when none was. What a call cost and why a text
+  was not shown is in the API's line `proposal_explained`.
 - **Look**: `scripts/mac-prod.sh logs worker | grep -E 'proposal_(sent|send|delivery|message)'` and
-  `scripts/mac-prod.sh logs bot | grep -E 'bot_(proposal|button|goal)'`. No line holds a change, a target,
-  a weight or a text.
+  `scripts/mac-prod.sh logs bot | grep -E 'bot_(proposal|button|goal|later|chat|reply|read)'`. No line holds
+  a change, a target, a weight or a text.
 
   | Process | Line | Level | What it means |
   | --- | --- | --- | --- |
@@ -881,7 +891,10 @@ and [diagrams §43](diagrams.md#43-sequence--a-proposal-in-the-chat-p99-adr-0048
   | | `proposal_send_failed` | `warning` | Telegram refused it or was down; the next tick tries again. A chat that blocked the bot writes one at every tick outside the quiet hours, until the day after the review ends |
   | | `proposal_delivery_unknown` | `warning` | no answer after it was sent; not tried again |
   | | `proposal_message_failed` | `error` | one message could not be made; the others went out. With the type of the error |
-  | bot | `bot_proposal` | `info` | a press and its `outcome`: `approved`, `rejected`, `decided` (before), `stale`, `no_fit`, `gone` |
+  | bot | `bot_proposal` | `info` | a press and its `outcome`: `approved`, `rejected`, `decided` (before), `stale`, `no_fit`, `gone`; of an explanation `explained` once its text was sent, `gone`, or the API's code (`llm_daily_limit`, `llm_timeout`, `llm_unavailable`, `llm_no_answer`, `llm_disabled`) |
+  | | `bot_chat_changed` | `info` | an explanation or its refusal was not sent: since the press the chat was unlinked or linked to another user |
+  | | `bot_reply_failed`, `bot_read_api_failed` | `warning` | Telegram did not take a message, or the API was not reached; not only for proposals. After an explanation the next press asks again |
+  | | `bot_later_failed` | `error` | an explanation ended in an error that no code expected, named by its type; the bot goes on |
   | | `bot_button_ack_failed`, `bot_buttons_not_removed` | `info` | Telegram did not take the toast, or left the buttons on; a press of an old button changes nothing |
   | | `bot_goal_failed` | `warning` | `/progress` without one goal, which the API answered with an error |
 

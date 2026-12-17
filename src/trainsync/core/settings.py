@@ -396,7 +396,8 @@ class Settings(BaseSettings):
 
     # ---- Drafts and explanations of proposals by a language model (P9.7, ADR 0047)
     # A switch of its own beside ANTHROPIC_API_KEY: the key alone, which may be there for the bot's
-    # questions, turns nothing on. The model is ASSISTANT_MODEL.
+    # questions, turns nothing on. The model is ASSISTANT_MODEL. The worker reads the switch too: it
+    # shows the button under a proposal in the chat (P9.9).
     proposals_llm_enabled: bool = False
     # Drafts and the model's explanations together, per user per local day (the owner pays for the
     # key; exempt).

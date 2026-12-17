@@ -150,6 +150,8 @@ services:
       # Weekly / monthly progress digests (P8.11); empty = on with a bot token.
       STATS_DIGEST_ENABLED: ${STATS_DIGEST_ENABLED:-}
       STATS_DIGEST_TIME: ${STATS_DIGEST_TIME:-09:00}
+      # The "explain" button under a proposal in the chat (P9.9, ADR 0048); the key stays with the api.
+      PROPOSALS_LLM_ENABLED: ${PROPOSALS_LLM_ENABLED:-false}
     ports: ["${WORKER_METRICS_HOST_PORT:-9100}:9100"]  # worker /metrics (WORKER_METRICS_PORT)
     volumes: ["./config:/app/config:ro"]  # own coach lines (optional, P6.11)
     depends_on:

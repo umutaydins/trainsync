@@ -164,6 +164,16 @@ async def test_redis_state_store(redis: Redis) -> None:
     assert await store.get("bot:test") is None
 
 
+async def test_a_claim_in_redis_is_taken_once_until_it_is_given_back(redis: Redis) -> None:
+    store = RedisStateStore(redis)
+    assert await store.claim("bot:test", "first", 60)
+    assert not await store.claim("bot:test", "second", 900)
+    assert await store.get("bot:test") == "first"
+    assert 0 < await redis.ttl("bot:test") <= 60
+    await store.delete("bot:test")
+    assert await store.claim("bot:test", "third", 60)
+
+
 class LoseFirstStartAnswer(httpx.AsyncBaseTransport):
     """Forwards everything, but the first workout start reaches the API and its answer is lost,
     like a gym Wi-Fi drop after the request went out."""

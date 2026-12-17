@@ -19,11 +19,11 @@ from pydantic import SecretStr
 from structlog.testing import capture_logs
 
 from tests.support.chat_links import ChatLinksApi, chat_links
+from tests.support.state import MemoryStateStore
 from tests.support.telegram import BOT_TOKEN, BOT_URL, TELEGRAM, SleepRecorder, error, ok
 from trainsync.core.settings import BotLang
 from trainsync.entrypoints.bot.dispatcher import Commands, Dispatcher
 from trainsync.integrations.telegram.client import TelegramApi, Update
-from trainsync.modules.chat.proposal_messages import callback
 from trainsync.modules.chat.proposals import ProposalFeature
 from trainsync.modules.chat.read_api import ReadApi
 from trainsync.modules.coach.categories import Category
@@ -102,7 +102,7 @@ class Bot:
             Commands(api, lambda: NOW, self.msg),
             chat_links(http, API, lambda: NOW),
             self.msg,
-            features=[ProposalFeature(api, self.msg)],
+            features=[ProposalFeature(api, MemoryStateStore(), self.msg)],
             voice=voice,
         )
 
@@ -489,9 +489,9 @@ async def test_buttons_that_stay_do_not_keep_the_answer_away(
 @pytest.mark.parametrize(
     "data",
     [
-        pytest.param(callback(ID, "e"), id="the explanation, not built yet"),
         pytest.param(f"pr:{ID}:x", id="another action"),
         pytest.param(f"pr:{ID}:ar", id="two actions"),
+        pytest.param(f"pr:{ID}:E", id="an action in capitals"),
         pytest.param(f"pr:{'1' * 19}:a", id="an id no column holds"),
         pytest.param("pr:-12:a", id="a negative id"),
         pytest.param("pr:１２:a", id="digits of another script"),

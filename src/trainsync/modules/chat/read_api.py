@@ -21,6 +21,7 @@ from trainsync.modules.chat.router import ChatOwner, LinkIn
 from trainsync.modules.checkin.router import CheckinIn, CheckinOut, CheckinSummary
 from trainsync.modules.coach.mode import CURRENT_USER
 from trainsync.modules.nutrition.schemas import DaySummary, FoodList, FoodLookup, LogIn, LogOut
+from trainsync.modules.proposals.llm.schemas import ExplanationOut
 from trainsync.modules.proposals.schemas import ApproveIn, ProposalOut, RejectIn
 from trainsync.modules.stats.goal_schemas import GoalList, GoalProgressOut
 from trainsync.modules.stats.periods import Period
@@ -38,6 +39,8 @@ ACTING_USER_HEADER = "X-Acting-User"
 HTTP_BAD_REQUEST = 400
 HTTP_NOT_FOUND = 404
 HTTP_UNPROCESSABLE = 422
+# The API gives a language model 25 seconds; every other call keeps the client's own 10.
+EXPLANATION_TIMEOUT = httpx.Timeout(connect=3.0, read=30.0, write=10.0, pool=5.0)
 
 
 class ReadApiError(Exception):
@@ -188,6 +191,12 @@ class ReadApi:
         body = RejectIn().model_dump(mode="json")
         return await self._send("POST", f"/v1/proposals/{proposal_id}/reject", body, ProposalOut)
 
+    async def explain_proposal(self, proposal_id: int) -> ExplanationOut:
+        """Why it changes what it does. Of a program's proposal: one paid request (ADR 0047)."""
+        path = f"/v1/proposals/{proposal_id}/explanation"
+        response = await self._request("POST", path, http_timeout=EXPLANATION_TIMEOUT)
+        return ExplanationOut.model_validate(response.json())
+
     # ---------------------------------------------------------------- chats and settings (P8.4)
 
     async def chat_owner(self, chat_id: int) -> ChatOwner | None:
@@ -242,7 +251,9 @@ class ReadApi:
         *,
         params: dict[str, Any] | None = None,
         body: dict[str, Any] | None = None,
+        http_timeout: httpx.Timeout | None = None,
     ) -> httpx.Response:
+        timeout: Any = httpx.USE_CLIENT_DEFAULT if http_timeout is None else http_timeout
         try:
             response = await self._http.request(
                 method,
@@ -250,6 +261,7 @@ class ReadApi:
                 params=params,
                 json=body,
                 headers=self._headers(),
+                timeout=timeout,
             )
         except httpx.HTTPError as exc:
             raise ReadApiError(f"{method} {path}: {type(exc).__name__}") from None

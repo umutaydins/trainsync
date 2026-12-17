@@ -9,6 +9,7 @@ Only linked chats are served (ADR 0036): an unknown chat gets the link hint and 
 every API call acts as that user.
 """
 
+import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 
 from trainsync.core.logging import get_logger
@@ -32,7 +33,7 @@ from trainsync.integrations.telegram.client import (
 )
 from trainsync.modules.auth.models import UserRole
 from trainsync.modules.chat.assistant import Asker
-from trainsync.modules.chat.common import Feature, Incoming, Press, PressResult, Reply
+from trainsync.modules.chat.common import Feature, Incoming, Later, Press, PressResult, Reply
 from trainsync.modules.chat.links import ChatLinks, user_context
 from trainsync.modules.chat.read_api import ReadApiError
 from trainsync.modules.chat.router import ChatOwner
@@ -60,7 +61,8 @@ TextHandler = Callable[[int, str, Asker], Awaitable[str]]
 
 
 class Dispatcher:
-    """One update in, at most one reply out. Unlinked chats get the link hint only.
+    """One update in, at most one reply out; what a press starts beside the loop sends its own.
+    Unlinked chats get the link hint only.
 
     `features` (training, nutrition, check-in) add commands, take plain-text answers to their own
     questions (a pending numbered choice, a check-in step) and handle button presses. Plain text
@@ -89,6 +91,15 @@ class Dispatcher:
         # Savage replies to unknown commands and max-profanity openers (ADR 0032).
         self._voice = voice
         self._known = COMMANDS.union(LINK_COMMANDS, *(f.commands for f in self._features))
+        self._beside: set[asyncio.Task[None]] = set()  # a task nobody holds can be collected
+
+    async def close(self) -> None:
+        """Ends what still runs beside the loop, while the HTTP client and Redis are open: what is
+        cancelled gives back what it claimed."""
+        await asyncio.sleep(0)  # a task that never began would run nothing of its clean-up
+        for task in self._beside:
+            task.cancel()
+        await asyncio.gather(*self._beside, return_exceptions=True)
 
     async def handle(self, update: Update) -> None:
         """A linked chat's update runs in its user's voice (tone, language, intensity,
@@ -163,7 +174,7 @@ class Dispatcher:
 
     async def _handle(self, update: Update, owner: ChatOwner) -> None:
         if update.callback_query is not None:
-            await self._handle_press(update.update_id, update.callback_query)
+            await self._handle_press(update.update_id, update.callback_query, owner.user_id)
             return
         message = update.message
         if message is None or not message.text:
@@ -232,7 +243,7 @@ class Dispatcher:
             return f"{line}\n{self._msg(Key.HELP_POINTER)}"
         return self._msg(Key.UNKNOWN_COMMAND, command=command, help=self._msg.help())
 
-    async def _handle_press(self, update_id: int, query: CallbackQuery) -> None:
+    async def _handle_press(self, update_id: int, query: CallbackQuery, user_id: int) -> None:
         message = query.message
         if message is None:
             BOT_UPDATES.labels("button", "ignored").inc()
@@ -251,6 +262,46 @@ class Dispatcher:
             outcome = await self._send(chat_id, reply, "button", outcome)
         log.info("bot_update", chat_id=chat_id, command="button", outcome=outcome)
         BOT_UPDATES.labels("button", outcome).inc()
+        if result.later is not None:
+            # A task keeps a copy of the context it is made in: it stays in this user's voice and
+            # acts as them, whatever update comes next.
+            task = asyncio.create_task(self._run_beside(result.later, chat_id, user_id))
+            self._beside.add(task)
+            task.add_done_callback(self._beside.discard)
+
+    async def _run_beside(self, later: Later, chat_id: int, user_id: int) -> None:
+        """Nothing that goes wrong in it may end the bot's process: it ends here, in a log line."""
+        try:
+            await self._finish(later, chat_id, user_id)
+        except Exception as exc:  # the type alone: a text can hold what was sent
+            log.error("bot_later_failed", chat_id=chat_id, error=type(exc).__name__)
+
+    async def _finish(self, later: Later, chat_id: int, user_id: int) -> None:
+        async def send(reply: Reply) -> bool:
+            owner = await self._links.owner_now(chat_id)
+            if owner is None or owner.user_id != user_id:
+                log.info("bot_chat_changed", chat_id=chat_id)
+                return False
+            return await self._send_beside(chat_id, reply)
+
+        try:
+            await later(send)
+        except ReadApiError as exc:
+            log.warning("bot_read_api_failed", chat_id=chat_id, error=str(exc))
+            down = Reply(self._msg(Key.API_DOWN), plain=True)
+            try:
+                await send(down)
+            except ReadApiError:
+                # It cannot say whose chat it is either. The line is about nobody, and whoever
+                # pressed waits for a word (as in `handle`).
+                await self._send_beside(chat_id, down)
+
+    async def _send_beside(self, chat_id: int, reply: Reply) -> bool:
+        try:
+            return await self._send(chat_id, reply, "button", "ok") == "ok"
+        except TelegramRetryAfterError as exc:
+            log.warning("bot_reply_failed", chat_id=chat_id, command="button", error=str(exc))
+            return False
 
     async def _answer(self, query: CallbackQuery, chat_id: int, toast: str = "") -> bool:
         """Stops the button's spinner; False when Telegram did not take it."""
@@ -274,7 +325,8 @@ class Dispatcher:
             for feature in self._features:
                 result = await feature.press(press)
                 if result is not None:
-                    return result, "ok" if result.accepted else "stale"
+                    taken = result.accepted or result.later is not None
+                    return result, "ok" if taken else "stale"
         except ReadApiError as exc:
             log.warning("bot_read_api_failed", chat_id=press.chat_id, error=str(exc))
             return PressResult(reply=Reply(self._msg(Key.API_DOWN), plain=True)), "error"

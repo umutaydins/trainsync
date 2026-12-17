@@ -16,6 +16,12 @@ class MemoryStateStore:
         self.values[key] = value
         self.ttls[key] = ttl_s
 
+    async def claim(self, key: str, value: str, ttl_s: int) -> bool:
+        if key in self.values:
+            return False
+        await self.set(key, value, ttl_s)
+        return True
+
     async def delete(self, key: str) -> None:
         self.values.pop(key, None)
         self.ttls.pop(key, None)

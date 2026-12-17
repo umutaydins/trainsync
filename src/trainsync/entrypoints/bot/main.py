@@ -3,7 +3,7 @@
 Without `TELEGRAM_BOT_TOKEN` the bot does not poll: it only serves its metrics and waits for a
 shutdown signal, so the compose service stays up (and healthy) in a stack without a token.
 SIGTERM / SIGINT stop it gracefully: the pending long poll is cancelled, a reply being sent is
-finished, the HTTP client is closed.
+finished, an explanation still under way is cancelled, the HTTP client is closed.
 """
 
 import asyncio
@@ -93,6 +93,7 @@ async def run(
             voice=voice,
             dashboard_url=settings.dashboard_public_url,
         )
+        stack.push_async_callback(dispatcher.close)
         log.info(
             "bot_startup",
             tone=settings.bot_tone,
@@ -144,7 +145,7 @@ def features(
         *coach,
         TrainingCommands(api, store, clock, zone, msg),
         nutrition,
-        ProposalFeature(api, msg),
+        ProposalFeature(api, store, msg),
     ]
 
 

@@ -108,8 +108,10 @@ async def _answer(deps: DigestDeps, who: Recipient, row: Proposal, now: datetime
 async def _announce(
     deps: DigestDeps, telegram: TelegramApi, who: Recipient, proposal: ProposalOut, now: datetime
 ) -> str:
-    # No button to explain yet (P9.9, part 5).
-    reply = proposal_message(proposal, deps.msg, deps.settings.dashboard_public_url, explain=False)
+    settings = deps.settings
+    # Whether there is a key too only the API knows: without one it answers that they are off.
+    explain = settings.proposals_llm_enabled
+    reply = proposal_message(proposal, deps.msg, settings.dashboard_public_url, explain=explain)
     text = reply.text
     if deps.voice is not None and not reply.plain:
         text = await deps.voice.decorate(text)

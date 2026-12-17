@@ -37,7 +37,8 @@ log the gym and the food next to it in one place.
   without you, and it is no medical advice
   ([what the limits do not see](#training-and-nutrition-phase-6))
 - Changes to your program in your own words, drafted by Claude and judged by the rules, and an
-  explanation of any proposal (Phase 9, off by default, in the API only). It can
+  explanation of any proposal (Phase 9, off by default, in the API only; a program's proposal in
+  the Telegram chat has a button for its explanation). It can
   change nothing without you ([what is sent, and what is not](#training-and-nutrition-phase-6))
 - Food logging (own foods plus an optional Open Food Facts lookup) with daily and weekly
   summaries and a clearly labelled energy-balance estimate
@@ -353,8 +354,9 @@ Gym training and food logging next to the Strava data (per user since Phase 8), 
   proposal's own reasons beside an explanation**: its numbers are checked, but about half of the wrong
   small counts in made-up texts passed. And write nothing about your health in the request: one that
   speaks of pain or illness is meant to stay here, but the app knows few of those words
-  ([ADR 0047](docs/decisions/0047-llm-drafts-judged-by-the-rules.md)). In the API only: no screen and no
-  button in the chat asks for either.
+  ([ADR 0047](docs/decisions/0047-llm-drafts-judged-by-the-rules.md)). A draft is in the API only, and so
+  is an explanation but for the button under a program's proposal in the chat
+  ([Telegram bot](#telegram-bot)): no screen asks for either yet (P9.8).
 - **Workout screen** (`/training/workout/<id>`, phone-first): planned sets with last time's
   numbers and the suggested weight (double progression: +2.5 kg, +5 kg for lower body, −10 %
   after two missed sessions), ✓ to log, workout and rest timers that stay right when the screen
@@ -441,6 +443,10 @@ of it or reject it. Nothing changes until you press one, and a second press only
 changes that a review applied for you are told without those buttons. With a `DASHBOARD_PUBLIC_URL` that
 begins with `https://` there is also a link to the web's inbox, a page that comes with P9.8. In a group
 everybody can press, as everybody can `/log` there.
+Where `PROPOSALS_LLM_ENABLED` is on, a program's proposal also has a button that asks Claude for an
+explanation; the message says before the press that its numbers go to Anthropic. The text, or why there is
+none, follows within half a minute, while the bot goes on answering everybody else. One press asks at most
+once, and a second one asks for nothing while a text is under way or was sent.
 
 **Natural-language questions** (optional): with `ANTHROPIC_API_KEY` set, any plain text such as
 "how far did I run in September?" goes to Claude with four tools that map 1:1 to read endpoints
@@ -655,14 +661,15 @@ setting decides (`PATCH /v1/me/settings` with `{"auto_apply_minor": true}`).
 ## Configuration added for drafts by a language model (Phase 9)
 P9.7 ([ADR 0047](docs/decisions/0047-llm-drafts-judged-by-the-rules.md)); what the feature does and
 what it sends is in [Training and nutrition](#training-and-nutrition-phase-6). Defaults in
-[.env.example](.env.example); `docker-compose.yml` and `compose.prod.yml` pass both to the API, and
-the demo leaves it off. What has to be there before it is switched on in production, what it costs
+[.env.example](.env.example); `docker-compose.yml` and `compose.prod.yml` pass both to the API and the
+switch to the worker too, and the demo leaves it off. What has to be there before it is switched on in
+production, what it costs
 and what its log lines say:
 [docs/operations.md](docs/operations.md#drafts-and-explanations-by-a-language-model).
 
 | Variable | Used by | Default | Purpose |
 |---|---|---|---|
-| `PROPOSALS_LLM_ENABLED` | API | `false` | Drafts and explanations of proposals on or off. With an empty `ANTHROPIC_API_KEY` they stay off, and the key alone does not turn them on |
+| `PROPOSALS_LLM_ENABLED` | API, worker | `false` | Drafts and explanations of proposals on or off. With an empty `ANTHROPIC_API_KEY` they stay off, and the key alone does not turn them on. The worker puts the button for an explanation under a program's proposal in the chat while it is on (P9.9) |
 | `PROPOSALS_LLM_DAILY_LIMIT` | API | `10` | Drafts and explanations together, per user per local day (0–1000); the owner is exempt |
 
 ## API

@@ -73,6 +73,11 @@ class ChatLinks:
             return entry.owner
         return self._remember(chat_id, await self._api.chat_owner(chat_id))
 
+    async def owner_now(self, chat_id: int) -> ChatOwner | None:
+        """The linked user, asked anew and not kept: what runs beside the bot's loop can get its
+        answer after a `/link` or `/unlink` stored a newer one here. Raises `ReadApiError`."""
+        return await self._api.chat_owner(chat_id)
+
     async def prefs(self, chat_id: int) -> UserContext:
         try:
             return user_context(await self.owner(chat_id))

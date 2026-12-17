@@ -256,7 +256,7 @@ flowchart TB
     api --> rd
     worker --> pg
     worker --> rd
-    bot -- "assistant rate limit" --> rd
+    bot -- "assistant rate limit,<br/>explanations asked for (P9.9)" --> rd
     api -- "token exchange" --> fake
     worker -- "API calls" --> fake
     fake -. "webhook events" .-> api
@@ -266,7 +266,7 @@ flowchart TB
     bot -- "getUpdates / sendMessage" --> telegram
     worker -- "notifications" --> telegram
     bot -. "questions" .-> anthropic
-    api -. "drafts (P9.7)" .-> anthropic
+    api -. "drafts, explanations (P9.7)" .-> anthropic
 ```
 
 Without `TELEGRAM_BOT_TOKEN` the bot does not poll (it only serves its metrics and stays healthy)
@@ -274,7 +274,9 @@ and the worker uses the `NullNotifier`, so the stack and `make compose-smoke` be
 or without a token. Hevy is off unless `HEVY_ENABLED` is set (in `.env` or the shell); then the
 api and the worker call `fake-hevy` (`HEVY_API_BASE_URL`), with the seeded keys
 `fake-hevy-key-1` and `fake-hevy-key-2`. There is no fake of Anthropic's API in the stack: the key
-alone turns the bot's questions on, and the key with `PROPOSALS_LLM_ENABLED` the drafts (P9.7).
+alone turns the bot's questions on, and the key with `PROPOSALS_LLM_ENABLED` the drafts and the
+explanations (P9.7). The worker gets that switch without the key: it only shows the button that asks
+the bot for an explanation (P9.9), and the bot asks the api.
 
 ## 3. Data model (ER)
 
@@ -2738,7 +2740,8 @@ program or account takes its proposals with it.
 ## 43. Sequence — a proposal in the chat (P9.9, ADR 0048)
 
 The reviews of diagram 41 tell nobody: a cron of the worker looks for what they wrote. First the message,
-then a press of its buttons, as flow 7g of [architecture.md](architecture.md) has them.
+then a press of its buttons, then the one that asks for an explanation, as flow 7g of
+[architecture.md](architecture.md) has them.
 
 ```mermaid
 sequenceDiagram
@@ -2808,3 +2811,42 @@ sequenceDiagram
 
 A second tap, an update that Telegram delivers again, and a press after a decision elsewhere end in
 `409 proposal_decided`: nothing changes, and the user hears what is true.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as User
+    participant TG as Telegram
+    participant B as Bot: its loop
+    participant T as Bot: a task beside it
+    participant R as Redis
+    participant A as API
+
+    U->>TG: presses Explain
+    TG-->>B: getUpdates: pr:{id}:e
+    B->>A: whose chat is it now?
+    B->>R: claim bot:explained:{user}:{id}<br/>for 60 s, if it is not there
+    alt it is there
+        B-->>TG: "Asked already" as a toast
+    else claimed
+        B-->>TG: "Asking for an explanation" as a toast
+        B-)T: start, as this user
+        Note over B: handles everybody's next update
+        T->>A: POST /v1/proposals/{id}/explanation<br/>as that user, 30 s at most
+        Note over A: asks the model (flow 7i)
+        alt 200
+            A-->>T: the text
+            T->>A: whose chat is it now?
+            T-->>TG: the text
+            T->>R: keep the key for 8 days
+        else refused
+            A-->>T: 429, 503 or 404 with a code
+            T->>R: delete the key
+            T->>A: whose chat is it now?
+            T-->>TG: why there is none
+        end
+    end
+```
+
+A chat that is not that user's any more gets nothing. Whenever no text was sent the key goes, also where
+Telegram did not take it and where the bot stops: then the next press asks again.

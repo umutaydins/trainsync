@@ -664,6 +664,29 @@ async def test_the_deployment_s_switch_of_the_digests_covers_them(
     assert len(world.sent()) == (expected is not None)
 
 
+@pytest.mark.parametrize("switch", [True, False], ids=["on", "off"])
+async def test_a_program_s_proposal_can_be_explained_where_the_model_is_switched_on(
+    world: World, switch: bool
+) -> None:
+    """The worker gets the switch without the key. With the button comes the notice that the
+    numbers go to Anthropic; nothing leaves for targets, so theirs has neither."""
+    world.settings = {"proposals_llm_enabled": switch}
+    program, _ = await world.propose(world.alice), await world.propose_targets(world.alice)
+    await world.tick(EVENING["alice"])
+    data = [
+        [
+            button["callback_data"]
+            for row in body["reply_markup"]["inline_keyboard"]
+            for button in row
+            if "callback_data" in button
+        ]
+        for body in world.sent(world.alice)
+    ]
+    explain = [f"pr:{program}:e"] if switch else []
+    assert (data[0][2:], data[1][2:]) == (explain, [])
+    assert ["Anthropic" in body["text"] for body in world.sent(world.alice)] == [switch, False]
+
+
 def test_the_worker_looks_for_them_every_five_minutes() -> None:
     (job,) = [c for c in WorkerSettings.cron_jobs if c.name == "proposal_tick"]
     assert (job.coroutine, job.minute, job.hour) == (proposal_tick, set(range(0, 60, 5)), None)

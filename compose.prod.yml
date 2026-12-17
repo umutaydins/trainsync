@@ -139,6 +139,8 @@ services:
       HEALTHCHECK_URL: http://127.0.0.1:9100/metrics
       # Stack alerts (P7.8): the age of the newest backup, read from the backup folder.
       BACKUP_DIR: /backups
+      # The "explain" button under a proposal in the chat (P9.9, ADR 0048); the key stays with the api.
+      PROPOSALS_LLM_ENABLED: ${PROPOSALS_LLM_ENABLED:-false}
     volumes:
       # The backup service's folder, read-only: the worker only lists the file names.
       - type: bind

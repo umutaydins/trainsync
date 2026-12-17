@@ -6,48 +6,27 @@ but their ids tells whose proposal a press decided.
 """
 
 import asyncio
-import json
 from collections import Counter
 from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack
-from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
-from typing import Any, NamedTuple
-from zoneinfo import ZoneInfo
+from datetime import datetime, timedelta
+from typing import Any
 
-import httpx
 import pytest
-import respx
-from asgi_lifespan import LifespanManager
-from fastapi import FastAPI
-from pydantic import SecretStr
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from tests.support.accounts import API_KEY, signed_in
+from tests.support.accounts import signed_in
 from tests.support.linked import link_chat
 from tests.support.messages import NEUTRAL_EN
+from tests.support.pressed import BEFORE, NOW, Stands, World, press, pressing
 from tests.support.proposals import SUNDAY
-from tests.support.proposed import User, add_user, propose, propose_targets
-from tests.support.state import MemoryStateStore
 from tests.support.telegram import (
-    BOT_TOKEN,
-    BOT_URL,
-    TELEGRAM,
-    SleepRecorder,
     message_update,
-    ok,
 )
 from trainsync.core.settings import Settings
-from trainsync.entrypoints.api.app import create_app
-from trainsync.entrypoints.bot.dispatcher import Commands, Dispatcher
-from trainsync.entrypoints.bot.main import features
-from trainsync.integrations.telegram.client import TelegramApi
 from trainsync.integrations.telegram.client import Update as TelegramUpdate
-from trainsync.modules.chat.links import ChatLinks
-from trainsync.modules.chat.read_api import ReadApi
 from trainsync.modules.chat.repository import TelegramChatRepository
-from trainsync.modules.coach.packs import Messages, NeutralKey, messages_for
+from trainsync.modules.coach.packs import NeutralKey
 from trainsync.modules.nutrition.models import NutritionProfile
 from trainsync.modules.proposals.models import Proposal, ProposalKind
 from trainsync.modules.proposals.repository import ProposalRepository
@@ -56,8 +35,6 @@ from trainsync.modules.training.repository import ProgramRepository
 
 type Sessions = async_sessionmaker[AsyncSession]
 
-UTC_ZONE = ZoneInfo("UTC")
-NOW = datetime(2026, 12, 13, 20, 45, tzinfo=UTC)
 APPROVE, REJECT = "a", "r"
 TEXT = NEUTRAL_EN.neutral
 APPROVED = "Approved. The changes are in your program."
@@ -69,117 +46,9 @@ WAS_REJECTED = TEXT(NeutralKey.PROPOSAL_WAS_REJECTED)
 GONE = TEXT(NeutralKey.PROPOSAL_GONE)
 
 
-class Stands(NamedTuple):
-    """What a user has by now."""
-
-    version: int
-    versions: int
-    sets: int
-    protein: int | None
-    proposals: list[str]
-
-
-# One program of five sets in its first version, 115 g of protein, and both proposals waiting.
-BEFORE = Stands(1, 1, 5, 115, ["pending", "pending"])
-
-
-@dataclass
-class World:
-    sessionmaker: Sessions
-    app: FastAPI
-    api_http: httpx.AsyncClient
-    telegram_http: httpx.AsyncClient
-    telegram: respx.MockRouter
-    settings: Settings
-    alice: User
-    bob: User
-    ids: dict[int, tuple[int, int]] = field(default_factory=dict)  # program, targets
-    now: datetime = NOW
-
-    def bot(self) -> Dispatcher:
-        """A bot process with nothing in its memory, wired as `main.run` wires it, without the
-        savage coach."""
-        api = ReadApi(self.api_http, "http://api", SecretStr(API_KEY))
-        telegram = TelegramApi(
-            self.telegram_http, SecretStr(BOT_TOKEN), base_url=TELEGRAM, sleep=SleepRecorder()
-        )
-        msg: Messages = messages_for(self.settings)
-        links = ChatLinks(api, lambda: self.now, self.settings.bot_chat_cache_s)
-        groups = features(
-            self.settings, api, MemoryStateStore(), msg, clock=lambda: self.now, links=links
-        )
-        commands = Commands(api, lambda: self.now, msg)
-        return Dispatcher(telegram, commands, links, msg, features=groups)
-
-    def _bodies(self, method: str) -> list[dict[str, Any]]:
-        calls = self.telegram[method].calls
-        return [json.loads(call.request.content) for call in calls]
-
-    @property
-    def messages(self) -> list[str]:
-        return [body["text"] for body in self._bodies("sendMessage")]
-
-    @property
-    def toasts(self) -> list[str]:
-        return [body.get("text", "") for body in self._bodies("answerCallbackQuery")]
-
-    @property
-    def buttons_off(self) -> int:
-        return self.telegram["editMessageReplyMarkup"].call_count
-
-    async def stands(self, user: User) -> Stands:
-        async with self.sessionmaker() as session:
-            tree = await ProgramRepository(session, user.id).tree(user.program)
-            assert tree is not None
-            versions = await session.scalar(
-                select(func.count())
-                .select_from(ProgramVersion)
-                .where(ProgramVersion.program_id == user.program)
-            )
-            protein = await session.scalar(
-                select(NutritionProfile.protein_target_g).where(NutritionProfile.user_id == user.id)
-            )
-            statuses = await session.scalars(
-                select(Proposal.status).where(Proposal.user_id == user.id).order_by(Proposal.id)
-            )
-            ((_, (planned, *_)), *_) = tree.days
-            return Stands(
-                tree.program.current_version, versions or 0, planned.sets, protein, list(statuses)
-            )
-
-
-def press(chat: int, proposal_id: int, action: str, update_id: int = 500) -> TelegramUpdate:
-    query = {
-        "id": f"cq-{update_id}",
-        "data": f"pr:{proposal_id}:{action}",
-        "message": {"message_id": 70, "chat": {"id": chat}},
-    }
-    return TelegramUpdate.model_validate({"update_id": update_id, "callback_query": query})
-
-
 @pytest.fixture
 async def world(sessionmaker: Sessions, integration_settings: Settings) -> AsyncIterator[World]:
-    alice = await add_user(sessionmaker, "alice@example.com", UTC_ZONE, 1001, 115)
-    bob = await add_user(sessionmaker, "bob@example.com", UTC_ZONE, 1002, 115, lang="tr")
-    app = create_app(integration_settings)
-    async with AsyncExitStack() as stack:
-        await stack.enter_async_context(LifespanManager(app))
-        api_http = await stack.enter_async_context(
-            httpx.AsyncClient(transport=httpx.ASGITransport(app=app))
-        )
-        telegram_http = await stack.enter_async_context(httpx.AsyncClient())
-        telegram = stack.enter_context(respx.mock(assert_all_called=False))
-        for method in ("sendMessage", "answerCallbackQuery", "editMessageReplyMarkup"):
-            telegram.post(f"{BOT_URL}/{method}", name=method).mock(return_value=ok({}))
-        made = World(
-            sessionmaker, app, api_http, telegram_http, telegram, integration_settings, alice, bob
-        )
-        app.state.clock = lambda: made.now
-        for user in (alice, bob):
-            made.ids[user.id] = (
-                await propose(sessionmaker, user),
-                await propose_targets(sessionmaker, user),
-            )
+    async with pressing(sessionmaker, integration_settings) as made:
         yield made
 
 

@@ -113,6 +113,14 @@ class NeutralKey(StrEnum):
     PROPOSAL_BTN_WEB = "proposal.button.web"
     PROPOSAL_BTN_EXPLAIN = "proposal.button.explain"
     EXPLAIN_NOTICE = "explain.notice"
+    EXPLAIN_ASKED = "explain.asked"
+    EXPLAIN_ONCE = "explain.once"
+    EXPLAIN_TEXT = "explain.text"
+    EXPLAIN_LIMIT = "explain.limit"
+    EXPLAIN_TIMEOUT = "explain.timeout"
+    EXPLAIN_UNAVAILABLE = "explain.unavailable"
+    EXPLAIN_NO_ANSWER = "explain.no_answer"
+    EXPLAIN_OFF = "explain.off"
     # Why, one sentence per rule, and what the rule saw at a place.
     WHY_STALLED_REPS = "why.stalled.reps"
     WHY_STALLED_SWAP = "why.stalled.swap"
@@ -276,6 +284,14 @@ NEUTRAL_FIELDS: Mapping[NeutralKey, frozenset[str]] = {
     NeutralKey.PROPOSAL_BTN_WEB: _fields(),
     NeutralKey.PROPOSAL_BTN_EXPLAIN: _fields(),
     NeutralKey.EXPLAIN_NOTICE: _fields(),
+    NeutralKey.EXPLAIN_ASKED: _fields(),
+    NeutralKey.EXPLAIN_ONCE: _fields(),
+    NeutralKey.EXPLAIN_TEXT: _fields("text"),
+    NeutralKey.EXPLAIN_LIMIT: _fields(),
+    NeutralKey.EXPLAIN_TIMEOUT: _fields(),
+    NeutralKey.EXPLAIN_UNAVAILABLE: _fields(),
+    NeutralKey.EXPLAIN_NO_ANSWER: _fields(),
+    NeutralKey.EXPLAIN_OFF: _fields(),
     NeutralKey.WHY_STALLED_REPS: _fields(),
     NeutralKey.WHY_STALLED_SWAP: _fields(),
     NeutralKey.WHY_DELOAD_RPE: _fields(),
@@ -487,6 +503,26 @@ _EN: Mapping[NeutralKey, str] = {
         "Explain sends the numbers of this proposal to Anthropic, an AI provider, with the loads "
         "you lifted where it names any."
     ),
+    NeutralKey.EXPLAIN_ASKED: "Asking for an explanation. It can take half a minute.",
+    NeutralKey.EXPLAIN_ONCE: "Asked already: the text is on its way, or it was sent.",
+    NeutralKey.EXPLAIN_TEXT: (
+        "Written by an AI model from the numbers of the proposal above. What counts are the app's "
+        "own reasons there.\n\n{text}"
+    ),
+    NeutralKey.EXPLAIN_LIMIT: (
+        "No explanation: today's AI drafts and explanations are used up. The count starts again "
+        "tomorrow."
+    ),
+    NeutralKey.EXPLAIN_TIMEOUT: (
+        "No explanation: the AI model did not answer in time. Explain asks again."
+    ),
+    NeutralKey.EXPLAIN_UNAVAILABLE: (
+        "No explanation: the AI provider gave no answer. Try again later."
+    ),
+    NeutralKey.EXPLAIN_NO_ANSWER: (
+        "No explanation: the AI model gave no text that can be shown. Explain asks again."
+    ),
+    NeutralKey.EXPLAIN_OFF: "Explanations are off on this server.",
     NeutralKey.WHY_STALLED_REPS: (
         "Three full sessions with the same top load, in which neither the best set nor the total "
         "reps of the planned sets grew. A higher rep range gives a new way forward:"
@@ -770,6 +806,26 @@ _TR: Mapping[NeutralKey, str] = {
         "Açıkla'ya dokunursan bu önerinin sayıları, varsa kaldırdığın yükler de dahil, bir yapay "
         "zekâ sağlayıcısı olan Anthropic'e gönderilir."
     ),
+    NeutralKey.EXPLAIN_ASKED: "Açıklama isteniyor. Yarım dakika sürebilir.",
+    NeutralKey.EXPLAIN_ONCE: "Zaten soruldu: metin yolda ya da gönderildi.",
+    NeutralKey.EXPLAIN_TEXT: (
+        "Bunu, yukarıdaki önerinin sayılarından bir yapay zekâ modeli yazdı. Geçerli olan, oradaki "
+        "uygulamanın kendi gerekçeleridir.\n\n{text}"
+    ),
+    NeutralKey.EXPLAIN_LIMIT: (
+        "Açıklama yok: bugünkü yapay zekâ taslakları ve açıklamaları bitti. Sayım yarın yeniden "
+        "başlar."
+    ),
+    NeutralKey.EXPLAIN_TIMEOUT: (
+        "Açıklama yok: yapay zekâ modeli zamanında cevap vermedi. Açıkla yeniden sorar."
+    ),
+    NeutralKey.EXPLAIN_UNAVAILABLE: (
+        "Açıklama yok: yapay zekâ sağlayıcısı cevap vermedi. Daha sonra dene."
+    ),
+    NeutralKey.EXPLAIN_NO_ANSWER: (
+        "Açıklama yok: yapay zekâ modeli gösterilebilecek bir metin vermedi. Açıkla yeniden sorar."
+    ),
+    NeutralKey.EXPLAIN_OFF: "Bu sunucuda açıklamalar kapalı.",
     NeutralKey.WHY_STALLED_REPS: (
         "En ağır yükü aynı olan üç tam antrenmanda ne bu yükle bir sette yapılan en çok tekrar ne "
         "de planlanan setlerin toplam tekrarı arttı. Daha yüksek bir tekrar aralığı yeni bir yol "
