@@ -106,9 +106,11 @@ src/trainsync/
                    #   that the rules judge, and explanations, only when the user asks, off unless
                    #   PROPOSALS_LLM_ENABLED (ADR 0047); own layer between chat and stats
     chat/          #   Telegram conversation over the read API (bot features, read-API client),
-                   #   chat links (/v1/me/telegram, /v1/telegram/chats)
+                   #   chat links (/v1/me/telegram, /v1/telegram/chats), a proposal's message with
+                   #   its buttons and what a press does, the week's message (ADR 0048)
     notifications/ #   worker senders per user: new activity, Hevy workout summary, check-in,
-                   #   coach, stack alerts
+                   #   coach, weekly and monthly digest, the proposals of a review (ADR 0048),
+                   #   stack alerts
     models.py      #   imports every models.py (complete Base.metadata)
   entrypoints/     # thin composition roots
     api/           #   app factory, middleware (incl. demo read-only), health, router registry
