@@ -82,11 +82,14 @@ src/trainsync/
                    #   body measurement read, the routine push (one folder and a routine per
                    #   program day, once-only creates, paced under Hevy's limits) and the program
                    #   day of a workout from a pushed routine (/v1/me/hevy, /webhooks/hevy)
+    apple_health/  #   Apple Health by an iOS Shortcut: one token per user, stored as its SHA-256,
+                   #   which opens the ingest and no other route (/v1/me/apple-health,
+                   #   /v1/health/ingest, ADR 0049); samples and totals are written by body/
     training/      #   exercises, programs and their versions (snapshot, diff, revert), workouts,
                    #   sets, progression, plates (/v1/training)
     body/          #   body measurements (sample, day and Hevy keys), the value per local day, trend
-                   #   weight, lean mass (/v1/body); own layer between training and activities
-                   #   (ADR 0042)
+                   #   weight, lean mass, one total per day of steps and of active energy (/v1/body);
+                   #   own layer between training and activities (ADR 0042, ADR 0049)
     checkin/       #   daily check-ins, streaks (/v1/checkins)
     nutrition/     #   foods, favourites, logs, energy balance, the estimate of what a user burns from
                    #   the log and the weights (/v1/nutrition, ADR 0046)
