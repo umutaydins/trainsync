@@ -22,7 +22,8 @@ for a third party. The plan, a simulation of drafts beside the weekly rules, and
   exercises offered for a swap, and the wish, the one free text (at most 300 characters). **What never
   leaves:** body weight, anything about food, the weights lifted (in a draft), names the user chose, custom
   exercise names, dates, notes, ids of the user. An explanation of a program proposal sends the numbers of its
-  reasons, the weights lifted among them, without the trend weight and the goal behind a volume cut.
+  reasons and changes, the weights lifted among them, and the exercises they name (one of the user's own as "custom
+  exercise"), without the trend weight and the goal behind a volume cut.
 - **A wish that mentions pain, illness or distress is not sent**, as far as the word lists of ADR 0030 and ADR 0032
   know the words. The client shows the calm text.
 - **Four kinds of change:** sets, rep range, rest, another exercise; each names a place and the new value. The code
