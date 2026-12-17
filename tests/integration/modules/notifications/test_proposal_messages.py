@@ -668,8 +668,8 @@ async def test_the_deployment_s_switch_of_the_digests_covers_them(
 async def test_a_program_s_proposal_can_be_explained_where_the_model_is_switched_on(
     world: World, switch: bool
 ) -> None:
-    """The worker gets the switch without the key. With the button comes the notice that the
-    numbers go to Anthropic; nothing leaves for targets, so theirs has neither."""
+    """The worker gets the switch without the key. With the button comes the notice of what
+    goes to Anthropic; nothing leaves for targets, so theirs has neither."""
     world.settings = {"proposals_llm_enabled": switch}
     program, _ = await world.propose(world.alice), await world.propose_targets(world.alice)
     await world.tick(EVENING["alice"])

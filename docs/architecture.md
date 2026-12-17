@@ -1562,7 +1562,8 @@ also serve the drafts a user asks a language model for (flow 7i).
      where `DASHBOARD_PUBLIC_URL` begins with `https://`; that page comes with P9.8. A fourth asks for an
      explanation: only under a program's proposal that is pending, and only while
      `PROPOSALS_LLM_ENABLED` is on for the worker, which has the switch without the key. Where it stands,
-     the message ends with the sentence that the numbers go to Anthropic.
+     the message ends with the sentence on what goes to Anthropic: the numbers, with the exercises the
+     proposal names and the loads lifted, where there are any.
   5. *A press* (`modules/chat/proposals.py`; `pr:{id}:a` or `pr:{id}:r`, which names no user) calls
      `approve` or `reject` as the user the chat is linked to at that moment (flow 7c). The bot decides
      nothing. Whatever the API answers, the user hears what is true by now and the buttons go: a decision;

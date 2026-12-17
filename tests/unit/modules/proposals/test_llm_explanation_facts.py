@@ -392,6 +392,36 @@ def test_the_weight_before_is_the_one_last_lifted(reason: dict[str, Any]) -> Non
 # ---------------------------------------------------------------- the whole
 
 
+def test_a_proposal_that_only_takes_a_day_away_sends_no_exercise_and_no_load() -> None:
+    """What a review makes of a program of three days that was trained too little. The day has an
+    exercise and a load, and neither is sent: the notice above the button says "where there are
+    any" of both (`NeutralKey.EXPLAIN_NOTICE`)."""
+    fewer_days = {
+        "rule": "low_adherence",
+        "weeks": [
+            {"week_start": "2026-11-30", "planned": 3, "done": 1},
+            {"week_start": "2026-12-07", "planned": 3, "done": 0},
+        ],
+        "action": "fewer_days",
+        "days_per_week": 3,
+    }
+    removed = entry("day_removed", day={**A_DAY, "exercises": [dose(BENCH, 61.5)]})
+    assert message([fewer_days], (0, removed)) == {
+        "language": "English",
+        "reasons": [
+            {
+                "why": facts.WHY_FEWER_DAYS,
+                "weeks": [
+                    {"planned_days": 3, "trained_days": 1},
+                    {"planned_days": 3, "trained_days": 0},
+                ],
+                "days_per_week": {"before": 3, "after": 2, "difference": 1},
+                "changes": [{"change": "day_removed"}],
+            }
+        ],
+    }
+
+
 def test_each_change_stands_under_its_reason_and_no_place_is_sent() -> None:
     """Places and ids would be numbers that a text could name."""
     stalled = {
