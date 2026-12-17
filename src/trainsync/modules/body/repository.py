@@ -92,6 +92,27 @@ class BodyMeasurementRepository:
         stored = self._mine().where(BodyMeasurement.dedup_key == values["dedup_key"])
         return (await self._session.scalars(stored)).one(), False
 
+    async def put_samples(self, samples: Sequence[SampleValue], source: MeasurementSource) -> int:
+        """Samples of a device, each unique per user by its sample key: inserted, or nothing where
+        the user has it, also where it stands twice in `samples`. The number inserted.
+
+        Takes no lock of its own. Two writers of the same samples in another order deadlock, so
+        the caller first locks one row of the user that every such writer locks."""
+        rows = [
+            sample_values(self._user_id, s.kind, s.measured_at, s.value, source, s.source_name)
+            for s in samples
+        ]
+        inserted = 0
+        for chunk in batched(rows, UPSERT_ROWS):
+            stmt = (
+                insert(BodyMeasurement)
+                .values(list(chunk))
+                .on_conflict_do_nothing(constraint=DEDUP_KEY)
+            )
+            ids = await self._session.scalars(stmt.returning(BodyMeasurement.id))
+            inserted += len(ids.all())
+        return inserted
+
     async def put_day_entry(
         self,
         kind: MeasurementKind,

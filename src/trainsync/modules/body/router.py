@@ -28,6 +28,7 @@ from trainsync.modules.body.models import (
 )
 from trainsync.modules.body.repository import BodyMeasurementRepository, MeasurementKeyset
 from trainsync.modules.body.schemas import (
+    DailyTotalOut,
     DailyTotalsOut,
     LeanMassOut,
     MeasurementIn,
@@ -38,13 +39,14 @@ from trainsync.modules.body.schemas import (
     decode_cursor,
     encode_cursor,
 )
+from trainsync.modules.body.totals import DailyTotalRepository
 from trainsync.modules.body.trend import ALPHA, TrendPoint, change, ema
 
 router = APIRouter(prefix="/v1/body", tags=["training"], responses=UNAUTHORIZED)
 
 DEFAULT_LIMIT = 100
 MAX_LIMIT = 500
-TREND_DEFAULT_DAYS = 90  # `from` defaults to `to` minus 89 days
+DEFAULT_DAYS = 90  # the trend and the totals: `from` defaults to `to` minus 89 days
 NOT_FOUND = error("No such measurement of yours", "measurement not found")
 
 # The lean masses of a range are paired from the rows of the range widened by twice the window:
@@ -196,12 +198,23 @@ async def get_trend(
 )
 async def get_daily_totals(
     principal: CurrentUser,
+    sessionmaker: SessionmakerDep,
+    clock: ClockDep,
     kind: Annotated[TotalKind, Query(description="`steps` or `active_kcal`")],
     start: StartQuery = None,
     end: EndQuery = None,
 ) -> DailyTotalsOut:
-    """The contract of P9.2; the read comes with part 2."""
-    raise HTTPException(status.HTTP_501_NOT_IMPLEMENTED, "not built yet")
+    start, end = _days_asked_for(principal, clock(), start, end)
+    async with sessionmaker() as session:
+        totals = await DailyTotalRepository(session, principal.user_id).between(kind, start, end)
+    return DailyTotalsOut.model_validate(
+        {
+            "kind": kind,
+            "from": start,
+            "to": end,
+            "days": [DailyTotalOut(date=total.day, value=total.value) for total in totals],
+        }
+    )
 
 
 async def trend_of(
@@ -213,9 +226,7 @@ async def trend_of(
 ) -> TrendOut:
     """The answer of `GET /v1/body/trend`, for the worker's weekly message too (P9.9)."""
     zone = ZoneInfo(principal.timezone)
-    end = end or now.astimezone(zone).date()
-    start = start or end - timedelta(days=TREND_DEFAULT_DAYS - 1)
-    _check_range(start, end)
+    start, end = _days_asked_for(principal, now, start, end)
     first, past = day_start(start, zone), day_start(end + ONE_DAY, zone)
     repo = BodyMeasurementRepository(session, principal.user_id)
     # From the first weight on, whatever `from` is: a day's trend never depends on the range.
@@ -239,6 +250,17 @@ async def trend_of(
             "lean_mass": lean,
         }
     )
+
+
+def _days_asked_for(
+    principal: Principal, now: datetime, start: date | None, end: date | None
+) -> tuple[date, date]:
+    """Both ends: `to` is the caller's today when it is left out, and `from` 89 days before `to`,
+    or the first date there is."""
+    end = end or now.astimezone(ZoneInfo(principal.timezone)).date()
+    start = start or end - min(timedelta(days=DEFAULT_DAYS - 1), end - date.min)
+    _check_range(start, end)
+    return start, end
 
 
 def _check_range(start: date | None, end: date | None) -> None:

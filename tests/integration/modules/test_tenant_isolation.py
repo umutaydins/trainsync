@@ -9,6 +9,7 @@ import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 import httpx
@@ -36,6 +37,8 @@ from trainsync.core.crypto import TokenCipher
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.api.app import create_app
 from trainsync.modules.activities.repository import ActivityRepository
+from trainsync.modules.body.models import TotalKind, TotalSource
+from trainsync.modules.body.totals import DailyTotalRepository, DayTotal
 from trainsync.modules.hevy.models import LinkOrigin
 
 CIPHER = TokenCipher(SecretStr(TEST_FERNET_KEY))
@@ -181,6 +184,12 @@ async def _create_everything(
         ),
         201,
     )
+    async with sessionmaker.begin() as session:  # P9.2: what her phone sent
+        await DailyTotalRepository(session, alice.id).put(
+            [DayTotal(TotalKind.STEPS, STARTED.date(), Decimal(8214))],
+            TotalSource.APPLE_HEALTH,
+            STARTED,
+        )
     goal = await _ok(
         await api.post(
             "/v1/goals", json={"kind": "e1rm", "target": 60, "exercise_id": custom["id"]}
@@ -408,7 +417,13 @@ async def test_lists_never_show_another_user_s_rows(
         owned = await _create_everything(as_alice, sessionmaker, alice)
         mine = await _ok(await as_alice.get("/v1/sync/status"))
         assert (mine["hevy"]["workouts"], mine["hevy"]["skipped_sets"]) == (1, {"untracked": 1})
+        # P9.2: her steps are there, so Bob's empty days below are about whose they are.
+        steps = {"kind": "steps", "to": DAY}
+        totals = await _ok(await as_alice.get("/v1/body/daily-totals", params=steps))
+        assert totals["days"] == [{"date": DAY, "value": 8214.0}]
     async with signed_in(app, bob) as as_bob:
+        totals = await _ok(await as_bob.get("/v1/body/daily-totals", params=steps))
+        assert totals["days"] == []
         empty_lists = {
             "/v1/training/programs": "items",
             "/v1/training/workouts": "items",
