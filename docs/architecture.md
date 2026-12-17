@@ -9,9 +9,10 @@ deployment serves several invite-only accounts, each with its own data, Strava a
 Telegram chat and settings (ADR 0034–0037), and progress statistics compare each user's
 periods with the ones before, in their own time zone (ADR 0038). Since Phase 9 each user can
 also connect their own Hevy account: their Hevy workouts and body measurements come in, and their
-active program can go back to Hevy as routines (ADR 0040). Once a week fixed rules review each
-user's active program and propose changes with their reasons, which the user approves or rejects
-(ADR 0045). For a user who logs food and weight the API estimates what they burn, and the same
+active program can go back to Hevy as routines (ADR 0040). An iOS Shortcut that a user builds can
+send their weight, steps and other samples from Apple Health (ADR 0049). Once a week fixed rules
+review each user's active program and propose changes with their reasons, which the user approves or
+rejects (ADR 0045). For a user who logs food and weight the API estimates what they burn, and the same
 evening proposes a calorie and a protein target toward their own weight goal, within fixed limits;
 no target changes until that user approves (ADR 0046). Where the owner switches it on, a user can
 also ask a language model for changes to their program and for an explanation of a proposal: the
@@ -21,6 +22,7 @@ rules judge what it drafts, and what stands is a proposal like any other (ADR 00
 
 ```
                 ┌─────────────────────────── trainsync ───────────────────────────┐
+ iPhone  ──samples POST──▶   │  (P9.2, no job)                                    │
  Strava  ──webhook POST──▶  API (FastAPI)  ──enqueue──▶  Redis (arq queue)        │
    ▲  Hevy ──webhook POST──▶ │   ▲                           │                    │
    │   ▲                     │   └── read API ◀── PostgreSQL ◀── upsert ──┐       │
@@ -34,9 +36,10 @@ rules judge what it drafts, and what stands is a proposal like any other (ADR 00
 ```
 
 - **API process**: accounts and sessions (`/v1/auth`, `/v1/me`, owner-only `/v1/admin`), OAuth
-  endpoints, webhook endpoints, read API, health, metrics. Since P9.7 it calls Anthropic's Messages
-  API for a draft or an explanation of a proposal, within the user's request and only while
-  `PROPOSALS_LLM_ENABLED` is on with a key (flow 7i, ADR 0047).
+  endpoints, webhook endpoints, read API, health, metrics; since P9.2 the one route that takes the
+  Apple Health samples of a user's iOS Shortcut, with no job behind it (flow 1h, ADR 0049). Since P9.7
+  it calls Anthropic's Messages API for a draft or an explanation of a proposal, within the user's
+  request and only while `PROPOSALS_LLM_ENABLED` is on with a key (flow 7i, ADR 0047).
 - **Worker process**: backfill, incremental sync, webhook event processing, scheduled jobs
   (including the evening check-in prompt and the Monday / 1st-of-month progress digests, per user
   in each user's time zone), account purge; since Phase 9 the Hevy jobs of each connected user
@@ -107,18 +110,21 @@ flowchart TB
     notifications --> chat
     chat --> proposals
     proposals --> stats
-    stats --> users & admin
-    users & admin --> coach & checkin & nutrition & sync & hevy
+    ua["users · admin"]
+    stats --> ua
+    ua --> apple_health & coach & checkin & nutrition & sync & hevy
+    apple_health --> body
     coach & checkin & nutrition --> training
-    training & sync & nutrition --> activities
     training --> body
+    training & nutrition & sync --> activities
+    hevy <--> training
+    sync -. "tables" .-> hevy
     body --> auth
+    activities -. "tables" .-> strava
     sync --> strava
-    activities -.tables.-> strava
     strava --> auth
     hevy --> auth
-    hevy --> training
-    training & sync -.tables.-> hevy
+    apple_health --> auth
   end
   subgraph integrations["integrations/ — outbound clients only"]
     stravaClient["strava"]
@@ -146,14 +152,15 @@ flowchart TB
 | `modules/auth/` | users, sessions, invites, password resets: argon2id hashing, login limits (Redis), `CurrentUser` dependency (Bearer / API key / service key + `X-Acting-User`), `/v1/auth` | `core` |
 | `modules/strava/` | OAuth routes bound to the signed-in user, athletes, encrypted tokens, `TokenManager`, `/v1/me/strava` | `auth`, `core`, `integrations` |
 | `modules/activities/` | activity upserts, reads, `/v1/activities`; `STRENGTH_SPORT_TYPES`, the sport types of a gym session (P9.15) | `strava` tables |
-| `modules/body/` | body measurements per user (P9.1, ADR 0042, flow 7f): `body_measurements` (`models.py`), the sample key, the day key and the Hevy key per date (`keys.py`), a kind's value per local day with the rank by source (`daily.py`, `SOURCE_RANK`, `hevy` last since P9.16), the trend weight (`trend.py`) and derived lean mass (`lean_mass.py`), both pure, `BodyMeasurementRepository` (with `replace_hevy_days` and `delete_source` for the Hevy body read and disconnect, P9.16), `/v1/body`. A layer of its own between `training` and `activities`: every module that reads or writes a weight sits above it | `core`, `auth` (`CurrentUser`) |
+| `modules/body/` | body measurements per user (P9.1, ADR 0042, flow 7f): `body_measurements` (`models.py`), the sample key, the day key and the Hevy key per date (`keys.py`), a kind's value per local day with the rank by source (`daily.py`, `SOURCE_RANK`, `hevy` last since P9.16), the trend weight (`trend.py`) and derived lean mass (`lean_mass.py`), both pure, `BodyMeasurementRepository` (with `replace_hevy_days` and `delete_source` for the Hevy body read and disconnect, P9.16, and `put_samples` for many samples at once, P9.2); one total per day of steps and of active energy (P9.2, ADR 0049): `daily_totals` (`models.py`) and `DailyTotalRepository` (`totals.py`); `/v1/body`. A layer of its own between `training` and `activities`: every module that reads or writes a weight sits above it | `core`, `auth` (`CurrentUser`) |
 | `modules/sync/` | backfill, incremental, webhook intake/processing/retry, deauthorization, `/v1/sync/status`; since P9.15 the dispatch of an event of another source to the handler the worker injects (`SourceHandler`, flow 1e), and the callback after an upsert of a strength activity that queues `hevy_match_activities` by name | `activities`, `strava` |
 | `modules/hevy/` | the Hevy connection per user (ADR 0040): connection and encrypted key, `/v1/me/hevy`, the `hevy_disconnect` job, `HevyAccess` (the one way a job calls Hevy for a user) (P9.12); the exercise links (`/v1/me/hevy/exercises`), the committed map of Hevy's built-in templates (`builtin_map.json`), the muscle and equipment tables (`mapping.py`), the `hevy_sync_templates` job and its daily cron, `template_for` and `resolve` (P9.13); the workout import (P9.14, flow 1d): `hevy_workouts` (`workout_repository.py`), the pure projection of a Hevy workout (`projection.py`), the apply of one event and of one read of the events feed (`apply.py`, with `apply_updated` for P9.15), the re-projection and its `hevy_reproject` job (`reproject.py`), the first import and its `hevy_backfill` job (`backfill.py`), the incremental sync, its `hevy_sync` job and the `schedule_hevy_sync` cron (`incremental.py`); the webhook (P9.15, flow 1e): the secret (`webhook_secret.py`, `POST` and `DELETE /v1/me/hevy/webhook-secret`), the intake `POST /webhooks/hevy` (`webhook_router.py`), the processing of a Hevy event (`webhook.py`, the handler the worker injects into `sync`), which new workouts get a summary (`summary.py`), the Strava match and its `hevy_match_activities` job (`match.py`); the body measurement read (P9.16, flow 1f): the read, the values per date and kind and the write (`body.py`), the `hevy_sync_body` job and its daily `schedule_hevy_body` cron (`tasks.py`); the routine push (P9.17, flow 1g): `PATCH /v1/me/hevy`, the mapping `hevy_routines` (`routine_repository.py`), a program day as a routine and its hash (`routines.py`, pure), Hevy's per-account limits as sliding logs (`pacing.py`, pure), the reverse muscle and equipment tables (`mapping.py`), the run, its settling of a create and `queue_push` (`routine_push.py`), the `hevy_push_routines` job and its daily `schedule_hevy_routines` cron (`tasks.py`), and the back-link of a workout from a pushed routine (`apply.link_day`) | `auth`, `core`, `integrations`; by its layer `training` (exercises: `ExerciseRepository.ensure_custom`; workouts and sets: `WorkoutRepository`; programs, the planned exercises with their suggestions and the progression's rules: `ProgramRepository`, `workout_detail`, `progression`, P9.17), `body` (`BodyMeasurementRepository`, P9.16), `activities`, `strava`; never `sync`, only its table `webhook_events` (P9.15) |
+| `modules/apple_health/` | Apple Health by an iOS Shortcut (P9.2, ADR 0049, flow 1h): the token of a user, `health_ingest_tokens` (`models.py`), its writes and the lookup by its hash (`repository.py`), `/v1/me/apple-health` (`router.py`); the one route that token opens, `POST /v1/health/ingest` (`ingest_router.py`), its 60 requests an hour (`limits.py`), and every body, limit and text (`schemas.py`); what reads a line, pure: the names and units of Apple Health (`kinds.py`, for P9.3 too), a value as a phone writes it (`amounts.py`), the lines to samples, totals and problems (`lines.py`). It writes samples and totals through `body` and has no job and no outbound call | `auth`, `body`, `core`; its layer, the one of `hevy`, allows `training`, `activities` and `strava` too |
 | `modules/training/` | exercises, programs, workouts, sets, generator, progression, plates, `/v1/training` (its body-metric routes write and read through `body`); program versions (P9.4, ADR 0043, flow 7b): `program_versions` (`models.py`), a program's content as one value (`program_snapshot.py`, pure, format 1), the typed diff of two contents (`program_diff.py`, pure), the one versioned write `ProgramRepository.change` (`repository/programs.py`), `/versions`, `/diff` and `/revert` (`routes/program_versions.py`, `program_version_schemas.py`); the routine push's triggers by job name after an activation, a new version of the active program and a finished workout (`queue_routine_push` in `routes/workout_common.py`), and `ProgramRepository.hold_shared` for every writer of a user's Hevy workouts (P9.17, flow 1g); the start weight a proposal set as the next session's weight, once (`engine_weights.py`, pure, read in `workout_detail.planned_exercises`; P9.5, flow 7b) | `body`, `activities` |
 | `modules/checkin/` | daily check-ins, streaks, `/v1/checkins` | `training`, `body` |
 | `modules/nutrition/` | foods, logs, energy balance, free sugar, `/v1/nutrition`; what a user burns (P9.6, ADR 0046, flow 7h): the estimate from the food log and the daily weights (`expenditure.py`, pure), its reads of one user (`tdee.py`) and `GET /tdee` (`routes/tdee.py`, `schemas/tdee.py`); the profile's row locked and its targets alone written, for an approval and a review (`NutritionRepository.locked_profile`, `set_targets`) | `training`, `body`, `activities` |
 | `modules/coach/` | voice, intensity, guardrails, savage lines, schedule, message packs (`packs/`) | `training` |
-| `modules/users/` | `/v1/me`: profile, password, sessions, per-user settings (`user_settings`), export, deletion and the `purge_user` job | every module below it |
+| `modules/users/` | `/v1/me`: profile, password, sessions, per-user settings (`user_settings`), export, deletion (which ends the health token and Hevy access at once) and the `purge_user` job | every module below it |
 | `modules/admin/` | owner-only `/v1/admin`: invites, account list, reset links | every module below it |
 | `modules/stats/` | `/v1/stats`: weekly totals and progress statistics (periods, endurance, strength, adherence, consistency, food, body, series, heatmap, PRs), the versioned cache and `user_data_versions` (ADR 0038); goals (P9.1, ADR 0042, flow 7f): the `goals` table, `/v1/goals` (`goal_router.py`, `goals.py`), a goal's series (`goal_series.py`) and its projection (`projection.py`, pure) | every module below it (reads check-ins, nutrition rules, user settings, body measurements) |
 | `modules/proposals/` | proposed program changes (P9.5, ADR 0045, flow 7g) and proposed calorie and protein targets (P9.6, ADR 0046, flow 7h): the `proposals` table (`models.py`), the typed changes and reasons it holds (`changes.py`), `/v1/proposals` (`router.py`, `schemas.py`), an approval and a rejection (`approval.py`), a list of changes applied to a content (`apply.py`, pure, the other direction of `program_diff.py`), what counts as minor (`minor.py`); the weekly review of a program: the run and who is due for it or for the review of the targets (`review.py`), its one read (`inputs.py`), the eight rules (`rules/`, pure), their firings as one list of changes (`build.py`, pure); in `nutrition/` the targets (P9.6): their typed changes and reasons (`changes.py`), the rule with its limits (`targets.py`, pure), its reads (`inputs.py`), when a proposal is stale (`approval.py`, pure) and the weekly run (`review.py`); the `review_program` and `review_nutrition` jobs and the one hourly cron that queues both, `schedule_program_reviews` (`tasks.py`); in `llm/` the language model's part (P9.7, ADR 0047, flow 7i): the two routes and the switch (`router.py`, `schemas.py`, `refusals.py`), a draft from the wish to the stored proposal (`draft.py`), the changes it may ask for (`changes.py`) and the rules that judge them (`bounds.py`, both pure), what is sent (`facts.py`, `explanation_facts.py`) with the constant instructions (`prompt.py`), an explanation and its checks (`explain.py`, `numbers.py`); the fixed text for a target (`nutrition/explanation.py`). A layer of its own between `chat` and `stats`: it reads check-ins, goals, the trend weight, the training and the expenditure estimate, and writes programs through `ProgramRepository.change` and targets through `NutritionRepository.set_targets` | every module below it (training, check-in adherence, nutrition, goals, trend weight, user settings, the user's row; of `coach` the guard rails, the neutral texts and the weekday of a day without one), `integrations/anthropic` |
@@ -163,8 +170,9 @@ flowchart TB
 | `ops/` | backup CLI, retention, alert delivery | standard library only |
 
 Every module may import any module's `models.py` (tables are shared; `modules/models.py`
-imports them all for the metadata). The web app's layout and boundaries are in
-[Web app](#web-app).
+imports them all for the metadata). In the picture those are the dotted arrows, and the second head of
+the one between `hevy`, which imports `training`, and `training`, which reads `hevy_workouts`. The web
+app's layout and boundaries are in [Web app](#web-app).
 
 ## Web app
 
@@ -237,15 +245,16 @@ run recorded in ADR 0039).
 Tenancy (Phase 8, ADR 0035): every user-owned table has `user_id bigint NOT NULL REFERENCES
 users ON DELETE CASCADE` and an index led by it; repositories take the user id in their
 constructor and add it to every statement, and not-yours answers 404 like missing. Uniqueness is
-per user (`(user_id, client_id)`, `(user_id, date)`, `(user_id, dedup_key)`, one active program,
-one active goal per kind and one nutrition profile per user). Shared rows have `user_id NULL`:
+per user (`(user_id, client_id)`, `(user_id, date)`, `(user_id, dedup_key)`,
+`(user_id, kind, date, source)` of a day's total, one active program, one active goal per kind, one
+nutrition profile and one health token per user). Shared rows have `user_id NULL`:
 built-in exercises and the food catalogue / Open Food Facts cache; custom exercises and manual
 foods carry their owner's id and only the owner sees them. `webhook_events` has no user column:
 a Strava event is routed through the athlete, and a Hevy event (P9.15) holds in its payload the
 user id that its secret named. Migrations 0015–0017 turn a single-user database into this one and
 give every existing row to `OWNER_EMAIL`.
 
-Accounts (Phase 8, ADR 0034, ADR 0036):
+Accounts (Phase 8, ADR 0034, ADR 0036; the health token P9.2, ADR 0049, migration 0031):
 
 | Table | Key columns | Notes |
 |---|---|---|
@@ -256,6 +265,7 @@ Accounts (Phase 8, ADR 0034, ADR 0036):
 | `user_settings` | `user_id` (PK), `tone`, `intensity`, `profanity`, `lang`, `checkin_enabled`, `checkin_time`, `checkin_reminder_minutes`, `quiet_hours`, `workout_reminder_time`, `sugar_limit_g`, `country`, `stats_digest_enabled`, `auto_apply_minor` (migration 0028, P9.5), `updated_at` | NULL = the environment default (`BOT_TONE`, `CHECKIN_TIME`, `STATS_DIGEST_ENABLED`, `AUTO_APPLY_MINOR`, …); `country` picks the emergency number; `auto_apply_minor` lets the weekly review of the program apply minor changes without asking (flow 7g), never a calorie or protein target (flow 7h) and never a draft (flow 7i); `stats_digest_enabled` covers the digests and, since P9.9, the messages for the proposals of the weekly reviews (flows 7e and 7g, ADR 0048); replaces `chat_settings` |
 | `user_data_versions` | `user_id` (PK, FK cascade), `version` (bigint) | one row per user, created by a trigger on `users`; bumped by the `bump_user_data_version` row trigger on every table in `stats/models.py` `VERSIONED_TABLES` (activities, training, food, check-ins: migration 0018; body measurements and goals: migration 0024); the statistics cache key (ADR 0038) |
 | `telegram_chats` | `chat_id` (PK), `user_id` (unique), `linked_at` | one chat per user; `/link CODE` writes it, the code itself lives in Redis |
+| `health_ingest_tokens` | `user_id` (PK, FK cascade), `token_hash` (bytea, SHA-256, unique, 32 bytes by a check), `created_at`, `last_request_at` (nullable), `last_data_at` (nullable) | P9.2 (flow 1h): one per user who has a token, found by its hash; the token opens `POST /v1/health/ingest` alone and never expires. A new token replaces the hash and sets both times to null. `last_request_at`: a request with this token last arrived, whatever came of it, but for one over the hourly limit and one that failed here (a 5xx answer); `last_data_at`: one last brought a sample or a total that could be used, new or known; neither moves back. Exported without the hash; `DELETE /v1/me/apple-health/token` and `DELETE /v1/me` delete the row at once. Its row is also the lock that one user's writers from the phone take first |
 
 Strava and sync:
 
@@ -302,12 +312,14 @@ reps (none above); records per exercise for weight at a rep count, e1RM and sess
 progress statistics use sets of at most `STATS_E1RM_MAX_REPS` (10) for their e1RM trend and PRs
 (ADR 0038).
 
-Body and goals (Phase 9, P9.1, ADR 0042, migration 0024; flow 7f):
+Body and goals (Phase 9, P9.1, ADR 0042, migration 0024, flow 7f; the totals of a day P9.2, ADR 0049,
+migration 0031, flow 1h):
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `body_measurements` | `id`, `user_id`, `measured_at` (timestamptz, to the second), `kind` (weight / body_fat_pct / lean_mass_kg / height_cm / bmi / resting_hr), `value` numeric(7,2), `unit` (one per kind: kg, %, kg, cm, kg/m2, bpm), `source` (manual / apple_health / apple_health_export / checkin / hevy), `source_name` (nullable), `dedup_key`, `created_at`; unique (`user_id`, `dedup_key`); index (`user_id`, `kind`, `measured_at`) | one row per sample, a value above 0 and below its kind's limit (checks). Three forms of the key (`body/keys.py`): the sample key, `sha256(kind|measured_at|value|source_name)`, for a sample (`PUT /v1/body/measurements`: insert, or nothing); the day key, `sha256(day|kind|date)`, for a day entry at 12:00 local time (`PUT /v1/training/body-metrics/{day}` and the check-in: an upsert, the last writer of the date wins); the Hevy key, `sha256(hevy|kind|date)`, for Hevy's value of a date at 12:00 local time (`source` `hevy`, `source_name` `Hevy`; the body read, flow 1f: an upsert where the value or the time differs). The value is not in the Hevy key, and it never equals a day key, so a day entry and Hevy's value of one date are two rows and the day's rank decides. Migration 0024 moved every `body_metrics` row here as a day entry (`manual`, 12:00 of its date in the user's zone) and dropped that table; its downgrade keeps each local day's latest weight. No code writes `apple_health` or `apple_health_export` yet (P9.2, P9.3). Migration 0025 (P9.16) adds `hevy` to the source check; its downgrade deletes every `hevy` row, which the older check refuses, and since it drops `body_synced_at` too, the first read after a new upgrade takes every page and brings them back. The Hevy disconnect deletes the user's `hevy` rows (flow 1b, step 4) |
+| `body_measurements` | `id`, `user_id`, `measured_at` (timestamptz, to the second), `kind` (weight / body_fat_pct / lean_mass_kg / height_cm / bmi / resting_hr), `value` numeric(7,2), `unit` (one per kind: kg, %, kg, cm, kg/m2, bpm), `source` (manual / apple_health / apple_health_export / checkin / hevy), `source_name` (nullable), `dedup_key`, `created_at`; unique (`user_id`, `dedup_key`); index (`user_id`, `kind`, `measured_at`) | one row per sample, a value above 0 and below its kind's limit (checks). Three forms of the key (`body/keys.py`): the sample key, `sha256(kind|measured_at|value|source_name)`, for a sample (`PUT /v1/body/measurements`, and since P9.2 the Apple Health ingest, flow 1h: insert, or nothing); the day key, `sha256(day|kind|date)`, for a day entry at 12:00 local time (`PUT /v1/training/body-metrics/{day}` and the check-in: an upsert, the last writer of the date wins); the Hevy key, `sha256(hevy|kind|date)`, for Hevy's value of a date at 12:00 local time (`source` `hevy`, `source_name` `Hevy`; the body read, flow 1f: an upsert where the value or the time differs). The value is not in the Hevy key, and it never equals a day key, so a day entry and Hevy's value of one date are two rows and the day's rank decides. Migration 0024 moved every `body_metrics` row here as a day entry (`manual`, 12:00 of its date in the user's zone) and dropped that table; its downgrade keeps each local day's latest weight. `apple_health` is a sample that a user's iOS Shortcut sent (P9.2): any kind but `bmi`, its `source_name` the name that Health gives the device or app, which can hold a person's name and so is in no log line and no answer of the ingest; null when the line had none. No code writes `apple_health_export` yet (P9.3). Migration 0025 (P9.16) adds `hevy` to the source check; its downgrade deletes every `hevy` row, which the older check refuses, and since it drops `body_synced_at` too, the first read after a new upgrade takes every page and brings them back. The Hevy disconnect deletes the user's `hevy` rows (flow 1b, step 4) |
 | `goals` | `id`, `user_id` (indexed), `kind` (weight / body_fat_pct / e1rm / weekly_volume / running_km), `target` numeric(9,2), `target_date` (nullable), `exercise_id` (FK `exercises`, plain key), `active`, `created_at`, `updated_at` | `exercise_id` set for `e1rm` and only for it (check); the target above 0 and below its kind's limit; at most one active goal per user and kind, and per exercise for `e1rm` (partial unique indexes `uq_goals_active_kind`, `uq_goals_active_exercise`); the start value is computed from the data, never stored. `goals` and `exercises` both hang on `users`, so the purge's one `DELETE FROM users` passes without a deferred key |
+| `daily_totals` | PK (`user_id`, `kind`, `date`, `source`); `user_id` FK cascade; `kind` (steps / active_kcal), `date`, `source` (apple_health / apple_health_export), `value` numeric(8,2), `updated_at` | P9.2, migration 0031: one value per day, worked out by the phone; nothing is added up here. `date` is the day the phone wrote, whatever the account's time zone. The value is above 0 and below 1,000,000 steps or 20,000 kcal (check). Of the values that come for one key **the higher one stays**: today's count grows, and the oldest day of a Shortcut's window can come cut in half. **The price: a total that was too high stays** (two devices added up, a wrong entry deleted in Health later); no route lowers or deletes one. `updated_at` moves only with the value. Read as the highest of the day's sources by `GET /v1/body/daily-totals` and by nothing else: no balance, estimate or statistic uses steps or active energy. Not in `VERSIONED_TABLES`; exported with the user's data. No code writes `apple_health_export` yet (P9.3) |
 
 A kind's value on a local day (`body/daily.py`, the one place that decides it) is the latest sample
 of that day in the user's zone, after a rank by source (`SOURCE_RANK`, a lower rank wins; every
@@ -316,6 +328,13 @@ So a Hevy value counts only on a local day without a sample of that kind from an
 any time of that day; on such a day Hevy's value is the day's value. Every
 weight the service shows is such a daily value: `GET /v1/training/body-metrics`, the BMR, the
 statistics' body block and weight series, the trend and goal progress.
+
+A weight typed by hand and one from the phone (P9.2) rank equal, so as the code stands the later of
+the two counts. A weight typed for a date (the web's nutrition profile, `/weight`, the check-in)
+stands at 12:00 of that day, one from the phone at the moment of the weighing: a weighing before noon
+leaves the typed weight in place, and one after noon counts in its stead, also where the typed one was
+a correction. Both rows stay. Whether a typed weight should count in any case is the owner's open
+question, to be answered before P9.2 is deployed (`docs/log/P9.2-brief.md`, "Fixed by the lead", 4).
 
 Proposals (Phase 9; P9.5, ADR 0045, migration 0028, flow 7g; P9.6, ADR 0046, migration 0029,
 flow 7h; P9.7, ADR 0047, no migration, flow 7i):
@@ -382,8 +401,9 @@ The remote call happens outside any DB session, so a slow lookup never holds a c
   `/v1/auth/*`.
 - **Logout / revoke**: `POST /v1/auth/logout`, `DELETE /v1/me/sessions/{id}`; a password change
   (`POST /v1/me/password`) revokes every other session; a reset (`POST /v1/auth/reset` with an
-  owner-made token) and account deletion revoke all.
-- **Three ways to call `/v1`**, resolved by the `CurrentUser` dependency (`modules/auth/dependencies.py`):
+  owner-made token) and account deletion revoke all. Of these only the deletion ends the user's health
+  token too (below).
+- **Three ways to sign in to `/v1`**, resolved by the `CurrentUser` dependency (`modules/auth/dependencies.py`):
 
   | Caller | Headers | Acts as |
   |---|---|---|
@@ -395,6 +415,12 @@ The remote call happens outside any DB session, so a slow lookup never holds a c
   (`deploy/gateway/routes.toml` via `scripts/render_gateway.py`), so it only works from inside
   the stack; `make prod-check` proves it. `/v1/admin/*` needs the owner (403 otherwise);
   `/v1/telegram/chats/*` needs a service key.
+- **A fourth way in, for one route** (P9.2, ADR 0049, flow 1h): `POST /v1/health/ingest` takes the
+  user's health token as `Authorization: Bearer <health token>` and nothing else. It is no session: it opens
+  no other route, and neither a session token nor an API key opens the ingest
+  (`tests/integration/modules/apple_health/test_health_token_scope.py` walks every route of the API
+  document). It lives until its user replaces or removes it or deletes the account; a password change and
+  the lock after wrong passwords leave it alone.
 
 ### 1. OAuth connect
 1. `GET /auth/strava/login` (or `POST /v1/me/strava/authorize-url`, which the BFF uses) needs a
@@ -937,6 +963,76 @@ still deadlock on the user's version row (older than P9.17, A7 of the brief). A 
 migration 0027 turns `pushed` links into `manual` and drops the mapping, while the routines stay in
 Hevy (B4; the rollback table in `docs/operations.md`, "Rollback").
 
+### 1h. Apple Health by an iOS Shortcut (P9.2, ADR 0049)
+Apple Health has no server that could be asked, so the user's iPhone sends: a Shortcut that the user
+builds after [apple-health-shortcut.md](apple-health-shortcut.md) reads the last days from Health and
+posts them whenever an app they chose is opened. A locked phone cannot read Health, which is why it is an
+app and not a time of day. trainsync asks nobody for this, queues no job and has no setting or switch for
+it. The code is `modules/apple_health`, the writes are `modules/body`'s; diagram 44.
+1. Token: `POST /v1/me/apple-health/token` (signed in, the caller's own) makes 32 random bytes
+   (`new_token`, 43 URL-safe characters), stores only their SHA-256 in `health_ingest_tokens.token_hash`
+   in place of the one before, which finds nothing from the commit on, sets both times of step 7 to null
+   and answers `201` once, with `Cache-Control: no-store`: `url` (`PUBLIC_API_BASE_URL` +
+   `/v1/health/ingest`) and `authorization` (`Bearer <token>`), the two values for the Shortcut.
+   `DELETE /v1/me/apple-health/token` removes it (`204`, also when none was set). `GET
+   /v1/me/apple-health` answers `url`, `token_set`, `token_created_at`, `last_request_at` and
+   `last_data_at`, never the token. Lines `health_token_created` (`replaced`) and `health_token_removed`
+   (`removed`). No screen makes a token yet (P9.8); the guide does it with `curl`.
+2. Credential: `POST /v1/health/ingest` looks the SHA-256 of its bearer value up, for an account that is
+   not marked deleted. No, a malformed, an unknown, a replaced and a removed token, a session token and an
+   API key get one answer, `401` with `WWW-Authenticate: Bearer`, before the body is read
+   (`health_ingest_refused`, a `warning` with `reason` `no_credential` or `unknown_credential`).
+3. Limit: 60 requests per user and clock hour, counted in Redis (`health:ingest:{user_id}:{hour}`) under
+   the user, so that a new token gives no fresh hour. The next one is a `429` with `Retry-After` and
+   stores nothing, its time neither. A constant (`REQUESTS_PER_HOUR`). Without Redis the route answers
+   `500`, as a login does.
+4. Body: read with no transaction open, up to 900,000 bytes (`MAX_BYTES`; the gateway cuts at 1 MB with
+   an empty answer, so up to here the words are ours), and as JSON by hand, so that no answer of the
+   framework can repeat a line. `samples` is a text with one line per sample, or a list of such texts:
+   `kind | value | unit | start date | source`. More bytes or more than 5,000 lines (`MAX_LINES`) are a
+   `413`; no JSON, no text there or dictionaries a `400`, each with words that say what to change in the
+   Shortcut. A refused body stores the time of its request and nothing else.
+5. Lines (`lines.py`, pure): a line that cannot be used is left out and the others are stored. Seven kinds
+   are taken, by the words of the guide and Apple's English names (`KIND_NAMES`): weight, body fat, lean
+   body mass, height and resting heart rate as samples, steps and active energy as one total per day.
+   Units are converted to kg, cm and kcal (`UNITS`), a missing one is never taken for kg, and a body fat up
+   to 1 is a share. A value is a plain number with a point or a comma; one that can be read as thousands
+   and as decimals is refused, not guessed. A sample's date needs a time and an offset; a total takes a
+   plain day too, and its day is the one the phone wrote. Several different values for one kind and day in
+   one request are all refused, since nobody knows which is right, and nothing is ever added up. Each fault
+   has a fixed code and text (`PROBLEM_TEXTS`), of a line with several only the first is named, and a
+   problem holds the number of a line and never a word of it. Lines that came and were all left out, with a
+   problem, are a `422` with the first one; a `200` with zeros would read like success. No line at all is a
+   `200` with `no_samples`.
+6. Write, in one transaction: the token's row first (`FOR NO KEY UPDATE`), looked up by the hash again, so
+   that a token replaced or removed while its request was arriving ends in the `401` of step 2 with nothing
+   stored, and no time under the new one. Then the samples with the sample key and the source
+   `apple_health` (`put_samples`, 1,000 a statement, insert or nothing), then the totals (`daily_totals`,
+   the higher value stays), then the times. One user's requests take turns on that row: without it two that
+   sent the same samples in opposite order ended in a deadlock in every round tried (ADR 0049). What ends a
+   token waits for the request that is being stored: a new token, its removal, and the deletion of the
+   account, which takes the row before any other. An error of the database is a `503` with nothing stored
+   (`health_ingest_failed`, an `error` line with the error's type alone, since its text holds the samples).
+7. Answer: `inserted`, `updated`, `duplicate`, `ignored` and `refused` add up to the lines that are not
+   blank; `by_kind` counts the used ones, `problems` names what was wrong. The line `health_ingest` has the
+   same counts and the problems' codes; a body refused whole is `health_ingest_refused` at `info` with its
+   `status`. No line and no answer of this route holds a value, a date of a sample, a source's name or the
+   token.
+   `last_request_at` is when a request under this token last passed steps 2 and 3 and arrived whole,
+   whatever came of it but a 5xx; `last_data_at` when one last had a line that could be used, new or known.
+   The two are all the server knows about the phone: nothing tells the user that a Shortcut has stopped.
+8. What the user sees: a sample is a measurement like any other (flow 7f), so a weight from the phone is in
+   the day's weight, the trend, the goals, the statistics, the BMR and the estimate of what they burn. Which
+   weight counts where one is typed and one measured on a day: Data model, "Body and goals". Steps and
+   active energy are read by `GET /v1/body/daily-totals` alone, and no calculation uses them. A sample
+   deleted here comes back while the phone still sends it.
+
+Left open: what an iPhone really writes, shows and does, owner checks 55 to 67 in `docs/operations.md`; a
+total that was too high stays (ADR 0049); which of a typed and a measured weight counts, the owner's
+question, to be answered before the deploy; the privacy page and the screens (P9.8, items 1, 5 and 9); the
+import of the export file, which is to read its names by `kinds.py` and write under a source of its own,
+`apple_health_export` (P9.3).
+
 ### 2. Token refresh
 - Before each Strava call: if `expires_at - 5 min < now`, refresh.
 - On a 401: refresh once, retry once, then fail.
@@ -1049,7 +1145,8 @@ Hevy (B4; the rollback table in `docs/operations.md`, "Rollback").
   is read by the weekly review of the program as it writes (flow 7g); no screen or bot command sets
   it yet.
 - `GET /v1/me/export`: one JSON document with every row the user owns (no Strava tokens);
-  `DELETE /v1/me` (password): soft delete, sessions revoked and Telegram unlinked at once, then
+  `DELETE /v1/me` (password): soft delete, sessions revoked, Telegram unlinked, the health token and
+  the Hevy key deleted at once, then
   the `purge_user` job deauthorizes Strava and deletes the user's rows (ADR 0037). The owner
   account cannot be deleted.
 - Telegram linking (ADR 0036): `POST /v1/me/telegram/code` issues an 8-character code in Redis
@@ -1359,12 +1456,17 @@ The bot stays an API client (read and write, its service key acting as the linke
   again is the same row: `201` with the new row, `200` with the stored one (`ON CONFLICT DO
   NOTHING`, then the stored row is read). `GET /measurements?kind=&from=&to=&limit=&cursor=`:
   newest first, keyset on (`measured_at`, `id`) (ADR 0009). `DELETE /measurements/{id}`: `204`;
-  a Hevy row comes back with the next body read that holds its date (flow 1f, step 6).
+  a Hevy row comes back with the next body read that holds its date (flow 1f, step 6), one from Apple
+  Health with the next run of the Shortcut while it is within its days (flow 1h, step 8).
   `from` and `to` are local days in the user's zone, inclusive; another user's row answers `404`
   like a missing one (ADR 0035).
 - **Daily values** (`body/daily.py`): one query, the one place that decides a day's value (Data
   model, "Body and goals"), with `hevy` ranked last (P9.16); `daily` and `latest_daily` of
   `BodyMeasurementRepository` read it.
+- **Totals of a day** (`GET /v1/body/daily-totals?kind=&from=&to=`, P9.2, ADR 0049): `steps` or
+  `active_kcal` (`kind` is required) as the phone worked them out, oldest first, only the days that have
+  one, the highest where two sources do. The day is the one the phone wrote; only the default range, `to`
+  today and `from` 89 days before it, goes by the user's zone. Written by flow 1h alone.
 - **Trend** (`GET /v1/body/trend?from=&to=`, `body/trend.py`, pure): an exponential moving
   average with α = 0.1 over the daily weights, one step per local day with a weight, seeded at the
   user's first weight and run over the whole history, so a day's trend does not depend on the
@@ -1406,18 +1508,21 @@ The bot stays an API client (read and write, its service key acting as the linke
   current value or with fewer than 2 points that hold data (the rate, the projected numbers and
   `on_track` are then null), else `ok`. Values are rounded only in the answer (0.01, the progress
   0.1). No cache.
-- **Isolation, export, deletion**: both tables carry `user_id` with `ON DELETE CASCADE`; every read
-  and write is scoped to the caller; `GET /v1/me/export` holds both tables, the purge removes them
-  with the user (ADR 0037). The Hevy disconnect deletes the user's `hevy` measurements and no
-  other row (flow 1b, step 4). Both are in `VERSIONED_TABLES`, so a write invalidates the
-  statistics cache (flow 7e).
+- **Isolation, export, deletion**: the three tables (`body_measurements`, `goals`, `daily_totals`)
+  carry `user_id` with `ON DELETE CASCADE`; every read and write is scoped to the caller;
+  `GET /v1/me/export` holds all three, the purge removes them with the user (ADR 0037). The Hevy
+  disconnect deletes the user's `hevy` measurements and no other row (flow 1b, step 4); the removal of a
+  health token deletes nothing that it brought. Measurements and goals are in `VERSIONED_TABLES`, so a
+  write invalidates the statistics cache (flow 7e); the totals are not, since no statistic reads them.
 - **In the chat** (P9.9): `/progress` and Monday's digest show the trend weight and the active goals
   (flow 7e, "The week's message"). No command sets or changes a goal.
 - **Not built yet**: no screen shows `/v1/body` or `/v1/goals` (the web's progress hub is P9.8). The web
   reads its weights through `/v1/training/body-metrics`, the nutrition answers and the statistics, as
   before, and `/weight` in the chat writes through the first; a Hevy weight shows there on a day
-  without another weight. Apple Health samples come with P9.2 and P9.3,
-  measurements and goals in the demo seed with P9.10. Hevy's arrive since P9.16 (flow 1f).
+  without another weight, and one from Apple Health as the rank by source has it (Data model, "Body and
+  goals"). No screen shows steps or active energy, or makes a health token (P9.8). Hevy's measurements
+  arrive since P9.16 (flow 1f), Apple Health's since P9.2 (flow 1h); its export file comes with P9.3, and
+  measurements and goals in the demo seed with P9.10.
 
 ### 7g. Adaptive training engine and proposals (Phase 9, P9.5, ADR 0045)
 Once a week eight fixed rules review each user's active program against their training and propose
@@ -1877,6 +1982,10 @@ and 42.
   and off, a key stored while it is off, what a rollback of each Phase 9 migration loses, and the
   owner checks 39 to 54: `docs/operations.md`, "Hevy" and "Deploy and rollback"; a user's steps:
   `docs/hevy-setup.md`.
+- Apple Health (P9.2, ADR 0049, flow 1h): nothing to switch on; the route is public through the
+  gateway's `api` route, and `make prod-check` and `make public-check` ask it with a made-up token for
+  exactly 401. No metric of its own; its lines, the owner checks 55 to 67 and what its deploy waits for:
+  `docs/operations.md`, "Apple Health"; a user's steps: `docs/apple-health-shortcut.md`.
 - Drafts and explanations by a language model (P9.7, ADR 0047, flow 7i): off unless
   `PROPOSALS_LLM_ENABLED` is on with `ANTHROPIC_API_KEY`; both compose files pass the two to the
   `api` service, which the bot's key alone does not turn on, and since P9.9 the switch without the key
@@ -1961,3 +2070,10 @@ and 42.
 | An explanation asked for in the chat takes long, fails, is asked for twice, or ends after its chat changed hands, the bot stopped or Telegram refused it (P9.9) | it runs beside the bot's loop, so everybody else is answered meanwhile. A second press, two at once and an update delivered again ask for nothing while a text is under way or was sent; after a failure the next press asks again. A refusal, an API that is not reached and an error that no code expected end in a sentence or a line, never in the end of the process. A chat that is not the user's any more gets nothing. A bot that stops cancels the call and gives the key back; one that is killed leaves it for at most 60 seconds, in which a press hears that it was asked already. A flood limit on somebody else's reply does not end the bot, so it costs no second request. **Not caught**: a press delivered again after a stop within its batch asks once more, and each such stop can cost one more request until the user's daily limit, which the owner does not have (flow 7g, "In the chat", point 6) | no fault test; integration, through the real API with a scripted model: `test_a_double_tap_and_an_update_delivered_again_ask_once`, `test_two_presses_at_once_ask_once`, `test_after_a_failure_the_next_press_asks_again`, `test_each_refusal_of_the_route_has_its_sentence`, `test_nothing_is_sent_to_a_chat_that_is_not_the_user_s_any_more` and `test_a_bot_that_stops_gives_back_what_it_asked_for` in [`tests/integration/modules/chat/test_proposal_explanations.py`](../tests/integration/modules/chat/test_proposal_explanations.py); unit: `test_everybody_else_is_answered_while_a_text_is_under_way`, `test_a_flood_limit_on_another_reply_leaves_the_text_under_way`, `test_an_api_that_is_not_reached_is_said_once`, `test_what_telegram_does_not_take_ends_in_one_line_and_can_be_asked_again` and `test_an_error_nobody_expected_ends_in_a_line_with_its_type_alone` in [`tests/unit/modules/chat/test_bot_explanations.py`](../tests/unit/modules/chat/test_bot_explanations.py) |
 | A proposal whose message cannot be made, or a goal that cannot be worked out, beside others (P9.9) | the one is left out with an `error` line (`proposal_message_failed`, `digest_goal_failed`; in the bot a `warning`, `bot_goal_failed`) and the rest goes out: the same user's other proposal, the week without that goal, and the messages of the users after them. The proposal is tried again at the next tick. Any other error while a digest is made still costs its user that digest, whose claim is committed first, and ends the tick: the users after them get theirs at the next one | no fault test; integration: `test_an_error_in_one_message_holds_back_no_other_one` and `test_an_error_before_a_user_s_messages_leaves_the_others_theirs` in [`tests/integration/modules/notifications/test_proposal_messages.py`](../tests/integration/modules/notifications/test_proposal_messages.py), `test_a_goal_that_fails_takes_no_message_away` in [`tests/integration/modules/chat/test_week_messages.py`](../tests/integration/modules/chat/test_week_messages.py); unit: `test_a_goal_the_api_cannot_work_out_does_not_take_the_week_away` in [`tests/unit/entrypoints/bot/test_bot_handlers.py`](../tests/unit/entrypoints/bot/test_bot_handlers.py); none of a digest's other errors |
 | A goal whose value does not move (P9.1, found in P9.9) | rounding can leave its line a slope so small that it reaches the target only after the last day a date can name: no projected date then, and every other number as before (flow 7f). The route answered `500` | no fault test; integration: `test_a_lift_that_does_not_move_gets_an_answer_without_a_date` in [`tests/integration/modules/stats/test_goal_progress.py`](../tests/integration/modules/stats/test_goal_progress.py); unit: `test_a_value_that_does_not_move_gets_an_answer_without_a_date` (2,000 made-up series of each kind) and `test_a_small_slope_has_a_date_up_to_the_last_day_of_the_calendar` in [`tests/unit/modules/stats/test_projection.py`](../tests/unit/modules/stats/test_projection.py) |
+| The same Health samples sent again: the Shortcut sends its last days at every opening of an app (P9.2) | the sample key is unique per user (`ON CONFLICT DO NOTHING`) and a total changes only when a higher one comes, so a repeat counts as `duplicate` and writes nothing but the two times; of days that moved on by one, only the new day and what has grown since are written. The same lines of another user are rows of their own | no fault test; integration: `test_a_morning_of_every_kind_is_stored_once_as_its_user_s` and `test_a_window_of_three_days_that_moves_by_one` in [`tests/integration/modules/apple_health/test_health_ingest.py`](../tests/integration/modules/apple_health/test_health_ingest.py), `test_the_same_samples_again_insert_nothing` in [`tests/integration/modules/body/test_body_samples.py`](../tests/integration/modules/body/test_body_samples.py) |
+| Two requests of one user's Shortcut at once, or a token replaced, removed or deleted with its account while one is under way (P9.2) | each takes the token's row before any other and holds it to its commit, so they take turns instead of deadlocking on the same samples in another order; another user's request does not wait. A request that is being stored is waited for; one that is still arriving when its token ends writes nothing, no time under the new token either, and gets the `401` | no fault test; integration: `test_the_same_lines_in_opposite_order_neither_deadlock_nor_double`, `test_the_token_s_row_is_taken_before_any_other` (the recorded statements), `test_a_request_still_arriving_when_its_token_ends_writes_nothing` and `test_a_change_of_the_token_waits_for_the_request_that_is_being_stored` in [`tests/integration/modules/apple_health/test_health_ingest_at_once.py`](../tests/integration/modules/apple_health/test_health_ingest_at_once.py) |
+| A day's total that comes cut in half, or twice with different values (P9.2) | the higher one stays, in whatever order they come, so the oldest day of a Shortcut's "last 3 days" does not lower a day that was sent whole. Different values for one day in one request are all refused (`several_totals`). **Not caught**: a total that was too high, from two devices added up or an entry deleted in Health later, stays, and no route corrects it; and a day of which only a part ever came stays too low | no fault test; integration: `test_the_highest_total_of_a_day_stays_in_whatever_order_they_come` in [`tests/integration/modules/body/test_daily_totals.py`](../tests/integration/modules/body/test_daily_totals.py), `test_a_window_of_three_days_that_moves_by_one` in [`tests/integration/modules/apple_health/test_health_ingest.py`](../tests/integration/modules/apple_health/test_health_ingest.py); unit: `test_different_totals_of_one_day_are_all_refused` in [`tests/unit/modules/apple_health/test_lines.py`](../tests/unit/modules/apple_health/test_lines.py); none of a total that was too high |
+| A phone that is locked when its Shortcut runs (P9.2) | it cannot read Health. Reports differ on what the Shortcut does then, an error or nothing, and whether it can send an empty request is open. An empty one is a `200` with `no_samples` and moves `last_request_at` alone; without one the server has no trace. The next run on an unlocked phone sends the days again, as long as they are within its window (14 days for samples and 3 for totals in the guide); an older gap stays | no fault test; integration, of the empty request: `test_a_request_without_samples_is_200_and_brings_no_data` in [`tests/integration/modules/apple_health/test_health_ingest.py`](../tests/integration/modules/apple_health/test_health_ingest.py), `test_which_request_moves_which_time` in [`tests/integration/modules/apple_health/test_health_ingest_refusals.py`](../tests/integration/modules/apple_health/test_health_ingest_refusals.py); none of a phone: owner check 61 in `docs/operations.md` |
+| A block of the Shortcut that finds nothing (P9.2) | as one source reports it for iOS 27.2, the whole Shortcut stops there, so what the other blocks have found is not sent either: nothing arrives, every day, and `last_request_at` stands still. The server cannot tell it from a phone that was not used. The guide has the user build a block only for a kind they have values of, and look back 14 days for samples | none: owner check 62 in `docs/operations.md` |
+| A health token that is lost, or that somebody else has (P9.2) | it is stored as its SHA-256 and cannot be shown again: a new one takes its place and the old one gets the `401` from that commit on, as after a removal. Whoever has it can write samples for that user, 60 requests an hour, and reads nothing but the counts of what they sent. A new password does not end it. Until the new one is in the Shortcut nothing arrives; what was stored stays | no fault test; integration: `test_a_new_token_stops_the_one_before_and_starts_the_times_anew` and `test_a_removed_token_opens_nothing_and_what_it_brought_stays` in [`tests/integration/modules/apple_health/test_health_token.py`](../tests/integration/modules/apple_health/test_health_token.py), `test_a_health_token_opens_the_ingest_and_no_other_route` and `test_the_ingest_refuses_every_other_credential_with_one_answer` in [`tests/integration/modules/apple_health/test_health_token_scope.py`](../tests/integration/modules/apple_health/test_health_token_scope.py), `test_60_requests_a_clock_hour_and_user` in [`tests/integration/modules/apple_health/test_health_ingest_refusals.py`](../tests/integration/modules/apple_health/test_health_ingest_refusals.py) |
+| The database does not take the samples of a request, or goes away while its body arrives (P9.2) | `503`, nothing of the request stored, no sample, no total and no time; an `error` line `health_ingest_failed` with the error's type alone. There is no retry of its own: the next run of the Shortcut sends the same days again. A database that is gone before the token was looked up, or a Redis that is, ends in the `500` of every other route | no fault test; integration: `test_an_error_of_the_database_is_503_and_stores_nothing`, `test_a_database_that_goes_away_while_the_body_arrives_is_503_too` and `test_without_redis_a_request_fails_and_writes_nothing` in [`tests/integration/modules/apple_health/test_health_ingest_refusals.py`](../tests/integration/modules/apple_health/test_health_ingest_refusals.py); none of a database that is gone before |

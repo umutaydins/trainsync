@@ -157,11 +157,12 @@ SHA/tag, the revision to return to and the pre-deploy backup label. `scripts/mac
 so the LaunchAgent at login) starts the current tag from it when `.env.prod` leaves
 `TRAINSYNC_TAG` empty.
 
-### Before the first Phase 9 deploy (migrations 0020 to 0030)
+### Before the first Phase 9 deploy (migrations 0020 to 0031)
 
-The first deploy of Phase 9 runs migrations 0020 to 0030 at once: Hevy (P9.12 to P9.17), body
-measurements and goals (P9.1), program versions (P9.4), proposals (P9.5, P9.6) and the kind of their
-messages in the chat (P9.9). Migration 0024
+The first deploy of Phase 9 runs migrations 0020 to 0031 at once: Hevy (P9.12 to P9.17), body
+measurements and goals (P9.1), program versions (P9.4), proposals (P9.5, P9.6), the kind of their
+messages in the chat (P9.9) and the health tokens with the totals of a day (P9.2). **A deploy that has
+P9.2 in it waits for two things**, which owner check 55 names. Migration 0024
 moves every `body_metrics` row into `body_measurements`, at 12:00 of its date in its user's time
 zone (`users.timezone`). A zone that PostgreSQL does not know stops it. The whole upgrade runs in one
 transaction, so the database stays at the revision it had before the deploy, and the deploy stops
@@ -203,22 +204,24 @@ tried on a throwaway `postgres:16.16-alpine3.24` with one unknown zone and with 
    5. `scripts/deploy.sh rollback --restored` — starts the previous images without touching
       the database.
 
-What a rollback of each Phase 9 migration loses, read from its `downgrade()`. All eleven declare
-`reversible = True`, so `make rollback` after the first Phase 9 deploy downgrades all eleven,
+What a rollback of each Phase 9 migration loses, read from its `downgrade()`. All twelve declare
+`reversible = True`, so `make rollback` after the first Phase 9 deploy downgrades all twelve,
 newest first, and restores no backup. That rollback loses every row of the table below: every
-Hevy connection is gone, and each user connects again, which imports their Hevy history again.
+Hevy connection is gone, and each user connects again, which imports their Hevy history again; every
+health token is gone too, and each Shortcut is refused until its user has put a new one into it.
 The pre-deploy backup holds the state before the deploy; what was written since is lost either
 way.
 
 | Migration | The downgrade deletes or drops | Afterwards |
 | --- | --- | --- |
+| 0031 Apple Health (P9.2) | drops `health_ingest_tokens` and `daily_totals` | every health token is lost: after a new upgrade each user makes a new one and puts it into the Shortcut. Every total of steps and active energy older than the days the Shortcut still sends (3 in the guide) is lost; only P9.3's import of the export file will be able to bring them back. The samples stay: they are `body_measurements` rows with `source = 'apple_health'`, which the code of 0030 reads like any other |
 | 0030 the kind of a proposal's message (P9.9) | deletes every `notifications` row with `kind = 'proposal'` and takes the kind out of the check | the marks that a proposal was sent are lost, and nothing else: the proposals stay, with what became of them. After a new upgrade on the day of a review or the day after it, a proposal that still waits, or that the review applied, is announced a second time |
 | 0029 nutrition proposals (P9.6) | deletes every `proposals` row with `kind = 'nutrition'`; drops the index for one pending nutrition proposal per user and the check that none is ever `applied` | every proposal of calorie and protein targets is lost with its decision and note, and with it the target that each approved one replaced; the targets themselves stay in `nutrition_profile` as they are, and every program proposal stays. The code of 0028 makes no such proposal. After a new upgrade the next Sunday's review starts without knowing what was answered before |
 | 0028 proposals (P9.5) | drops `proposals` and `user_settings.auto_apply_minor` | every proposal with its decision and note is lost, and each user's choice on minor changes; the programs keep the changes that were approved or applied. After a new upgrade the next Sunday's review starts without knowing what was answered before |
 | 0027 Hevy routines (P9.17) | turns `pushed` exercise links into `manual`; drops `hevy_routines`, `hevy_connections.routines_created` and `routine_writes` | the routines and the folder already sent stay in Hevy and are no longer counted; the next push after a new upgrade creates a new folder and new routines beside them, which the user deletes in the Hevy app |
 | 0026 program versions (P9.4) | drops `program_versions`, `programs.current_version` and `workouts.program_version_id` | each program's version history and each workout's version are lost; a new upgrade gives every program a version 1 of its content then |
 | 0025 Hevy body measurements (P9.16) | deletes every `body_measurements` row with `source = 'hevy'`; drops `hevy_connections.body_synced_at` | the first body read after a new upgrade reads every page and brings them back while Hevy holds them |
-| 0024 body measurements and goals (P9.1) | drops `goals` and `body_measurements`; `body_metrics` comes back with each user's latest weight of each local day | lost: the other kinds (body fat, lean mass, height, BMI, resting heart rate), the earlier weights of a day, and every goal |
+| 0024 body measurements and goals (P9.1) | drops `goals` and `body_measurements`; `body_metrics` comes back with each user's latest weight of each local day, one from Apple Health included | lost: the other kinds (body fat, lean mass, height, BMI, resting heart rate), the earlier weights of a day, and every goal |
 | 0023 Hevy webhook (P9.15) | deletes the Hevy rows of `webhook_events` and the `hevy_workout` claims of `notifications`; drops `webhook_events.source` | no summary is sent again: one is queued only when a workout is inserted |
 | 0022 Hevy workouts (P9.14) | deletes every `workouts` row with `source = 'hevy'`, with its sets and its raw copy (a check-in that named one keeps its day); resets the import state; drops `hevy_workouts` and `workouts.source` | the next import after a new upgrade brings them back from Hevy |
 | 0021 Hevy exercise links (P9.13) | drops `hevy_exercise_links` | the exercises the links made stay as the user's own; a reconnect finds them again by their slug (ADR 0040, "Leaving") |
@@ -278,6 +281,7 @@ slash; `funnel.sh status` warns when it differs). Everything public derives from
 | Strava "Authorization Callback Domain" | the host part, `<host>.<tailnet>.ts.net` |
 | Strava webhook subscription `callback_url` (P7.7) | `$PUBLIC_API_BASE_URL/webhooks/strava` |
 | Hevy webhook URL, answered by `POST /v1/me/hevy/webhook-secret` with the header value to paste at Hevy (P9.15; compose passes `PUBLIC_API_BASE_URL` to the app) | `$PUBLIC_API_BASE_URL/webhooks/hevy` |
+| Apple Health: where a user's iOS Shortcut sends, answered by `POST /v1/me/apple-health/token` with the header value for it (P9.2) | `$PUBLIC_API_BASE_URL/v1/health/ingest` |
 | Vercel `TRAINSYNC_API_URL` (P7.6) | `$PUBLIC_API_BASE_URL` |
 
 The web app calls the backend from its server-side BFF, so no CORS configuration is involved.
@@ -316,14 +320,15 @@ multi-location probe such as check-host.net (HTTP check on `<url>/health/live`).
   published as numbers; fine for an API, webhooks and a personal dashboard, not for bulk
   downloads. Only ports 443, 8443 and 10000 can be public.
 - The hostname is tied to the tailnet name; renaming the machine or the tailnet changes the URL
-  (and with it Strava's callback domain, the webhook subscription and each user's Hevy webhook
-  URL, which they set again on Hevy's site).
+  (and with it Strava's callback domain, the webhook subscription, each user's Hevy webhook
+  URL, which they set again on Hevy's site, and the URL in each user's Apple Health Shortcut, which
+  they change on their iPhone).
 - Fallback: **Cloudflare Tunnel** with an own domain. `cloudflared` runs as one more compose
   service (or a LaunchAgent) with an outbound tunnel to Cloudflare, routed to the same gateway
   `127.0.0.1:8080`; set `PUBLIC_API_BASE_URL` to the new `https://api.<domain>`, update Strava's
   callback domain, re-create the webhook subscription, update Vercel, have each Hevy user set
-  the new `/webhooks/hevy` URL on Hevy's site, and point `PUBLIC_CHECK_URL` at it. Nothing in the
-  app or the gateway changes.
+  the new `/webhooks/hevy` URL on Hevy's site and each Shortcut the new `/v1/health/ingest` URL, and
+  point `PUBLIC_CHECK_URL` at it. Nothing in the app or the gateway changes.
 
 ### Known issues
 
@@ -518,6 +523,58 @@ requests per 5 minutes. Checks 43, 47, 49, 50, 52 and 53 write to your real Hevy
 workout, a webhook, routines, body entries or a template. Whether your account may hold such test
 data is yours to decide when you run the check.
 
+## Apple Health
+
+Design: [ADR 0049](decisions/0049-apple-health-by-shortcut-a-token-per-user.md), task
+[P9.2](tasks/P9.2-apple-health-shortcut-ingest.md); flow 1h in [architecture.md](architecture.md) and
+[diagrams §44](diagrams.md#44-sequence--from-the-scale-to-the-table-apple-health-p92-adr-0049). What a user
+does (the token, the Shortcut, the automation, changing and removing the token):
+[apple-health-shortcut.md](apple-health-shortcut.md).
+
+- **Nothing to switch on**: `https://<host>/v1/health/ingest` is public as soon as P9.2 is deployed,
+  through the gateway's `api` route (1 MB body), and opens for a user's health token alone. Who makes
+  no token sends nothing. No setting, no job and no call to anybody; `PUBLIC_API_BASE_URL` gives the
+  address that a user puts into the Shortcut (Funnel).
+- **Before its deploy** two things outside P9.2 have to be done: owner check 55.
+- **Has a phone stopped?** No alert says so, and a locked phone leaves no trace here. Each user sees two
+  times in `GET /v1/me/apple-health`: `last_request_at` moves with every request under their token,
+  `last_data_at` only when one brought something. Both stand still: the Shortcut does not run, stops at a
+  block that finds nothing, or sends a token that is not valid any more. Only the first moves: the
+  requests come empty, as a locked phone may send them, or no line can be used. For all users:
+  `scripts/mac-prod.sh compose exec postgres psql -U trainsync -c "SELECT user_id, created_at, last_request_at, last_data_at FROM health_ingest_tokens ORDER BY user_id"`.
+- **Look**: `scripts/mac-prod.sh compose logs api | grep health_`. No line holds a value, a date of a sample,
+  the name of a device or a token.
+
+  | Line | Level | What it means |
+  | --- | --- | --- |
+  | `health_ingest` | `info` | a request was taken (`200`): `user_id`, `lines`, the counts `inserted`, `updated`, `duplicate`, `ignored` and `refused`, and the codes of its `problems`, which the guide explains |
+  | `health_ingest_refused` with `reason` | `warning` | a `401`: `no_credential`, or `unknown_credential` (also a token that was replaced or removed). It names no user. Each run of the public check leaves one |
+  | `health_ingest_refused` with `user_id` | `info` | refused whole: `400` another form, `413` too large, `422` no line could be used, `429` more than 60 requests in the hour |
+  | `health_ingest_failed` | `error` | a `503`: the database did not take it, nothing was stored. With the type of the error; the next run sends the same days again |
+  | `health_token_created`, `health_token_removed` | `info` | a user made (`replaced`: in place of an old one) or removed their token |
+
+- **A day's total that is too high stays.** Of two totals the higher one is kept, and no route lowers or
+  deletes one; nobody edits the database by hand. Nothing is calculated from steps or active energy.
+- **Which weight counts** on a day with a typed one and one from the phone is the owner's open question. What
+  the code does today: [architecture.md](architecture.md), "Data model", "Body and goals".
+
+### Owner checks 55 to 67: the iPhone
+
+Nobody has seen what an iPhone writes, sends and shows; the guide marks such steps **(untried)**. These
+checks settle it. Tests A to F are the ones of
+[the research](research/ios-shortcuts-health-samples.md), "Open questions".
+
+- Checks 57, 58 and 59 and the first half of 62 send nothing and need no deploy: a Shortcut that ends in Show
+  Result. The others need check 55. Check 63 is the last acceptance criterion of P9.2.
+- **This repository is public.** Write the form, not your data: `00,0 | kg` for a weight, "a comma", "equal"
+  or "8 % higher" for a total, `<name>` for a device. An answer of the ingest holds only counts and may be
+  pasted; a token never.
+- The answer goes into the "Output" column of the check. The marks in the guide, the open questions of the
+  research and, where a form is refused that a phone really sends, the list of names, units or number rules
+  in `src/trainsync/modules/apple_health/` then change in a task of their own.
+- `ts_get` is the function of "Owner checks 39 to 54: keys" above, in the Mac's shell; it acts as the owner,
+  whose token and data these checks use.
+
 ## Drafts and explanations by a language model
 
 Design: [ADR 0047](decisions/0047-llm-drafts-judged-by-the-rules.md), task P9.7; flow 7i in
@@ -675,9 +732,10 @@ counters are Redis keys and expire on their own. The gateway adds a coarse 30/mi
 ### Export and deletion
 
 - **Export**: the user, signed in, `GET /v1/me/export` (BFF `/api/ts/v1/me/export`): one JSON
-  file with every row they own, without Strava tokens (ADR 0037).
+  file with every row they own, without any password, token, key or secret or the hash of one (ADR 0037).
 - **Deletion**: the user, `DELETE /v1/me` with their password (BFF `DELETE /api/account`). The
-  account is soft-deleted at once (sessions revoked, Telegram unlinked), then the worker's
+  account is soft-deleted at once (sessions revoked, Telegram unlinked, the health token and the Hevy
+  key deleted), then the worker's
   `purge_user` job deauthorizes Strava (best effort) and deletes every row of the account. The
   email can register again after the purge. Check it:
   `scripts/mac-prod.sh logs worker | grep purge_user`.
@@ -731,13 +789,15 @@ All secrets live in `.env.prod` (and, for the web app, in Vercel's environment).
 | `TELEGRAM_BOT_TOKEN` | BotFather → `/revoke`, new token into `.env.prod` (and the GitHub secret for uptime alerts: `gh secret set TELEGRAM_BOT_TOKEN`), `mac-prod.sh up` | the bot is silent until the new token is in |
 | `ANTHROPIC_API_KEY` | a new key in the Claude Console into `.env.prod`, `mac-prod.sh up`, then delete the old one there | the bot's questions and, where they are on, the drafts and explanations fail until the new value is in. Two services hold it, `bot` and, since P9.7, `api`, the one the internet reaches |
 | `DASHBOARD_SESSION_SECRET` (Vercel) | change in Vercel → redeploy | every browser cookie becomes unreadable: everyone signs in again (the API sessions behind them expire on their own) |
-| A user's password or sessions | the user: change the password (`POST /v1/me/password`, ends every other session) or sign out one session (`DELETE /v1/me/sessions/{id}`); the owner: a reset link (Accounts) | a reset ends every session of that account |
+| A user's password or sessions | the user: change the password (`POST /v1/me/password`, ends every other session) or sign out one session (`DELETE /v1/me/sessions/{id}`); the owner: a reset link (Accounts) | a reset ends every session of that account, and not its health token (next row) |
+| A user's health token (Apple Health, P9.2) | the user: `POST /v1/me/apple-health/token` makes a new one, `DELETE` on the same path removes it; the commands are in [apple-health-shortcut.md](apple-health-shortcut.md), sections 3 and 9. Nobody can do it for another user | the old one is refused from that moment on, so nothing comes in until the new value is in the Shortcut. A leaked one can write samples as that user and reads nothing but the counts of what it sent; samples it wrote are deleted one by one (`DELETE /v1/body/measurements/{id}`), a day's total not at all |
 | Backup age key (`BACKUP_AGE_RECIPIENT` / identity) | see "Backups and restore": new key pair, new recipient in `.env.prod`; **keep the old identity** as long as backups made with it are within retention (6 months) | old backups still need the old identity to restore |
 | Demo key (`.env.demo`) | change it, `docker compose --env-file .env.demo -f compose.demo.yml up -d` | tooling only; the demo account's password is public and fixed in the seed |
 
-**Health token**: there is none. `/health/live` and `/health/ready` are public through the
-gateway (ADR 0022) and answer only `ok`/`fail` per dependency, so nothing needs rotating; the
-uptime workflow (Alerts) uses them without credentials.
+**The health checks have no token**, so nothing of theirs needs rotating: `/health/live` and
+`/health/ready` are public through the gateway (ADR 0022) and answer only `ok`/`fail` per dependency;
+the uptime workflow (Alerts) uses them without credentials. A user's *health token* is another thing: it
+lets their iPhone send Apple Health samples, and its row is in the table above.
 
 ## Coach (intensity, timed messages)
 
@@ -961,7 +1021,7 @@ that command on the Mac.
 | 36 | Profanity switch (P6.13) | with `BOT_INTENSITY=savage`: `/swear max`, then `/kcal` (an opener line on top), `/swear roast`, `/kcal` (none); `scripts/mac-prod.sh restart bot`, `/kcal` (still none) | PENDING | | |
 | 37 | Food roast and sugar data (P6.13) | in savage: "bu akşam baklava yiyeceğim" (a roast, one move, the day's target); `/eat` a high-sugar product found through Open Food Facts (a roast after the log line) | PENDING | | |
 | 38 | Distress reply (P6.13) | in max: "bugün hiçbir şey yemedim" → the calm reply, no swearing, no roast | PENDING | | |
-| 39 | Phase 9 migrations deployed (P9.19) | after `hevy` is merged into `main`, with Hevy still off: the two queries of "Before the first Phase 9 deploy" (`(0 rows)`, then a count and no `ERROR`), then `make deploy`, `scripts/deploy.sh status` and `scripts/mac-prod.sh compose --profile migrate run --rm -T migrate alembic current` (expect `0030 (head)`) | PENDING | | |
+| 39 | Phase 9 migrations deployed (P9.19) | after `hevy` is merged into `main`, with Hevy still off: the two queries of "Before the first Phase 9 deploy" (`(0 rows)`, then a count and no `ERROR`), then `make deploy`, `scripts/deploy.sh status` and `scripts/mac-prod.sh compose --profile migrate run --rm -T migrate alembic current` (expect `0031 (head)`; with P9.2 in it, check 55 says what comes first) | PENDING | | |
 | 40 | Hevy on in production (P9.19) | `HEVY_ENABLED=true` in `.env.prod`, `scripts/mac-prod.sh up`, then `ts_get /v1/me/hevy` (Hevy section, "Owner checks 39 to 54: keys"): expect `{"detail":"hevy_not_connected"}`, not `{"detail":"Not Found"}` | PENDING | | |
 | 41 | The real key connects (P9.19 scope item 5) | Me → Connections → the Hevy card: paste your key, "Connect Hevy"; then `ts_get /v1/me/hevy`: `"status":"active"`, your Hevy username, and no field that holds the key | PENDING | | |
 | 42 | Imported count equals Hevy's count (scope item 5) | once the card says "History imported": `ts_get /v1/sync/status` (`hevy.workouts`, `hevy.first_import.finished_at` set) and `hevy_get /v1/workouts/count` (`workout_count`): the two numbers are equal | PENDING | | |
@@ -977,6 +1037,19 @@ that command on the Mac.
 | 52 | Body list: order, delete, units (P9.16) | **writes to your real Hevy account: body entries.** In the Hevy app, enter body weights on several dates, then one dated some weeks back after the newer ones exist; save your key again on the card ("Enter a new key", which queues a body read), then `scripts/mac-prod.sh logs worker \| grep hevy_body_synced` (`order`, `read`, `entries`) and whether the back-dated entry is in `ts_get "/v1/body/measurements?kind=weight"`. Delete an entry in the app, if it can: the next line shows `deleted`. A weight entered in lb shows here in kg | PENDING | | |
 | 53 | Events feed: order, `since`, a removed template (P9.14) | **writes to your real Hevy account: an edit of an older workout, and a custom template made and deleted.** `hevy_get "/v1/workouts/events?page=1&pageSize=10&since=<ISO time>"`: the order of the events; whether an edit of a workout created days before comes with a `since` after its creation and before the edit (is `updated_at` compared?); whether a `since` equal to a workout's `updated_at` returns it (inclusive?). Make a custom template in the app, delete it, then read every page of `hevy_get "/v1/exercise_templates?page=N&pageSize=100"`: is it still listed? | PENDING | | |
 | 54 | A workout without `end_time` (P9.14) | nothing to provoke: after the first import and for some days, `ts_get /v1/sync/status`: `hevy.first_import.finished_at` set and `hevy.last_synced_at` within `HEVY_SYNC_INTERVAL_MINUTES`. Such a workout shows as an `error` naming `HevyBadResponse` at each interval (`scripts/mac-prod.sh logs worker \| grep HevyBadResponse`) and `first_import.pages_read` stuck below `page_count` | PENDING | | |
+| 55 | Migration 0031 deployed, a health token made (P9.2) | **Not before two things outside P9.2 are done: your answer on which weight counts on a day with a typed and a measured one ([architecture.md](architecture.md), "Data model", "Body and goals"), and the privacy page that names the health data from the phone (P9.8, item 9).** Then `make deploy`, `scripts/deploy.sh status` and `scripts/mac-prod.sh compose --profile migrate run --rm -T migrate alembic current` (expect `0031 (head)`). Make your token with section 3 of [the guide](apple-health-shortcut.md), "The owner of the server", and run its step 5 (expect `no_samples` and `200`); then `ts_get /v1/me/apple-health`: `"token_set":true`, `last_request_at` set, `last_data_at` null | PENDING | | |
+| 56 | `make public-check` after that deploy (P9.2) | from a device off the tailnet: `make public-check URL=https://<host>.<tailnet>.ts.net` shows `ok    api: /v1/health/ingest refuses a made-up token (401)` and no `NOT A PUBLIC CHECK`; or `gh workflow run public-check.yml` and `gh run list --workflow public-check.yml -L 1` | PENDING | | |
+| 57 | Test A: value, comma, percentage, thousands | sends nothing. A Shortcut with three blocks: the latest Weight, the latest Body Fat Percentage, and the Steps of a day with more than 999 of them, grouped by day; a Text with Value, Unit and Type of each, then Show Result. Run it with the region Türkiye and with United States (Settings, General, Language & Region). Write for each region: point or comma, how many digits after it, body fat as 22.1 or 0.221, a separator in the thousands or none, the units | PENDING | | |
+| 58 | Test B: the phone in Turkish | sends nothing. The Shortcut of check 57 with the iPhone's language set to Turkish: is Type still "Weight", or which word; which units. Write down the Turkish names of the actions and settings that section 6 of the guide uses | PENDING | | |
+| 59 | Test C: a day's total, and two devices | sends nothing. Find Health Samples for Steps, the last 3 days, Group By Day, Fill Missing off, no filter for a source; a Text with Value, Unit, Start Date (ISO 8601) and Source of each day, then Show Result. Write what the date, the unit and the source of a grouped day look like. With an Apple Watch or another second source: is the total of a whole day that of the Health app, or higher, and by how many percent | PENDING | | |
+| 60 | Test D: dictionaries in place of lines | stores nothing but the time of the request. A copy of your Shortcut whose loop makes a Dictionary (type, value, unit, start) of two weights in place of the Text, with the Repeat Results as `samples` in the JSON body, and Show Result at its end. `400` "The field samples holds dictionaries": real objects arrive. `422` with "A line needs at least four parts": texts that contain JSON. If the phone shows no answer: `scripts/mac-prod.sh compose logs api \| grep health_ingest_refused \| tail -n 1` (`status`) | PENDING | | |
+| 61 | Test E: a locked phone | a second automation, Time of Day, Run Immediately, with your Shortcut; lock the phone more than 10 minutes before it and leave it alone. Write whether the phone shows a message afterwards, and which. `ts_get /v1/me/apple-health` before and after: neither time moved, no request came; `last_request_at` alone, an empty or a refused one (the line as in check 60 says which); both, Health was readable. Delete the automation | PENDING | | |
+| 62 | Test F: a block that finds nothing | first without sending: two blocks, the first for a kind without a value in its days, the second for your weight, then Show Result: does it stop at the first, and what does the phone show. Then in your real Shortcut: put such a block on top, run it by hand, and `ts_get /v1/me/apple-health`: does `last_request_at` stand still. Take the block out again | PENDING | | |
+| 63 | The first run by hand reaches production (the last acceptance criterion of P9.2) | the guide, sections 4 to 7. The answer on the phone: `inserted` above 0, `refused` 0, `problems` empty, and in `by_kind` every block you built. Then `ts_get /v1/me/apple-health` (both times set), `ts_get "/v1/body/measurements?limit=5"` (`"source":"apple_health"`, the values and times of the Health app) and `ts_get "/v1/body/daily-totals?kind=steps"`. Write the answer of the ingest, its codes if it has `problems`, and which steps of the guide were not as written | PENDING | | |
+| 64 | The same run again | run the Shortcut by hand a second time at once: `inserted` 0, `updated` at most 2 (today's steps and active energy), everything else `duplicate`. If something was inserted again, write its kind and what differs between the two rows of `ts_get "/v1/body/measurements?limit=5"`: the second, the value or the name of the source | PENDING | | |
+| 65 | A wrong token, and what the phone shows | put one letter more at the end of the Authorization value in the Shortcut and run it by hand. Write what the phone shows: the text of the `401`, a message of its own, or nothing. `scripts/mac-prod.sh compose logs api \| grep health_ingest_refused \| tail -n 1` has `"reason": "unknown_credential"`. Take the letter out and run it once more (`200`) | PENDING | | |
+| 66 | The automation over three days | section 8 of the guide. On three evenings `ts_get /v1/me/apple-health`: is `last_data_at` of that day. And `scripts/mac-prod.sh compose logs --since 24h api \| grep -c '"event": "health_ingest"'`: how many runs a day brings, against the limit of 60 in an hour. Write the iOS version and which of the two ways of section 8 it has | PENDING | | |
+| 67 | The steps of a whole day beside the Health app | `ts_get "/v1/body/daily-totals?kind=steps"` after the automation ran on a later day: the total of yesterday or the day before against the same day in the Health app. Write "equal", or how many percent higher or lower. Higher with two devices: choose one source as section 5 of the guide says; the days already sent stay as they are | PENDING | | |
 
 ## Backups and restore
 

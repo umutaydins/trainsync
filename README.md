@@ -50,6 +50,9 @@ log the gym and the food next to it in one place.
   your Hevy workouts (read-only here, with a "Hevy" badge) and body measurements come in through
   the events feed and Hevy's webhook; your active program can go back to Hevy as routines with the
   suggested weights ([docs/hevy-setup.md](docs/hevy-setup.md))
+- Apple Health by an iOS Shortcut that you build yourself (Phase 9): your weight, body fat, steps and so
+  on arrive whenever you open an app you chose, without a native app. No one has tried the guide on a real
+  iPhone yet ([Apple Health](#apple-health-phase-9))
 
 ## Screenshots
 From the Playwright run (`make web-e2e`) against the compose stack with fake Strava data.
@@ -377,6 +380,28 @@ Gym training and food logging next to the Strava data (per user since Phase 8), 
 Screenshots of these screens: [Screenshots](#screenshots). Since P8.16 they run on the new web
 UI ([Web app](#web-app)).
 
+## Apple Health (Phase 9)
+Apple Health has no server that could be asked, so your iPhone sends. You build an iOS Shortcut once, by
+hand, after [docs/apple-health-shortcut.md](docs/apple-health-shortcut.md). It reads your last days from
+Health and posts them each time you open an app you chose (P9.2,
+[ADR 0049](docs/decisions/0049-apple-health-by-shortcut-a-token-per-user.md)).
+
+- **What comes in**: weight, body fat, lean body mass, height and resting heart rate as single
+  measurements, steps and active energy as one total per day. A weight from the phone is one like any
+  other, for the nutrition page, the statistics, the trend and the bot. Steps and active energy
+  can be read through the API only, until the web shows them (P9.8), and no calculation uses them.
+- **Sent again, stored once**: every run sends the last days anew. A line that cannot be used is left out
+  and named in the answer, and the others are stored. Of two totals of a day the higher one stays, so a
+  total that was too high, for example from a phone and a watch added up, stays too.
+- **A token of your own** opens that one route and no other, is shown once and is stored as a hash. You make,
+  replace and remove it with a command from the guide; the web gets a page for it with P9.8.
+- **What it cannot do**: a locked phone cannot read Health, and nobody tells you when a Shortcut has
+  stopped (`GET /v1/me/apple-health` says when your phone last sent). The guide has not been walked
+  through on a real iPhone yet; it marks every step that nobody is known to have tried, and the owner
+  checks that settle them are in [docs/operations.md](docs/operations.md#owner-checks).
+
+There is nothing to configure. Running it: [docs/operations.md](docs/operations.md#apple-health).
+
 ## Telegram bot
 A separate process (`python -m trainsync.entrypoints.bot`, compose service `bot`) that long-polls Telegram
 ([ADR 0012](docs/decisions/0012-telegram-first-behind-a-notifier.md),
@@ -649,7 +674,7 @@ check 49 in [docs/operations.md](docs/operations.md#owner-checks).
 | `HEVY_SUMMARY_MAX_AGE_MINUTES` | worker | `90` | A workout the incremental sync imports gets its Telegram summary only if it ended less than this many minutes ago (1–1440); one the webhook brings always does |
 | `HEVY_STRAVA_MATCH_MINUTES` | worker | `20` | A Hevy workout and a Strava strength activity (`WeightTraining`, `Workout`, `Crossfit`) that start at most this many minutes apart count as one session (1–180) |
 | `HEVY_BODY_PAGES` | worker | `3` | Pages of 10 body measurements a daily read takes once one read of every page has finished, while Hevy lists them newest first; otherwise, and at 1000, every page (1–1000) |
-| `PUBLIC_API_BASE_URL` | API | `http://localhost:8000` | The API's public base, an `http` or `https` URL (a trailing `/` is dropped); the Hevy webhook URL the API hands out is `<base>/webhooks/hevy`. `compose.prod.yml` passes the value of `.env.prod` |
+| `PUBLIC_API_BASE_URL` | API | `http://localhost:8000` | The API's public base, an `http` or `https` URL (a trailing `/` is dropped); the Hevy webhook URL the API hands out is `<base>/webhooks/hevy`, and the address for an Apple Health Shortcut `<base>/v1/health/ingest` (P9.2). `compose.prod.yml` passes the value of `.env.prod` |
 
 ## Configuration added for the adaptive training engine (Phase 9)
 P9.5 ([ADR 0045](docs/decisions/0045-weekly-proposals-from-fixed-rules.md)). Default in
@@ -683,8 +708,11 @@ Interactive docs at http://localhost:8000/docs; the OpenAPI document is committe
   compose);
 - a `SERVICE_API_KEYS` key plus `X-Acting-User: <user id>` (only the Telegram bot).
 
+The exception is `POST /v1/health/ingest`, which takes a user's health token and nothing else
+([Apple Health](#apple-health-phase-9)).
+
 Accounts: `/v1/auth/{registration,register,login,logout,reset}`, `/v1/me` (profile, password,
-sessions, settings, export, delete, `strava`, `telegram`, `hevy`), owner-only
+sessions, settings, export, delete, `strava`, `telegram`, `hevy`, `apple-health`), owner-only
 `/v1/admin/{invites,users}`.
 ```
 # Sign in (any account): {"token": …, "expires_at": …, "user": …}
@@ -723,6 +751,18 @@ curl -s -H 'X-API-Key: dev-key-1' 'http://localhost:8000/v1/body/trend?from=2026
 curl -s -H 'X-API-Key: dev-key-1' -H 'Content-Type: application/json' \
   -d '{"kind":"weight","target":78,"target_date":"2026-12-31"}' http://localhost:8000/v1/goals
 curl -s -H 'X-API-Key: dev-key-1' http://localhost:8000/v1/goals/<id>/progress
+
+# Apple Health (P9.2, ADR 0049; the web gets its page with P9.8). Make a health token: the address and the
+# Authorization value for the iOS Shortcut, shown once (a second call replaces the token)
+curl -s -X POST -H 'X-API-Key: dev-key-1' http://localhost:8000/v1/me/apple-health/token
+# What the Shortcut sends with it, one line of text per sample (made-up values); sent twice, nothing is
+# stored again. A real token does not belong on a command line: the guide shows how to avoid that
+curl -s -H 'Authorization: Bearer <health token>' -H 'Content-Type: application/json' \
+  -d '{"samples":"weight | 78,4 | kg | 2026-10-18T07:42:10+03:00 | Xiaomi Home\nbody fat percentage | 22.1 | % | 2026-10-18T07:42:10+03:00 | Xiaomi Home"}' \
+  http://localhost:8000/v1/health/ingest
+# Steps (or active_kcal) per day, and when your phone last sent and last brought something
+curl -s -H 'X-API-Key: dev-key-1' 'http://localhost:8000/v1/body/daily-totals?kind=steps&from=2026-10-01&to=2026-10-31'
+curl -s -H 'X-API-Key: dev-key-1' http://localhost:8000/v1/me/apple-health
 
 # Program versions (P9.4, ADR 0043; in the API only, the web shows them from P9.8).
 # Newest first, 20 per page; pass next_before back as before for the next page
@@ -782,7 +822,7 @@ curl -s http://localhost:8000/metrics | grep strava_
 | `make verify` | ruff (lint + format), mypy `--strict` on `src/`, `fake_strava/` and `fake_hevy/`, unit and integration tests (testcontainers Postgres + Redis + fake_strava), branch coverage ≥ 85% (currently 97%) |
 | `make test-fault` | one fault-injection test per row of the [failure-modes table](docs/architecture.md#failure-modes-this-design-handles) |
 | `make audit` | `pip-audit` over every locked dependency (hash-pinned) |
-| `make compose-smoke` | builds the images, starts the whole stack (including `web` and `bot`) with healthchecks, runs the OAuth flow, checks the web login gate, the BFF and that no response carries the API key, tears down |
+| `make compose-smoke` | builds the images, starts the whole stack (including `web` and `bot`) with healthchecks, runs the OAuth flow, checks the web login gate, the BFF and that no response carries the API key, runs the commands of the Apple Health guide as it prints them, tears down |
 | `make web-verify` | web: locked install, eslint (incl. the layer boundaries), `tsc`, Vitest (BFF, access gate, every UI primitive with role, keyboard and axe, pages, tr/en message key parity, no raw colours outside the tokens), `next build` with canary secrets, then a scan that fails if any secret is in a browser-served file |
 | `make web-e2e` | compose stack + Playwright ([specs](#web-app)): invite → register → onboarding → a workout → sign out and in, Connect Strava and backfill, Today and Progress equal the API, period switching, settings, tenant isolation, Admin hidden for users, axe on every page in both themes, no API key in BFF responses or HTML; writes the screenshots in `docs/img/` (and every page into `SCREENSHOTS_DIR` when set) |
 
@@ -887,6 +927,7 @@ workflow (manual dispatch) runs the same on a GitHub-hosted runner and uploads t
 | [0046](docs/decisions/0046-calorie-targets-with-hard-limits.md) | Calorie and protein targets: an estimate from the food log and the weight, hard limits first, the user approves |
 | [0047](docs/decisions/0047-llm-drafts-judged-by-the-rules.md) | LLM drafts: one request when the user asks, four kinds of change, judged by the rules; body and food data never leave |
 | [0048](docs/decisions/0048-proposals-in-the-chat-one-weekly-message.md) | Proposals in the Telegram chat: one message each, decided by a press; the week stays Monday's message |
+| [0049](docs/decisions/0049-apple-health-by-shortcut-a-token-per-user.md) | Apple Health by an iOS Shortcut: lines of text under a token per user that opens one route; of two totals of a day the larger stays |
 
 ## Status
 - [x] Phase 1 — Foundation, OAuth, Strava client

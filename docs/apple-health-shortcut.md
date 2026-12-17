@@ -354,10 +354,11 @@ On iOS 27 the automation belongs to the Shortcut
 
 iOS 27 also has Allow Running When Locked. It does not help here: a locked phone still cannot read Health.
 
-To see whether it works, weigh yourself, open the app, and then run the Shortcut by hand with Show Result at its
-end. If `inserted` is 0, the automation had sent the new weight already. trainsync also keeps when a request of
-yours last came and when one last brought data: `GET /v1/me/apple-health` answers both. The web app does not show
-them yet.
+To see whether it works, weigh yourself and wait until the new weight shows in the Health app. Open the app you
+chose, and then run the Shortcut by hand with Show Result at its end. If `inserted` is 0, the automation had sent the
+new weight already. Without the look into the Health app a 0 says nothing: your scale's app may not have written the
+weight yet. trainsync also keeps when a request of yours last came and when one last brought data:
+`GET /v1/me/apple-health` answers both. The web app does not show them yet.
 
 ## 9. Change or remove the token
 
@@ -433,11 +434,13 @@ in it: whoever has the link can read it. The automation of section 8 would still
 ## 13. What we do not know yet
 
 Only a real iPhone can show these. If one of them goes wrong for you, tell the owner of your server what the
-answer said:
+answer said. The number in brackets is the check in [operations.md](operations.md#owner-checks) that is to
+settle it; the first run itself is check 63.
 
-- whether a decimal comes with a comma or a point, and a body fat as 22.1 or 0.221 (trainsync takes all four);
-- what unit an iPhone in Turkish writes;
-- whether a number comes with a thousands separator (trainsync refuses one that can be read in two ways);
-- which date and unit a day has after Group By Day, and whether it counts two devices twice;
-- what a locked phone does: an error, an empty request, or nothing;
-- what the Shortcut shows when trainsync refuses a request.
+- whether a decimal comes with a comma or a point, and a body fat as 22.1 or 0.221 (57; trainsync takes all four);
+- whether a number comes with a thousands separator (57; trainsync refuses one that can be read in two ways);
+- what unit an iPhone in Turkish writes, and the Turkish names of the actions (58);
+- which date and unit a day has after Group By Day, and whether it counts two devices twice (59, 67);
+- what a locked phone does: an error, an empty request, or nothing (61);
+- whether a block that finds nothing stops the whole Shortcut (62);
+- what the Shortcut shows when trainsync refuses a request (65).

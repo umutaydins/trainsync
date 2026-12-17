@@ -47,6 +47,7 @@ All diagrams are Mermaid, so GitHub renders them inline. They describe the desig
 - [41. Sequence — weekly reviews, a draft, and approval of a proposal](#41-sequence--weekly-reviews-a-draft-and-approval-of-a-proposal-p95-to-p97-adr-0045-to-adr-0047)
 - [42. State — proposal](#42-state--proposal-p95-to-p97-adr-0045-to-adr-0047)
 - [43. Sequence — a proposal in the chat](#43-sequence--a-proposal-in-the-chat-p99-adr-0048)
+- [44. Sequence — from the scale to the table, Apple Health](#44-sequence--from-the-scale-to-the-table-apple-health-p92-adr-0049)
 
 ---
 
@@ -221,6 +222,34 @@ Telegram client, so they do not depend on the bot process. Anthropic's API is as
 a question and, while `PROPOSALS_LLM_ENABLED` is on, by the API process for a draft or an explanation
 of a proposal that the user asks for (P9.7, ADR 0047, diagram 41).
 
+Apple Health (P9.2, ADR 0049) has a picture of its own, since it comes in by a way of its own: a health
+token that opens one route, beside the three ways of `CurrentUser`. No job and no other service takes part.
+
+```mermaid
+flowchart TB
+    iphone(["iPhone<br/>the user's iOS Shortcut"])
+    caller(["The user, signed in<br/>(curl until P9.8)"])
+
+    subgraph api["API process (FastAPI)"]
+        ingest["modules/apple_health<br/>POST /v1/health/ingest<br/>reads the lines"]
+        principal["CurrentUser"]
+        token["modules/apple_health<br/>/v1/me/apple-health<br/>and its /token"]
+        totals["modules/body<br/>/v1/body/daily-totals<br/>/v1/body/measurements<br/>/v1/body/trend"]
+    end
+
+    redis[("Redis")]
+    pg[("PostgreSQL")]
+
+    iphone -- "lines of text,<br/>Bearer health token" --> ingest
+    caller -- "Bearer session token<br/>or X-API-Key" --> principal
+    principal --> token
+    principal --> totals
+    ingest -- "60 requests an hour" --> redis
+    ingest -- "token by its SHA-256,<br/>samples, totals of a day,<br/>the two times" --> pg
+    token -- "SHA-256 of the token" --> pg
+    totals -- "SELECT" --> pg
+```
+
 ## 2. Deployment diagram (docker compose)
 
 ```mermaid
@@ -296,6 +325,7 @@ erDiagram
     users ||--o| telegram_chats : "links"
     users ||--o| athletes : "connects"
     users ||--|| user_data_versions : "versions (trigger)"
+    users ||--o| health_ingest_tokens : "sends samples with (P9.2)"
 
     users {
         bigint id PK
@@ -362,6 +392,13 @@ erDiagram
         bigint user_id FK, UK "one chat per user"
         timestamptz linked_at
     }
+    health_ingest_tokens {
+        bigint user_id PK, FK "one token per user"
+        bytea token_hash UK "SHA-256 of the token, 32 bytes"
+        timestamptz created_at
+        timestamptz last_request_at "nullable, null again with a new token"
+        timestamptz last_data_at "nullable, null again with a new token"
+    }
     athletes {
         bigint id PK
         bigint user_id FK, UK
@@ -369,7 +406,9 @@ erDiagram
 ```
 
 `user_settings` replaced `chat_settings` (migration 0017); a NULL column means the environment
-default. The `/link` code lives in Redis, not in a table. `user_data_versions` (migration 0018,
+default. The `/link` code lives in Redis, not in a table. `health_ingest_tokens` (P9.2, ADR 0049,
+migration 0031) holds the one token that opens `POST /v1/health/ingest` and no other route (diagram 44).
+`user_data_versions` (migration 0018,
 ADR 0038) gets its row from a trigger on `users`; `bump_user_data_version` increments it on every
 insert, update and delete in the tables of `stats/models.py` `VERSIONED_TABLES` (activities,
 workouts, sets, exercises, programs and their days and exercises, food logs, nutrition profile,
@@ -672,10 +711,14 @@ erDiagram
 value and source name, a day entry (the web's and the bot's weight of a date, the check-in's) by
 its kind and local date, and Hevy's value of a date (P9.16, source `hevy`, migration 0025) by its
 kind and date with a key of its own; every key is unique per user. `hevy` ranks last in a day's
-value. A goal's start value and progress are computed, never stored.
+value. A goal's start value and progress are computed, never stored. A sample of Apple Health (P9.2,
+source `apple_health`) has the sample key too. Steps and active energy are no samples but one total per
+day and source, worked out by the phone (`daily_totals`, migration 0031, ADR 0049): of two totals of a day
+the higher one stays, so one that was too high does too.
 
 ```mermaid
 erDiagram
+    users ||--o{ daily_totals : "walks and burns (P9.2)"
     users ||--o{ body_measurements : "measures"
     users ||--o{ goals : "sets"
     exercises |o--o{ goals : "e1rm of"
@@ -708,6 +751,14 @@ erDiagram
         boolean active "one active per kind, per exercise for e1rm"
         timestamptz created_at
         timestamptz updated_at
+    }
+    daily_totals {
+        bigint user_id PK, FK
+        varchar kind PK "steps | active_kcal"
+        date date PK "the day the phone wrote"
+        varchar source PK "apple_health | apple_health_export"
+        numeric value "the highest that came"
+        timestamptz updated_at "when the value last changed"
     }
 ```
 
@@ -1683,58 +1734,74 @@ sequenceDiagram
 
 ## 21. Deployment — production on the MacBook (Phase 7)
 
+What the internet reaches, and what answers it: the gateway of `compose.prod.yml` on
+`127.0.0.1:8080`, and the demo's on `127.0.0.1:8081`, both on a MacBook that is always on and does not
+sleep on power. Every path is below `https://<mac>.<tailnet>.ts.net`.
+
 ```mermaid
 flowchart TB
     strava[("Strava<br/>OAuth + webhooks")]
-    hevy[("Hevy<br/>api.hevyapp.com + webhooks<br/>(only with HEVY_ENABLED)")]
+    hevy[("Hevy<br/>webhooks, only<br/>with HEVY_ENABLED")]
     vercel["Vercel<br/>web/ BFF (server-side)"]
-    gha["GitHub Actions<br/>public-check (every 6 h) · uptime (every 15 min)"]
-    tg["Telegram"]
+    iphone["iPhone, a user's<br/>iOS Shortcut (P9.2)"]
+    gha["GitHub Actions<br/>public-check (every 6 h)"]
 
-    subgraph ts["Tailscale"]
-        funnel["Funnel · TLS for &lt;mac&gt;.&lt;tailnet&gt;.ts.net<br/>:443 real · :8443 demo"]
+    funnel["Tailscale Funnel · TLS for<br/>&lt;mac&gt;.&lt;tailnet&gt;.ts.net<br/>:443 real · :8443 demo"]
+
+    demo["MacBook<br/>compose.demo.yml<br/>read-only demo<br/>(diagram 25)"]
+
+    subgraph mac["MacBook"]
+        gw["gateway (Caddy)<br/>route allowlist<br/>strips X-Acting-User<br/>/v1/auth/* 30/min"]
+        bot["bot"]
+        api["api"]
+        worker["worker"]
+        pg[("postgres<br/>internal network")]
+        rd[("redis<br/>internal network")]
     end
 
-    subgraph mac["MacBook (always on, no AC sleep)"]
-        agent["LaunchAgent com.trainsync.stack<br/>at login: wait for Docker → mac-prod.sh up"]
-        deploy["make deploy / make rollback<br/>(green CI, pre-deploy backup, migrate, smoke)"]
-        icloud[("iCloud Drive<br/>trainsync-backups (*.dump.age)")]
-        demo["compose.demo.yml · 127.0.0.1:8081<br/>read-only demo (diagram 25)"]
-        subgraph dd["Docker Desktop · compose.prod.yml"]
-            gw["gateway (Caddy)<br/>127.0.0.1:8080 · route allowlist<br/>strips X-Acting-User · /v1/auth/* 30/min"]
-            api["api"]
-            worker["worker"]
-            bot["bot"]
-            backup["backup<br/>nightly pg_dump + age · retention · weekly restore check"]
-            subgraph backend["backend network (internal)"]
-                pg[("postgres")]
-                rd[("redis")]
-            end
-        end
-    end
-
-    strava -- "https://host/auth/strava/callback<br/>https://host/webhooks/strava" --> funnel
-    hevy -- "https://host/webhooks/hevy" --> funnel
-    vercel -- "https://host/v1/* + Bearer session token" --> funnel
+    strava -- "/auth/strava/callback<br/>/webhooks/strava" --> funnel
+    hevy -- "/webhooks/hevy<br/>+ Bearer secret" --> funnel
+    vercel -- "/v1/*<br/>+ Bearer session token" --> funnel
+    iphone -- "/v1/health/ingest<br/>+ Bearer health token" --> funnel
     gha -- "allowlisted → forwarded<br/>everything else → 404" --> funnel
     funnel -- "http 127.0.0.1:8080" --> gw
+    funnel -- "http 127.0.0.1:8081" --> demo
     gw --> api
+    bot --> api
     api --> pg
     api --> rd
     worker --> pg
     worker --> rd
-    bot --> api
-    api -. "HTTPS: the key check at connect" .-> hevy
-    worker -. "HTTPS: imports, body read, routine push" .-> hevy
-    agent -. "docker compose up" .-> dd
-    deploy -. "images tagged by git SHA" .-> dd
-    funnel -- "http 127.0.0.1:8081" --> demo
-    backup --> pg
+```
+
+What starts the stack, ships it, saves its data and watches it, and which of its services call out to
+Hevy:
+
+```mermaid
+flowchart TB
+    agent["LaunchAgent<br/>com.trainsync.stack<br/>at login: wait for<br/>Docker, then start"]
+    deploy["make deploy<br/>make rollback<br/>green CI, pre-deploy<br/>backup, migrate, smoke"]
+    stack["compose.prod.yml<br/>the stack of the<br/>picture above"]
+    api["api"]
+    worker["worker"]
+    backup["backup<br/>nightly pg_dump + age<br/>retention<br/>weekly restore check"]
+    gha["GitHub Actions<br/>uptime (every 15 min)"]
+    hevy[("Hevy<br/>api.hevyapp.com<br/>(only with HEVY_ENABLED)")]
+    icloud[("iCloud Drive<br/>trainsync-backups<br/>(*.dump.age)")]
+    tg["Telegram"]
+
+    agent -. "mac-prod.sh up" .-> stack
+    deploy -. "images tagged by git SHA" .-> stack
+    stack --- api
+    stack --- worker
+    stack --- backup
+    api -. "HTTPS: the key check<br/>at connect" .-> hevy
+    worker -. "HTTPS: imports, body<br/>read, routine push" .-> hevy
+    worker -. "reads<br/>backup age" .-> icloud
+    worker -. "stack alerts:<br/>start / clear" .-> tg
     backup -- "encrypted dumps" --> icloud
-    worker -. "reads backup age" .-> icloud
-    backup -. "backup / restore-check result" .-> tg
-    gha -. "uptime: down / recovered" .-> tg
-    worker -. "stack alerts: start / clear" .-> tg
+    backup -. "backup and restore-<br/>check result" .-> tg
+    gha -. "uptime: down /<br/>recovered" .-> tg
 ```
 
 ## 22. Sequence — nightly backup and weekly restore check (P7.4, ADR 0024)
@@ -1963,12 +2030,15 @@ entrypoints, the module order and that `ops` stays standard-library only (`make 
 module may import any module's `models.py`. `stats` has its own layer between `chat` and
 `admin | users` because it reads check-ins, nutrition rules and user settings (ADR 0038).
 `body` (P9.1, ADR 0042) has its own layer between `training` and `activities`, so every module
-that reads or writes a weight (`training`, `checkin`, `nutrition`, `stats`) sits above it.
+that reads or writes a weight (`training`, `checkin`, `nutrition`, `hevy`, `apple_health`, `stats`)
+sits above it. `apple_health` (P9.2, ADR 0049) shares the layer of `hevy`: both bring a provider's data in
+and write it through `body`, which does not know how it came.
 `proposals` (P9.5, ADR 0045; P9.6, ADR 0046) has its own layer between `chat` and `stats`, because
 it reads check-ins, goals, the trend weight and the expenditure estimate, and writes programs and the
 targets of the nutrition profile.
-Dotted arrows: a module that reads a table of a module it may not import otherwise (P9.14:
-`training` and `sync` read `hevy_workouts`).
+`training` and `sync` read `hevy_workouts`, a table of a module they may not import otherwise (P9.14): the
+dotted arrow, and the second head of the one between `hevy`, which imports `training`, and `training`.
+`users` and `admin` are one layer and stand in one box.
 
 ```mermaid
 flowchart TB
@@ -1980,19 +2050,21 @@ flowchart TB
     notifications --> chat
     chat --> proposals
     proposals --> stats
-    stats --> users & admin
-    users & admin --> coach & checkin & nutrition & sync & hevy
+    ua["users · admin"]
+    stats --> ua
+    ua --> apple_health & coach & checkin & nutrition & sync & hevy
+    apple_health --> body
     coach & checkin & nutrition --> training
-    training & nutrition & sync --> activities
     training --> body
+    training & nutrition & sync --> activities
+    hevy <--> training
+    sync -. "tables" .-> hevy
     body --> auth
     activities --> strava
     sync --> strava
     strava --> auth
     hevy --> auth
-    hevy --> training
-    training -. "tables" .-> hevy
-    sync -. "tables" .-> hevy
+    apple_health --> auth
   end
   subgraph I["integrations"]
     direction LR
@@ -2851,3 +2923,69 @@ sequenceDiagram
 
 A chat that is not that user's any more gets nothing. Whenever no text was sent the key goes, also where
 Telegram did not take it and where the bot stops: then the next press asks again.
+
+## 44. Sequence — from the scale to the table, Apple Health (P9.2, ADR 0049)
+
+A weighing on its way into `body_measurements`, as flow 1h of [architecture.md](architecture.md) has it.
+First what happens on the iPhone: nobody has tried it with the user's own phone yet (owner checks 55 to 67
+in [operations.md](operations.md#owner-checks)), and the guide is
+[apple-health-shortcut.md](apple-health-shortcut.md).
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as User
+    participant X as Xiaomi Home
+    participant H as Apple Health
+    participant S as Shortcut
+    participant API as trainsync API
+
+    Note over S,API: built once by the user, with the address and<br/>the Authorization value that<br/>POST /v1/me/apple-health/token showed once
+    U->>X: steps on the scale (S400), the app reads it
+    X->>H: weight and body fat, if the user allowed it
+    U->>S: opens the chosen app
+    S->>H: Find Health Samples: 14 days of samples, 3 of a day's totals
+    Note over H,S: a locked phone, or a block that finds nothing:<br/>the run ends here, most likely without a request
+    H-->>S: samples, steps and active energy as one value per day
+    S->>API: POST /v1/health/ingest, one line of text per sample
+    API-->>S: what came of each line (the picture below)
+```
+
+Then the request, in the API process alone.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant S as Shortcut
+    participant API as trainsync API
+    participant DB as PostgreSQL
+
+    S->>API: POST /v1/health/ingest,<br/>Authorization: Bearer health token
+    API->>DB: whose token has this SHA-256?<br/>(no account marked deleted)
+    alt nobody's
+        API-->>S: 401, the body is not read
+    else
+        Note over API: counts the requests of<br/>this clock hour in Redis,<br/>by user
+        alt more than 60
+            API-->>S: 429 with Retry-After, nothing stored
+        else
+            S->>API: the body, no transaction open
+            Note over API: reads each line:<br/>kind, value, unit,<br/>start date, source
+            alt nothing usable
+                API->>DB: last_request_at alone
+                API-->>S: 400 (another form), 413 (too much)<br/>or 422 (no usable line)
+            else
+                API->>DB: BEGIN, the token's row again,<br/>FOR NO KEY UPDATE
+                Note over API,DB: replaced or removed meanwhile → 401,<br/>nothing stored
+                API->>DB: body_measurements: insert, or nothing<br/>(sample key, source apple_health)
+                API->>DB: daily_totals: the higher total of a day stays
+                API->>DB: last_request_at, last_data_at, COMMIT
+                API-->>S: 200: inserted, updated, duplicate,<br/>ignored, refused, problems
+            end
+        end
+    end
+```
+
+Two requests of one user take turns on the token's row; a new token, its removal and the deletion of the
+account wait for the one that is being stored. An error of the database is a `503` with nothing stored:
+the next run sends the same days again.
