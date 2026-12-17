@@ -57,7 +57,8 @@ builds on the model; the plan of P9.1 (`docs/log/P9.1-brief.md`, Q1 to Q13) has 
 
 ## Consequences
 - Every writer and reader of a weight goes through `modules/body`; P9.2, P9.3 and P9.16 add
-  sources and keys, not tables.
+  sources and keys, not tables. (Steps and active energy are no measurements but totals of a day, in a table of their own:
+  ADR 0049.)
 - A user's time zone decides the day of a sample; a zone change moves later days, not stored rows.
 - The precedence of sources is one place to change; a rank for manual entries over device data is
   a later decision, if the owner wants one.

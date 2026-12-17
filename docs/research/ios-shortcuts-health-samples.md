@@ -204,6 +204,9 @@ verified), and iOS 27 renamed the automation settings, so it is covered too.
 - No source says that an automation travels with the link; openGym and Heartbridge do not mention
   one. Plan for each user to add it by hand (inferred).
 
+> Corrected by the lead on 2026-12-17, from P9.2's plan, which read the page again: health-glance writes its lines to a file in
+> iCloud Drive and sends no request. As the form of a request, "one line of text per sample" has one source (rudratosh).
+
 ## Open questions
 
 Each needs a real iPhone. Tests A to C fit in one Shortcut that ends in "Show Result" and sends
