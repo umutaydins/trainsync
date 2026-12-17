@@ -103,8 +103,9 @@ seven Hevy tests among them), `make web-verify` (in a `node:22-alpine` container
 `make prod-check`, `make demo-check`, and `mermaid.parse` of every changed diagram. CI runs them on
 `hevy`'s pull request.
 
-**Phase 9 is not ticked in README Status**: tasks 2, 3, 8 and 10 (P9.2, P9.3, P9.8, P9.10) are
-not done (P9.5, P9.6 and P9.7 were closed on 2026-12-16 and P9.9 on 2026-12-17, their reports are
-`docs/log/P9.5-qa.md`, `docs/log/P9.6-qa.md`, `docs/log/P9.7-qa.md` and `docs/log/P9.9-qa.md`), and the Hevy owner
-checks 39 to 54 are open. The Hevy part is built and tested; it waits
+**Phase 9 is not ticked in README Status**: tasks 3, 8 and 10 (P9.3, P9.8, P9.10) are
+not done (P9.5, P9.6 and P9.7 were closed on 2026-12-16, P9.9 and P9.2 on 2026-12-17, their reports are
+`docs/log/P9.5-qa.md`, `docs/log/P9.6-qa.md`, `docs/log/P9.7-qa.md`, `docs/log/P9.9-qa.md` and
+`docs/log/P9.2-qa.md`), and the owner
+checks 39 to 54 (Hevy) and 55 to 67 (Apple Health) are open. The Hevy part is built and tested; it waits
 for the owner checks.
