@@ -207,6 +207,12 @@ verified), and iOS 27 renamed the automation settings, so it is covered too.
 > Corrected by the lead on 2026-12-17, from P9.2's plan, which read the page again: health-glance writes its lines to a file in
 > iCloud Drive and sends no request. As the form of a request, "one line of text per sample" has one source (rudratosh).
 
+> Added by the lead on 2026-12-17, from P9.2, part 4, which read a cited page again: **a block that finds nothing stops
+> everything.** "Find Health Samples stops the whole shortcut when it matches nothing. Fill Missing does not prevent it", with
+> the message "No Samples Found" ([angel-baez](https://angel-baez.com/blog/health-to-grok/), built and tested on iOS 27.2;
+> verified, the passage read in the page itself; one source). With every kind in one request, one kind without a value in its
+> days keeps all the others back. The page's own answer is to take that block out.
+
 ## Open questions
 
 Each needs a real iPhone. Tests A to C fit in one Shortcut that ends in "Show Result" and sends
@@ -224,6 +230,8 @@ nothing.
   objects arrive, or texts that contain JSON?
 - **E. Locked phone.** A Time of Day automation, the phone locked for more than 10 minutes before
   it. Is there a notification, an empty request, or no request?
+- **F. A block that finds nothing** (added by the lead on 2026-12-17). Two blocks, the first one for a kind without a
+  value in its days, then "Show Result". Does the Shortcut stop at the first one, and what does the phone show?
 - Not found at all: the timeout and size limit of "Get Contents of URL", the size at which "Allow
   Sharing Large Amounts of Data" applies, and iOS 18's wording.
 - Not read: an Apple Community thread on bugs of "Get Contents of URL" with JSON and File bodies
