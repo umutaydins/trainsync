@@ -1,9 +1,9 @@
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import type { ReactNode } from "react";
 
-import { Badge } from "@/components/ui/badge";
 import { Block, BlockEmpty, StatGrid } from "@/features/progress/components/block";
 import { StatCard } from "@/features/progress/components/stat-card";
+import { formatDay, formatNumber } from "@/features/progress/format";
 import type { BodyStats, Consistency, NutritionStats, Period } from "@/features/progress/types";
 import { BETTER } from "@/features/progress/types";
 
@@ -95,9 +95,20 @@ export function NutritionBlock({ nutrition, period, children }: { nutrition: Nut
   );
 }
 
-/** Weight over the period (neutral, like food); body fat comes with Phase 9. */
-export function BodyBlock({ body, period, children }: { body: BodyStats; period: Period; children?: ReactNode }) {
+/** The last body fat sample of the period (`/v1/body/measurements`), as the card shows it. */
+export interface LastBodyFat {
+  value: number;
+  /** The local day it was measured on (`YYYY-MM-DD`). */
+  day: string;
+}
+
+/**
+ * Weight over the period (neutral, like food) and the period's last body fat sample: the web takes
+ * body fat from the body routes; the statistics' `body_fat_pct` stays null (P9.8).
+ */
+export function BodyBlock({ body, bodyFat = null, period, children }: { body: BodyStats; bodyFat?: LastBodyFat | null; period: Period; children?: ReactNode }) {
   const t = useTranslations("progress.body");
+  const locale = useLocale();
   const empty = body.last_kg == null;
   return (
     <Block id="body" title={t("title")} period={period}>
@@ -109,7 +120,14 @@ export function BodyBlock({ body, period, children }: { body: BodyStats; period:
           <StatCard label={t("change")} value={body.change_kg.value} digits={KG_DIGITS} unit={t("kg")} change={body.change_kg} better={BETTER.weight} period={period} />
           <StatCard label={t("average")} value={body.moving_average_kg} digits={KG_DIGITS} unit={t("kg")} period={period} />
           <StatCard label={t("rate")} value={body.rate_kg_per_week.value} digits={RATE_DIGITS} unit={t("kgPerWeek")} change={body.rate_kg_per_week} better={BETTER.weight} period={period} />
-          <StatCard label={t("bodyFat")} text={body.body_fat_pct == null ? null : String(body.body_fat_pct)} unit="%" period={period} hint={<Badge>{t("soon")}</Badge>} />
+          <StatCard
+            label={t("bodyFat")}
+            text={bodyFat ? formatNumber(locale, bodyFat.value, 1) : null}
+            unit="%"
+            period={period}
+            hint={bodyFat ? t("bodyFatOn", { date: formatDay(locale, bodyFat.day) }) : t("bodyFatNone")}
+            testId="stat-body-fat"
+          />
         </StatGrid>
       )}
       {empty ? null : children}

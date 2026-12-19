@@ -44,10 +44,21 @@
   "weight": {
     "title": "Kilo",
     "empty": "Bu dönemde tartı kaydı yok.",
-    "summary": "Kilo: {count} tartım, {first} kg’dan {last} kg’a.",
-    "columns": { "day": "Gün", "weight": "Kilo (kg)", "average": "7 günlük ortalama (kg)" },
-    "tooltip": { "weight": "Tartım {value} kg", "average": "7 günlük ortalama {value} kg" },
-    "legend": { "weighIns": "Tartımlar", "average": "7 günlük ortalama" }
+    "summary": "Kilo: {count} tartım, {first} kg’dan {last} kg’a; eğilim kilosu {trend} kg.",
+    "kg": "{value} kg",
+    "columns": {
+      "day": "Gün",
+      "weight": "Kilo (kg)",
+      "trend": "Eğilim kilosu (kg)"
+    },
+    "tooltip": {
+      "weight": "Tartım {value} kg",
+      "trend": "Eğilim kilosu {value} kg"
+    },
+    "legend": {
+      "weighIns": "Tartımlar",
+      "trend": "Eğilim kilosu"
+    }
   },
   "kcal": {
     "title": "Günlük enerji",
@@ -124,7 +135,9 @@
     "beat": "{value} kg geçildi",
     "best": "Dönemin en iyi e1RM’i",
     "kg": "kg",
-    "sets": "Dönemdeki set"
+    "sets": "Dönemdeki set",
+    "legend": "Rekorlar",
+    "kgValue": "{value} kg"
   },
   "prs": {
     "title": "Bu dönemde {count, plural, =0 {rekor yok} other {# rekor}}",
@@ -191,7 +204,8 @@
     "rate": "Haftalık",
     "kgPerWeek": "kg/hf",
     "bodyFat": "Yağ oranı",
-    "soon": "Yakında"
+    "bodyFatOn": "{date} tarihinde",
+    "bodyFatNone": "Bu dönemde ölçüm yok"
   },
   "fresh": {
     "title": "Henüz burada bir şey yok",
@@ -251,7 +265,7 @@
     "end": "Bitir",
     "delete": "Sil",
     "deleteTitle": "Bu hedef silinsin mi?",
-    "deleteBody": "Hedef kalıcı olarak kaldırılır. Tartıların, antrenmanların ve koşuların kalır.",
+    "deleteBody": "Hedef silinir ve geri getirilemez. Tartıların, antrenmanların ve koşuların kalır.",
     "toast": {
       "created": "Hedef kondu",
       "saved": "Hedef kaydedildi",
@@ -282,6 +296,78 @@
       "exerciseNotFound": "Bu egzersiz kullanılamıyor. Başka birini seç.",
       "notFound": "Bu hedef artık yok. Sayfayı yenile.",
       "failed": "Bu olmadı. Yeniden dene."
+    }
+  },
+  "goalLine": {
+    "goal": "Hedef {target}",
+    "projection": "bu çizgide yaklaşık {date}",
+    "notDrawn": "grafiğin değerlerinin dışında, çizilmedi"
+  },
+  "bodyComp": {
+    "title": "Vücut kompozisyonu",
+    "fatTitle": "Yağ oranı",
+    "fatLegend": "Yağ oranı ölçümleri",
+    "fatEmpty": "Bu dönemde yağ oranı ölçümü yok.",
+    "fatSummary": "Yağ oranı: {count} ölçüm, sonuncusu %{last}.",
+    "capped": "Yalnızca en yeni {count} ölçüm gösteriliyor.",
+    "leanTitle": "Yağsız kütle",
+    "measured": "Ölçülmüş",
+    "derived": "Bir yağ oranı ve bir kilodan",
+    "leanSummary": "Yağsız kütle: {count} değer, sonuncusu {last} kg.",
+    "pct": "%{value}",
+    "kg": "{value} kg",
+    "columns": {
+      "when": "Ne zaman",
+      "fat": "Yağ oranı (%)",
+      "lean": "Yağsız kütle (kg)",
+      "how": "Nasıl"
+    }
+  },
+  "relative": {
+    "title": "Göreli kuvvet",
+    "basis": "Eğilim kilosunun kilogramı başına tahmini 1RM: {date} tarihinde {trend} kg.",
+    "summary": "Eğilim kilosunun ({trend} kg) kilogramı başına tahmini 1RM: {lifts}.",
+    "item": "{ratio} × · e1RM {e1rm} kg",
+    "needsWeight": "Göreli kuvvet için bu dönemin sonunda ya da öncesinde bir tartı gerekiyor.",
+    "empty": "Bu dönemde tahmini 1RM'i olan bir hareket yok.",
+    "columns": {
+      "lift": "Hareket",
+      "ratio": "× eğilim kilosu · e1RM"
+    }
+  },
+  "weekly": {
+    "title": "Haftalık koşu ve ağırlık",
+    "run": "Koşu",
+    "lift": "Ağırlık",
+    "week": "{start} haftası",
+    "km": "{value} km",
+    "kg": "{value} kg",
+    "runSummary": "Koşu: {count} haftada {total} km.",
+    "liftSummary": "Ağırlık: {count} haftada {total} kg.",
+    "runEmpty": "Bu dönemde koşu yok.",
+    "liftEmpty": "Bu dönemde ağırlık antrenmanı yok.",
+    "columns": {
+      "week": "Hafta",
+      "km": "km",
+      "kg": "kg"
+    }
+  },
+  "health": {
+    "title": "Adımlar ve dinlenik nabız",
+    "steps": "Adımlar",
+    "stepsLegend": "Günlük adım",
+    "stepsSummary": "{count} günde adım, günde ortalama {average}.",
+    "stepsValue": "{value} adım",
+    "hr": "Dinlenik nabız",
+    "hrLegend": "Dinlenik nabız ölçümleri",
+    "hrSummary": "Dinlenik nabız: {count} ölçüm, sonuncusu {last} bpm.",
+    "bpm": "{value} bpm",
+    "empty": "Bu dönemde adım ya da dinlenik nabız yok.",
+    "columns": {
+      "day": "Gün",
+      "steps": "Adım",
+      "when": "Ne zaman",
+      "bpm": "bpm"
     }
   }
 }

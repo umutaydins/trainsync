@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BodyBlock, NutritionBlock } from "@/features/progress/components/habit-blocks";
@@ -24,7 +24,9 @@ import {
   record,
   records,
   series,
-  weightSeries,
+  dailyTotals,
+  samples,
+  trend,
 } from "./support/progress-fixtures";
 
 const replace = vi.fn();
@@ -43,7 +45,12 @@ function progressData(overrides: Partial<ProgressData> = {}): ProgressData {
     summary: { ok: true, data: progressSummary() },
     distance: { ok: true, data: series("distance_m", [5000, 0, 10_000]) },
     tonnage: { ok: true, data: series("tonnage_kg", [0, 4120, 0]) },
-    weight: { ok: true, data: weightSeries() },
+    trend: { ok: true, data: trend() },
+    bodyFat: { ok: true, data: samples("body_fat_pct", []) },
+    restingHr: { ok: true, data: samples("resting_hr", []) },
+    steps: { ok: true, data: dailyTotals("steps", []) },
+    runWeeks: { ok: true, data: series("distance_m", [5000, 0, 10_000], { bucket: "week" }) },
+    liftWeeks: { ok: true, data: series("tonnage_kg", [0, 4120, 0], { bucket: "week" }) },
     kcal: { ok: true, data: series("kcal", [2300, 0, 2600], { target: 2500 }) },
     heatmap: { ok: true, data: heatmap() },
     prs: { ok: true, data: records([ALL_RECORDS[0]!], { period: "month" }) },
@@ -92,7 +99,7 @@ describe("stat cards", () => {
     expect(screen.getByTestId("muscle-bars")).toHaveAttribute("aria-label", "Sets per muscle: Back 30, Chest 24.");
   });
 
-  it("food and body stay neutral: no good/bad colours, body fat is coming soon", () => {
+  it("food and body stay neutral: no good/bad colours; body fat from the period's last sample", () => {
     const s = progressSummary();
     renderWithIntl(
       <>
@@ -106,7 +113,11 @@ describe("stat cards", () => {
     const weightChange = within(term("Change")).getByLabelText(/vs previous period/);
     expect(weightChange).toHaveClass("text-muted");
     expect(within(term("Avg energy")).getByLabelText("down 5% vs previous period")).toHaveClass("text-muted");
-    expect(term("Body fat")).toHaveTextContent("Coming soon");
+    expect(term("Body fat")).toHaveTextContent("No measurement in this period");
+    cleanup();
+    renderWithIntl(<BodyBlock body={s.body} bodyFat={{ value: 18.44, day: "2026-10-18" }} period="month" />);
+    expect(screen.getByTestId("stat-body-fat")).toHaveTextContent("18.4%");
+    expect(screen.getByTestId("stat-body-fat")).toHaveTextContent("on Oct 18");
   });
 });
 
@@ -126,12 +137,12 @@ describe("charts", () => {
     expect(screen.queryByTestId("volume-chart")).not.toBeInTheDocument();
   });
 
-  it("weight: weigh-ins and the moving average, in the table too", () => {
-    renderWithIntl(<WeightChart series={weightSeries()} />);
+  it("weight: weigh-ins and the trend weight, in the table too", () => {
+    renderWithIntl(<WeightChart trend={trend()} />);
     const figure = screen.getByTestId("weight-chart");
-    expect(figure).toHaveAttribute("aria-label", "Weight: 4 weigh-ins, from 81.4 kg to 80.6 kg.");
+    expect(figure).toHaveAttribute("aria-label", "Weight: 4 weigh-ins, from 81.4 kg to 80.6 kg; trend weight 81 kg.");
     expect(within(figure).getAllByRole("row")).toHaveLength(5);
-    expect(screen.getByText("7-day average")).toBeInTheDocument();
+    expect(screen.getByText("Trend weight")).toBeInTheDocument();
   });
 
   it("kcal: logged days only, against the target", () => {
@@ -266,7 +277,19 @@ describe("progress page", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Progress");
     expect(screen.getByText("Oct 1 – 19, 2026 · vs Sep 1 – 19, 2026")).toBeInTheDocument();
     const blocks = [...document.querySelectorAll("[data-block]")];
-    expect(blocks.map((b) => b.getAttribute("data-block"))).toEqual(["goals", "volume", "endurance", "strength", "lift-chart", "consistency", "nutrition", "body"]);
+    expect(blocks.map((b) => b.getAttribute("data-block"))).toEqual([
+      "goals",
+      "volume",
+      "weekly",
+      "endurance",
+      "strength",
+      "relative-strength",
+      "lift-chart",
+      "consistency",
+      "nutrition",
+      "body",
+      "health",
+    ]);
     expect(blocks.every((b) => b.getAttribute("data-period") === "month")).toBe(true);
   });
 
@@ -283,7 +306,8 @@ describe("progress page", () => {
 
   it("a failing summary keeps every summary block with its error", () => {
     renderWithIntl(<ProgressView data={progressData({ summary: { ok: false, status: 502, error: "down" } })} />);
-    expect(screen.getAllByRole("alert")).toHaveLength(5);
+    // Endurance, strength, relative strength, consistency, food and body.
+    expect(screen.getAllByRole("alert")).toHaveLength(6);
     expect(screen.getByTestId("volume-chart")).toBeInTheDocument();
   });
 

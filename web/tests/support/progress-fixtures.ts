@@ -1,3 +1,4 @@
+import type { DailyTotals, Measurement, Samples, Trend } from "@/features/progress/body";
 import type { Change, Heatmap, PersonalRecord, ProgressSummary, Records, Series } from "@/features/progress/types";
 import type { ProgramOut } from "@/features/training/types";
 import { exercise } from "./training-fixtures";
@@ -160,11 +161,6 @@ export function series(metric: Series["metric"], values: (number | null)[], over
   };
 }
 
-export function weightSeries(): Series {
-  const s = series("weight_kg", [81.4, null, 81.1, 80.9, null, 80.6]);
-  return { ...s, points: s.points.map((p, i) => ({ ...p, moving_average: i === 0 ? null : 81 - i * 0.05 })) };
-}
-
 const ROLLING_DAYS = 365;
 
 function shiftDay(day: string, delta: number): string {
@@ -266,4 +262,49 @@ export function activities(count: 0 | 1): ActivityPage {
     next_cursor: null,
     last_synced_at: count ? "2026-10-19T09:30:00Z" : null,
   };
+}
+
+/** `/v1/body/trend` (P9.1): four weigh-ins with their trend weight, a measured and a derived lean mass. */
+export function trend(overrides: Partial<Trend> = {}): Trend {
+  return {
+    timezone: "Europe/Berlin",
+    from: "2026-10-01",
+    to: "2026-10-19",
+    alpha: 0.1,
+    latest: { date: "2026-10-18", weight_kg: 80.6, trend_kg: 80.95 },
+    change_7d_kg: -0.21,
+    change_28d_kg: null,
+    points: [
+      { date: "2026-10-03", weight_kg: 81.4, trend_kg: 81.4 },
+      { date: "2026-10-08", weight_kg: 81.1, trend_kg: 81.31 },
+      { date: "2026-10-13", weight_kg: 80.9, trend_kg: 81.12 },
+      { date: "2026-10-18", weight_kg: 80.6, trend_kg: 80.95 },
+    ],
+    lean_mass: [
+      { measured_at: "2026-10-03T07:10:00+02:00", lean_mass_kg: 64.3, derived: false },
+      { measured_at: "2026-10-13T07:05:00+02:00", lean_mass_kg: 64.1, derived: true },
+    ],
+    ...overrides,
+  };
+}
+
+/** Samples of one kind, oldest first, as the loader hands them over. */
+export function samples(kind: Measurement["kind"], values: readonly [string, number][], capped = false): Samples {
+  return {
+    capped,
+    items: values.map(([at, value], i) => ({
+      id: 100 + i,
+      kind,
+      value,
+      unit: kind === "body_fat_pct" ? "%" : kind === "resting_hr" ? "bpm" : "kg",
+      measured_at: at,
+      source: "apple_health",
+      source_name: null,
+      created_at: at,
+    })),
+  };
+}
+
+export function dailyTotals(kind: DailyTotals["kind"], values: readonly [string, number][]): DailyTotals {
+  return { kind, from: "2026-10-01", to: "2026-10-19", days: values.map(([date, value]) => ({ date, value })) };
 }

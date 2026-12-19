@@ -8,67 +8,72 @@ import {
   CHART_HEIGHT,
   ChartEmpty,
   ChartFrame,
+  ChartLegend,
   GRID,
+  type LegendItem,
   MARGIN,
   TICK,
   TooltipBox,
   X_TICK_GAP,
   Y_AXIS_WIDTH,
   Y_TICKS,
+  goalDrawn,
+  goalLine,
   useChartAnimation,
+  useGoalLegend,
 } from "@/features/progress/components/chart-kit";
-import { formatBucket, formatDay, formatNumber } from "@/features/progress/format";
-import type { Series } from "@/features/progress/types";
+import type { ChartGoal, Trend } from "@/features/progress/body";
+import { formatDay, formatNumber } from "@/features/progress/format";
 
 const KG_DIGITS = 1;
 /** Head room above and below the weights, so a flat line is not glued to the frame (kg). */
 const DOMAIN_PAD_KG = 1;
+const WEIGH_IN_COLOR = "var(--muted)";
+const TREND_COLOR = "var(--chart-1)";
 
 interface Point {
-  start: string;
+  date: string;
   label: string;
-  value: number | null;
-  average: number | null;
+  weight: number;
+  trend: number;
 }
 
-/** Weigh-ins as quiet dots, the 7-day moving average as the one accent line. */
-export function WeightChart({ series }: { series: Series }) {
+/**
+ * The period's weigh-ins as dots without a line, the trend weight as a line without dots (two
+ * shapes, so the two never depend on colour), and the weight goal's target as a dashed line.
+ */
+export function WeightChart({ trend, goal = null }: { trend: Trend; goal?: ChartGoal | null }) {
   const t = useTranslations("progress.weight");
   const locale = useLocale();
   const animate = useChartAnimation();
-  const points: Point[] = series.points.map((p) => ({
-    start: p.start,
-    label: formatBucket(locale, p.start, series.bucket),
-    value: p.value,
-    average: p.moving_average ?? null,
+  const goalLegend = useGoalLegend();
+  const points: Point[] = trend.points.map((p) => ({
+    date: p.date,
+    label: formatDay(locale, p.date),
+    weight: p.weight_kg,
+    trend: p.trend_kg,
   }));
-  const weighed = points.filter((p) => p.value != null);
-  if (weighed.length === 0) return <ChartEmpty>{t("empty")}</ChartEmpty>;
-  const kg = (value: number | null) => (value == null ? "—" : formatNumber(locale, value, KG_DIGITS));
-  const day = (start: string) => formatDay(locale, start, { day: "numeric", month: "short", year: "numeric" });
-  const hasAverage = points.some((p) => p.average != null);
-  const last = weighed[weighed.length - 1];
+  const first = points[0];
+  const last = points[points.length - 1];
+  if (!first || !last) return <ChartEmpty>{t("empty")}</ChartEmpty>;
+  const kg = (value: number) => formatNumber(locale, value, KG_DIGITS);
+  const day = (date: string) => formatDay(locale, date, { day: "numeric", month: "short", year: "numeric" });
+  const drawn = goalDrawn(goal, points.flatMap((p) => [p.weight, p.trend]), DOMAIN_PAD_KG * 4);
+  const legend: LegendItem[] = [
+    { mark: "dot", label: t("legend.weighIns"), color: WEIGH_IN_COLOR },
+    { mark: "line", label: t("legend.trend"), color: TREND_COLOR },
+  ];
+  if (goal) legend.push(goalLegend(goal, t("kg", { value: kg(goal.target) }), drawn));
 
   return (
     <div className="flex flex-col gap-2">
-      <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
-        <li className="flex items-center gap-1.5">
-          <span aria-hidden className="size-2 rounded-full bg-muted" />
-          {t("legend.weighIns")}
-        </li>
-        {hasAverage ? (
-          <li className="flex items-center gap-1.5">
-            <span aria-hidden className="h-0.5 w-4 rounded-full bg-chart-1" />
-            {t("legend.average")}
-          </li>
-        ) : null}
-      </ul>
+      <ChartLegend items={legend} />
       <ChartFrame
         testId="weight-chart"
-        summary={t("summary", { count: weighed.length, first: kg(weighed[0]?.value ?? null), last: kg(last?.value ?? null) })}
+        summary={t("summary", { count: points.length, first: kg(first.weight), last: kg(last.weight), trend: kg(last.trend) })}
         caption={t("title")}
-        columns={[t("columns.day"), t("columns.weight"), t("columns.average")]}
-        rows={weighed.map((p) => [day(p.start), kg(p.value), kg(p.average)])}
+        columns={[t("columns.day"), t("columns.weight"), t("columns.trend")]}
+        rows={points.map((p) => [day(p.date), kg(p.weight), kg(p.trend)])}
       >
         <ResponsiveContainer width="100%" height={CHART_HEIGHT} initialDimension={{ width: 600, height: CHART_HEIGHT }}>
           <LineChart data={points} margin={MARGIN}>
@@ -89,33 +94,30 @@ export function WeightChart({ series }: { series: Series }) {
                 const point = active ? (payload?.[0]?.payload as Point | undefined) : undefined;
                 if (!point) return null;
                 return (
-                  <TooltipBox title={day(point.start)}>
-                    <p>{t("tooltip.weight", { value: kg(point.value) })}</p>
-                    {point.average != null ? <p>{t("tooltip.average", { value: kg(point.average) })}</p> : null}
+                  <TooltipBox title={day(point.date)}>
+                    <p>{t("tooltip.weight", { value: kg(point.weight) })}</p>
+                    <p>{t("tooltip.trend", { value: kg(point.trend) })}</p>
                   </TooltipBox>
                 );
               }}
             />
+            {drawn ? goalLine(goal) : null}
             <Line
-              dataKey="value"
+              dataKey="weight"
               stroke="none"
-              dot={{ r: 3, fill: "var(--muted)", stroke: "none" }}
-              activeDot={{ r: 5, fill: "var(--muted)", stroke: "var(--surface)", strokeWidth: 2 }}
-              connectNulls={false}
+              dot={{ r: 3, fill: WEIGH_IN_COLOR, stroke: "none" }}
+              activeDot={{ r: 5, fill: WEIGH_IN_COLOR, stroke: "var(--surface)", strokeWidth: 2 }}
               isAnimationActive={animate}
               animationDuration={CHART_ANIMATION_MS}
             />
-            {hasAverage ? (
-              <Line
-                dataKey="average"
-                stroke="var(--chart-1)"
-                strokeWidth={2}
-                dot={false}
-                connectNulls
-                isAnimationActive={animate}
-                animationDuration={CHART_ANIMATION_MS}
-              />
-            ) : null}
+            <Line
+              dataKey="trend"
+              stroke={TREND_COLOR}
+              strokeWidth={2}
+              dot={false}
+              isAnimationActive={animate}
+              animationDuration={CHART_ANIMATION_MS}
+            />
           </LineChart>
         </ResponsiveContainer>
       </ChartFrame>

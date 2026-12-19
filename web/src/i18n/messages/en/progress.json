@@ -65,19 +65,20 @@
   "weight": {
     "title": "Weight",
     "empty": "No weigh-ins in this period.",
-    "summary": "Weight: {count, plural, one {# weigh-in} other {# weigh-ins}}, from {first} kg to {last} kg.",
+    "summary": "Weight: {count, plural, one {# weigh-in} other {# weigh-ins}}, from {first} kg to {last} kg; trend weight {trend} kg.",
+    "kg": "{value} kg",
     "columns": {
       "day": "Day",
       "weight": "Weight (kg)",
-      "average": "7-day average (kg)"
+      "trend": "Trend weight (kg)"
     },
     "tooltip": {
       "weight": "Weigh-in {value} kg",
-      "average": "7-day average {value} kg"
+      "trend": "Trend weight {value} kg"
     },
     "legend": {
       "weighIns": "Weigh-ins",
-      "average": "7-day average"
+      "trend": "Trend weight"
     }
   },
   "kcal": {
@@ -172,7 +173,9 @@
     "beat": "Beat {value} kg",
     "best": "Best e1RM in the period",
     "kg": "kg",
-    "sets": "Sets in the period"
+    "sets": "Sets in the period",
+    "legend": "Records",
+    "kgValue": "{value} kg"
   },
   "prs": {
     "title": "{count, plural, =0 {Records} one {# record} other {# records}} in the period",
@@ -239,7 +242,8 @@
     "rate": "Per week",
     "kgPerWeek": "kg/wk",
     "bodyFat": "Body fat",
-    "soon": "Coming soon"
+    "bodyFatOn": "on {date}",
+    "bodyFatNone": "No measurement in this period"
   },
   "fresh": {
     "title": "Nothing here yet",
@@ -299,7 +303,7 @@
     "end": "End",
     "delete": "Delete",
     "deleteTitle": "Delete this goal?",
-    "deleteBody": "The goal is removed for good. Your weights, workouts and runs stay.",
+    "deleteBody": "The goal is deleted and cannot be brought back. Your weights, workouts and runs stay.",
     "toast": {
       "created": "Goal set",
       "saved": "Goal saved",
@@ -330,6 +334,78 @@
       "exerciseNotFound": "That exercise is not available. Pick another one.",
       "notFound": "This goal is not there any more. Reload the page.",
       "failed": "That did not work. Try again."
+    }
+  },
+  "goalLine": {
+    "goal": "Goal {target}",
+    "projection": "on this line about {date}",
+    "notDrawn": "outside the chart's values, not drawn"
+  },
+  "bodyComp": {
+    "title": "Body composition",
+    "fatTitle": "Body fat",
+    "fatLegend": "Body fat measurements",
+    "fatEmpty": "No body fat measurement in this period.",
+    "fatSummary": "Body fat: {count, plural, one {# measurement} other {# measurements}}, the last {last}%.",
+    "capped": "Only the newest {count} measurements are shown.",
+    "leanTitle": "Lean mass",
+    "measured": "Measured",
+    "derived": "From a body fat and a weight",
+    "leanSummary": "Lean mass: {count, plural, one {# value} other {# values}}, the last {last} kg.",
+    "pct": "{value}%",
+    "kg": "{value} kg",
+    "columns": {
+      "when": "When",
+      "fat": "Body fat (%)",
+      "lean": "Lean mass (kg)",
+      "how": "How"
+    }
+  },
+  "relative": {
+    "title": "Relative strength",
+    "basis": "Estimated 1RM per kg of trend weight: {trend} kg on {date}.",
+    "summary": "Estimated 1RM per kg of trend weight ({trend} kg): {lifts}.",
+    "item": "{ratio} × · e1RM {e1rm} kg",
+    "needsWeight": "Relative strength needs a weigh-in on or before the end of this period.",
+    "empty": "No lift with an estimated 1RM in this period.",
+    "columns": {
+      "lift": "Lift",
+      "ratio": "× trend weight · e1RM"
+    }
+  },
+  "weekly": {
+    "title": "Running and lifting per week",
+    "run": "Running",
+    "lift": "Lifting",
+    "week": "Week of {start}",
+    "km": "{value} km",
+    "kg": "{value} kg",
+    "runSummary": "Running: {total} km over {count, plural, one {# week} other {# weeks}}.",
+    "liftSummary": "Lifting: {total} kg over {count, plural, one {# week} other {# weeks}}.",
+    "runEmpty": "No running in this period.",
+    "liftEmpty": "No lifting in this period.",
+    "columns": {
+      "week": "Week",
+      "km": "km",
+      "kg": "kg"
+    }
+  },
+  "health": {
+    "title": "Steps and resting heart rate",
+    "steps": "Steps",
+    "stepsLegend": "Steps per day",
+    "stepsSummary": "Steps on {count, plural, one {# day} other {# days}}, {average} a day on average.",
+    "stepsValue": "{value} steps",
+    "hr": "Resting heart rate",
+    "hrLegend": "Resting heart rate measurements",
+    "hrSummary": "Resting heart rate: {count, plural, one {# measurement} other {# measurements}}, the last {last} bpm.",
+    "bpm": "{value} bpm",
+    "empty": "No steps or resting heart rate in this period.",
+    "columns": {
+      "day": "Day",
+      "steps": "Steps",
+      "when": "When",
+      "bpm": "bpm"
     }
   }
 }

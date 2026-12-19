@@ -9,7 +9,8 @@ import { Empty } from "@/components/ui/states";
 import { Block, BlockFailure } from "@/features/progress/components/block";
 import { EnduranceBlock } from "@/features/progress/components/endurance-block";
 import { GoalsBlock } from "@/features/progress/components/goals-block";
-import { BodyBlock, ConsistencyBlock, NutritionBlock } from "@/features/progress/components/habit-blocks";
+import { BodyComposition, HealthBlock, RelativeStrengthBlock, WeeklyBlock } from "@/features/progress/components/hub-blocks";
+import { BodyBlock, ConsistencyBlock, type LastBodyFat, NutritionBlock } from "@/features/progress/components/habit-blocks";
 import { KcalChart } from "@/features/progress/components/kcal-chart";
 import { LiftsBlock } from "@/features/progress/components/lifts-block";
 import { PeriodSwitcher } from "@/features/progress/components/period-switcher";
@@ -17,7 +18,8 @@ import { StrengthBlock } from "@/features/progress/components/strength-block";
 import { VolumeChart } from "@/features/progress/components/volume-chart";
 import { WeightChart } from "@/features/progress/components/weight-chart";
 import { YearHeatmap } from "@/features/progress/components/year-heatmap";
-import { formatWindow } from "@/features/progress/format";
+import { chartGoal } from "@/features/progress/body";
+import { formatWindow, localDay } from "@/features/progress/format";
 import { type ProgressData, isFresh } from "@/features/progress/load";
 import type { Period, ProgressSummary, Series } from "@/features/progress/types";
 import type { Loaded } from "@/lib/api";
@@ -30,6 +32,7 @@ export function ProgressView({ data }: { data: ProgressData }) {
   const period = query.period;
   const subtitle = summary.ok ? windowText(summary.data, locale, t("vs")) : null;
   const ok = (result: Loaded<Series>) => (result.ok ? result.data : null);
+  const goals = data.goals.ok ? data.goals.data : [];
 
   return (
     <div className="flex flex-col gap-4" data-testid="progress" data-period={period}>
@@ -50,6 +53,13 @@ export function ProgressView({ data }: { data: ProgressData }) {
               <VolumeChart distance={ok(data.distance)} tonnage={ok(data.tonnage)} />
             )}
           </Block>
+          <WeeklyBlock
+            run={data.runWeeks}
+            lift={data.liftWeeks}
+            runGoal={chartGoal(goals, "running_km")}
+            liftGoal={chartGoal(goals, "weekly_volume")}
+            period={period}
+          />
           {/* Two balanced columns on desktop, each card at its own height (no card stretched to
               its neighbour's); one column, in this order, on phones. */}
           <div data-testid="progress-blocks" className="flex flex-col gap-4 lg:block lg:columns-2 lg:gap-4 lg:[&>*]:mb-4 lg:[&>*]:break-inside-avoid">
@@ -59,11 +69,15 @@ export function ProgressView({ data }: { data: ProgressData }) {
             <SummaryBlock summary={summary} id="strength" title={t("strength.title")} period={period}>
               {(s) => <StrengthBlock strength={s.strength} period={period} />}
             </SummaryBlock>
+            <SummaryBlock summary={summary} id="relative-strength" title={t("relative.title")} period={period}>
+              {(s) => <RelativeStrengthBlock exercises={s.strength.by_exercise} trend={data.trend} goals={goals} period={period} />}
+            </SummaryBlock>
             <LiftsBlock
               allRecords={data.allPrs}
               periodRecords={data.prs}
               exercises={summary.ok ? summary.data.strength.by_exercise : []}
               query={query}
+              goals={goals}
             />
             <SummaryBlock summary={summary} id="consistency" title={t("consistency.title")} period={period}>
               {(s) => (
@@ -81,16 +95,29 @@ export function ProgressView({ data }: { data: ProgressData }) {
             </SummaryBlock>
             <SummaryBlock summary={summary} id="body" title={t("body.title")} period={period}>
               {(s) => (
-                <BodyBlock body={s.body} period={period}>
-                  {data.weight.ok ? <WeightChart series={data.weight.data} /> : <BlockFailure error={data.weight.error} />}
+                <BodyBlock body={s.body} bodyFat={lastBodyFat(data, s.timezone)} period={period}>
+                  {data.trend.ok ? <WeightChart trend={data.trend.data} goal={chartGoal(goals, "weight")} /> : <BlockFailure error={data.trend.error} />}
+                  <BodyComposition
+                    bodyFat={data.bodyFat}
+                    leanMass={data.trend.ok ? data.trend.data.lean_mass : []}
+                    goal={chartGoal(goals, "body_fat_pct")}
+                  />
                 </BodyBlock>
               )}
             </SummaryBlock>
+            <HealthBlock steps={data.steps} restingHr={data.restingHr} period={period} />
           </div>
         </>
       )}
     </div>
   );
+}
+
+/** The period's last body fat sample, by the local day of the user's zone. */
+function lastBodyFat(data: ProgressData, timeZone: string): LastBodyFat | null {
+  if (!data.bodyFat.ok) return null;
+  const last = data.bodyFat.data.items[data.bodyFat.data.items.length - 1];
+  return last ? { value: last.value, day: localDay(new Date(last.measured_at), timeZone) } : null;
 }
 
 function windowText(summary: ProgressSummary, locale: string, vs: string): string {
