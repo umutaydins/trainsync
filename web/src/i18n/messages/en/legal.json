@@ -15,11 +15,12 @@
         "items": {
           "account": "Your account: email address, display name, time zone, language, and a hash of your password (never the password itself).",
           "sessions": "Sign-in sessions: when each started and was last used and which browser it came from, so you can see and end them.",
-          "training": "Training data you enter: workouts, sets, programs, daily check-ins and personal records.",
-          "nutrition": "Food and body data you enter: your food log, nutrition profile (sex, birth year, height, everyday activity, targets) and body weight.",
+          "training": "Training data you enter: workouts, sets, programs and their earlier versions, daily check-ins and personal records, and the changes the weekly review proposes for your program and your targets, what became of each, and the note you write when you reject one.",
+          "nutrition": "Food and body data: your food log and nutrition profile (sex, birth year, height, everyday activity, targets), your body weight and the other body measurements you enter or connect, and your goals.",
+          "health": "If you send data from Apple Health with an iOS Shortcut: your weight, body fat, lean body mass, height and resting heart rate, each with the name of the device or app that measured it, and your steps and active energy as one total a day. Of your health token only a fingerprint is kept.",
           "strava": "If you connect Strava: your Strava activities and athlete id, and the Strava access tokens, which are stored encrypted.",
           "hevy": "If you connect Hevy: your Hevy workouts as Hevy sent them, your Hevy exercise templates and how they are linked to trainsync's exercises, your body weight, body fat and lean mass by date, and your Hevy API key, which is stored encrypted.",
-          "telegram": "If you link Telegram: the id of your chat with the trainsync bot, so it can message you.",
+          "telegram": "If you link Telegram: the id of your chat with the bot. What you write to the bot and what it sends you pass through Telegram, whose servers can read a bot's messages: your activities, workouts, training statistics and program with its suggested weights, your food log and its averages, a weight you send, your check-in answers, the weekly message with your trend weight and your goals, and the proposals for your program and for your calorie and protein targets with the estimate of what you burn.",
           "settings": "Your settings: coach tone, reminders, quiet hours and similar choices."
         }
       },
@@ -38,7 +39,7 @@
       },
       "services": {
         "title": "Other services",
-        "body": "Food lookups by name or barcode ask Open Food Facts (no personal data is sent). If plain-language questions in the bot are turned on, a question you ask and the training numbers needed to answer it, workouts imported from Strava or Hevy included, are sent to Anthropic's Claude API, an AI provider, to write the answer."
+        "body": "Food lookups by name or barcode ask Open Food Facts (no personal data is sent). If plain-language questions in the bot are turned on, a question you ask and the training numbers needed to answer it, workouts imported from Strava or Hevy included, are sent to Anthropic's Claude API, an AI provider, to write the answer. If drafts and explanations by an AI model are switched on for this server, and only when you ask: for a draft, the text you write and the plan of your active program (its goal, the weekdays, and each exercise with its muscle, equipment, sets, rep range and rest) go to Anthropic's Claude API; for an explanation of a proposal for your program, its reasons and numbers, a strength goal among them, with the exercises it names and the weights you lifted, where it has any. Your body weight, the names you gave and anything about your food are never sent; an explanation of your calorie and protein targets sends nothing. Anthropic keeps what it receives for up to 30 days, longer when it flags it under its usage policy."
       },
       "export": {
         "title": "Export and deletion",

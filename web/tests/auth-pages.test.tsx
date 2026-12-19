@@ -162,6 +162,49 @@ describe("legal pages", () => {
     for (const sentence of sentences) expect(text, sentence).toContain(sentence);
   });
 
+  it.each<["en" | "tr", string, string[]]>([
+    [
+      "en",
+      "December 19, 2026",
+      [
+        "the changes the weekly review proposes for your program and your targets, what became of each, and the note you write when you reject one.",
+        "programs and their earlier versions",
+        "your body weight and the other body measurements you enter or connect, and your goals.",
+        "If you send data from Apple Health with an iOS Shortcut: your weight, body fat, lean body mass, height and resting heart rate, each with the name of the device or app that measured it, and your steps and active energy as one total a day. Of your health token only a fingerprint is kept.",
+        "for a draft, the text you write and the plan of your active program (its goal, the weekdays, and each exercise with its muscle, equipment, sets, rep range and rest) go to Anthropic's Claude API",
+        "for an explanation of a proposal for your program, its reasons and numbers, a strength goal among them, with the exercises it names and the weights you lifted, where it has any.",
+        "Your body weight, the names you gave and anything about your food are never sent; an explanation of your calorie and protein targets sends nothing.",
+        "Anthropic keeps what it receives for up to 30 days, longer when it flags it under its usage policy.",
+        "If you link Telegram: the id of your chat with the bot. What you write to the bot and what it sends you pass through Telegram, whose servers can read a bot's messages:",
+        "the weekly message with your trend weight and your goals, and the proposals for your program and for your calorie and protein targets with the estimate of what you burn.",
+      ],
+    ],
+    [
+      "tr",
+      "19 Aralık 2026",
+      [
+        "haftalık değerlendirmenin programın ve hedeflerin için önerdiği değişiklikler, her birine ne olduğu ve birini reddederken yazdığın not.",
+        "programlar ve önceki sürümleri",
+        "kilon ve girdiğin ya da bağladığın diğer vücut ölçümlerin, ve hedeflerin.",
+        "Apple Health'ten bir iOS kestirmesiyle veri gönderirsen:",
+        "Sağlık anahtarından yalnızca bir parmak izi saklanır.",
+        "bir taslak için yazdığın metin ve aktif programının planı",
+        "Kilon, verdiğin adlar ve beslenmenle ilgili hiçbir şey gönderilmez; kalori ve protein hedeflerinin açıklaması hiçbir şey göndermez.",
+        "Anthropic aldığını 30 güne kadar, kullanım politikasına göre işaretlerse daha uzun süre saklar.",
+        "Telegram'ın sunucuları bir botun mesajlarını okuyabilir",
+        "programın ile kalori ve protein hedeflerin için öneriler, ne kadar yaktığının tahminiyle birlikte.",
+      ],
+    ],
+  ])("privacy in %s names the proposals, the health data and what goes to Anthropic and through Telegram (P9.21, item 9)", async (lang, updated, sentences) => {
+    locale.current = lang;
+    renderWithIntl(await PrivacyPage(), lang);
+    const text = document.body.textContent ?? "";
+    expect(text).toContain(updated);
+    for (const sentence of sentences) expect(text, sentence).toContain(sentence);
+    // The old sentence on Telegram ("so it can message you") is gone: it named the chat's id alone.
+    expect(text).not.toMatch(/so it can message you|böylece bot sana yazabilir/);
+  });
+
   it.each<[string, () => Promise<ReactElement>]>([
     ["privacy", () => PrivacyPage()],
     ["terms", () => TermsPage()],
