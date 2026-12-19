@@ -119,5 +119,61 @@
     "failed": "Could not load your proposals.",
     "open": "Open",
     "past": "Past proposals"
+  },
+  "llm": {
+    "draftTitle": "Ask an AI model for changes",
+    "draftNotice": "What you write here goes to Anthropic, an AI provider, with the plan of your active program. Write nothing about your health, such as an illness, an injury, a pregnancy or a medicine: the app does not recognise all such words and would send them. Nothing changes until you approve.",
+    "draftLabel": "What would you like changed in your program?",
+    "draftCount": "{count} of {max} characters",
+    "draftSend": "Ask for a draft",
+    "draftWaiting": "Waiting for the AI model. It can take half a minute.",
+    "draftNone": "Nothing of it could be used. Nothing was stored.",
+    "leftOutTitle": "Left out of the draft",
+    "leftOutAt": "{exercise}, day {day}: {why}",
+    "leftOut": {
+      "unreadable": "A change that is none of the four kinds (sets, reps, rest, exercise).",
+      "unknown_place": "A day or exercise your program does not have.",
+      "planned_twice": "The day plans this exercise twice.",
+      "changed_already": "The draft changes this place already.",
+      "draft_full": "The draft changes 8 places already.",
+      "no_change": "Your program has that value already.",
+      "sets_out_of_range": "Not 1 to 5 sets.",
+      "weekly_sets_above": "The muscle would have more than 24 planned sets a week.",
+      "weekly_sets_below": "The muscle would have fewer than 6 planned sets a week.",
+      "weekly_rise": "More than 2 sets a week above what was planned for the muscle seven days ago.",
+      "held_back": "More sets while the weekly review holds them back.",
+      "reps_out_of_range": "A rep range the app does not plan here.",
+      "no_recent_session": "A higher range without a session here in the last 28 days to take the new weight from.",
+      "rest_out_of_range": "Not 60 to 180 seconds in steps of 15.",
+      "exercise_not_offered": "Not an exercise the app offers for this place."
+    },
+    "draftErrors": {
+      "mentions_pain": "Your wish was not sent: it speaks of pain or an illness. No training through it: rest, and see a doctor if it is sharp, in your chest, makes you dizzy or does not go away. You can still change your program yourself under Programs.",
+      "mentions_distress": "Your wish was not sent. It sounds heavy. If this keeps coming back or you do not feel safe, talk to someone you trust or a professional today (emergency: {emergency}).",
+      "mentions_distressNoNumber": "Your wish was not sent. It sounds heavy. If this keeps coming back or you do not feel safe, talk to someone you trust or a professional today.",
+      "noProgram": "You have no active program, so there is nothing to draft.",
+      "proposal_pending": "A proposal for your program waits. Approve or reject it first.",
+      "program_changed": "Your program changed while the AI was answering. Nothing was stored; ask again.",
+      "llm_daily_limit": "Today's AI drafts and explanations are used up. The count starts again tomorrow.",
+      "llm_timeout": "The AI model did not answer in time. Nothing was stored.",
+      "llm_unavailable": "The AI provider gave no answer. Nothing was stored; try again later.",
+      "llm_no_answer": "The AI model gave no answer that could be used. Nothing was stored.",
+      "llm_disabled": "Drafts by an AI model are off on this server.",
+      "failed": "That did not work. Try again."
+    },
+    "explainNotice": "Explain sends the reasons and the numbers of this proposal to Anthropic, an AI provider, with the exercises it names and the loads you lifted, where there are any. Your scale readings and your goal for the scale are not sent.",
+    "explain": "Explain (AI)",
+    "explainTargets": "Explain",
+    "explainTargetsNotice": "This explanation is a fixed text from the numbers above; nothing is sent.",
+    "explainAsked": "Asking for an explanation. It can take half a minute.",
+    "byModel": "Written by an AI model from the numbers of the proposal above. What counts are the app's own reasons there.",
+    "byRules": "A fixed text from the numbers of this proposal.",
+    "explainErrors": {
+      "llm_daily_limit": "No explanation: today's AI drafts and explanations are used up. The count starts again tomorrow.",
+      "llm_timeout": "No explanation: the AI model did not answer in time. Explain asks again.",
+      "llm_unavailable": "No explanation: the AI provider gave no answer. Try again later.",
+      "llm_no_answer": "No explanation: the AI model gave no text that can be shown. Explain asks again.",
+      "llm_disabled": "Explanations are off on this server."
+    }
   }
 }

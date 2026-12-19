@@ -12,6 +12,7 @@ import { mergeTargets, restartTargets, profileValues, type Targets } from "@/fea
 import type { Profile, ProfileIn, Tdee } from "@/features/nutrition/types";
 import { ProfileStep } from "@/features/onboarding/components/profile-step";
 import { proposalsApi } from "@/features/proposals/api";
+import { settingsApi } from "@/features/settings/api";
 import { Inbox } from "@/features/proposals/components/inbox";
 import { weeklyLossKg } from "@/features/proposals/components/target-parts";
 import type { Proposal, ProposalPage } from "@/features/proposals/types";
@@ -385,6 +386,7 @@ describe("the pages read what the targets need", () => {
     vi.spyOn(nutritionApi, "favorites").mockResolvedValue({ items: [OATS, CHICKEN] } as never);
     vi.spyOn(nutritionApi, "profile").mockResolvedValue(profile());
     vi.spyOn(nutritionApi, "tdee").mockResolvedValue(tdee());
+    vi.spyOn(settingsApi, "settings").mockRejectedValue(new ApiError(502, "down"));
   });
 
   it("/nutrition shows the estimate and says when a proposal of targets waits", async () => {

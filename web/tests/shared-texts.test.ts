@@ -145,6 +145,14 @@ const SAME: readonly (readonly [string, string])[] = [
   ["TARGET_LOG_GAPS", "nutrition.targets.logGaps"],
   ["TARGET_LAG", "nutrition.targets.lag"],
   ["TARGET_STAYS", "nutrition.targets.stays"],
+  // the language model's layer (P9.21, part 9)
+  ["EXPLAIN_NOTICE", "proposals.llm.explainNotice"],
+  ["EXPLAIN_ASKED", "proposals.llm.explainAsked"],
+  ["EXPLAIN_LIMIT", "proposals.llm.explainErrors.llm_daily_limit"],
+  ["EXPLAIN_TIMEOUT", "proposals.llm.explainErrors.llm_timeout"],
+  ["EXPLAIN_UNAVAILABLE", "proposals.llm.explainErrors.llm_unavailable"],
+  ["EXPLAIN_NO_ANSWER", "proposals.llm.explainErrors.llm_no_answer"],
+  ["EXPLAIN_OFF", "proposals.llm.explainErrors.llm_disabled"],
   // a goal's name (P9.8, part 3)
   ["GOAL_SCALE", "progress.goals.name.weight"],
   ["GOAL_FAT_SHARE", "progress.goals.name.body_fat_pct"],
@@ -168,6 +176,21 @@ describe("the web says what the bot says (neutral.py)", () => {
 
   it.each(SAME.flatMap(([key, path]) => (["en", "tr"] as const).map((locale) => [locale, key, path] as const)))("%s %s = %s", (locale, key, path) => {
     expect(web(locale, path, fieldsOf(key))).toBe(bot(locale, key));
+  });
+
+  it.each(["en", "tr"] as const)("the layer's texts that the web puts together from the bot's (%s)", (locale) => {
+    const llm = (path: string, fields: string[] = []) => web(locale, `proposals.llm.${path}`, fields);
+    // The button without its emoji; who wrote an explanation, above its text.
+    expect(`💬 ${llm("explain")}`).toBe(bot(locale, "PROPOSAL_BTN_EXPLAIN"));
+    expect(`${llm("byModel")}\n\n«text»`).toBe(bot(locale, "EXPLAIN_TEXT"));
+    // A draft's daily limit is the explanation's, without "No explanation:".
+    const limit = bot(locale, "EXPLAIN_LIMIT").replace(/^[^:]+: /, "");
+    expect(llm("draftErrors.llm_daily_limit")).toBe(limit.charAt(0).toLocaleUpperCase(locale) + limit.slice(1));
+    // The calm texts keep the bot's sentences on pain and on distress.
+    const pain = bot(locale, "SAFETY_PAIN").split(/(?<=\.) /).slice(1).join(" ");
+    expect(llm("draftErrors.mentions_pain")).toContain(pain);
+    const distress = bot(locale, "SAFETY_DISTRESS").split(/(?<=\.) /).at(-1)!.replace("«emergency»", "{emergency}");
+    expect(llm("draftErrors.mentions_distress", ["emergency"]).replace("«emergency»", "{emergency}")).toContain(distress);
   });
 
   it.each(["en", "tr"] as const)("a goal's line as the bot writes it, without its emoji (%s)", (locale) => {

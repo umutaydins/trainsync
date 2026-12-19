@@ -12,6 +12,7 @@ import { useProposalError } from "@/features/proposals/errors";
 import { approveBody, choices } from "@/features/proposals/selection";
 import { NOTE_MAX, PROPOSALS, isOpen, type Proposal, type ProposedChange } from "@/features/proposals/types";
 import { useProposalWords } from "@/features/proposals/components/proposal-words";
+import { Explain, LeftOutList, type LeftOutChange } from "@/features/proposals/components/llm-parts";
 import { TargetNotes, WayBack } from "@/features/proposals/components/target-parts";
 import type { Profile } from "@/features/nutrition/types";
 import { post } from "@/lib/mutate";
@@ -28,6 +29,8 @@ const TONE = { pending: "accent", approved: "ok", applied: "ok", rejected: "neut
 export function ProposalCard({
   proposal,
   profile = null,
+  llm = false,
+  leftOut = [],
   onDecided,
   onReload,
   onProfile = () => undefined,
@@ -35,6 +38,10 @@ export function ProposalCard({
   proposal: Proposal;
   /** The nutrition profile as last read: a target proposal's way back shows only while it holds what the approval wrote. */
   profile?: Profile | null;
+  /** The language model's layer is on (`llm_enabled`): "Explain" under the proposal. */
+  llm?: boolean;
+  /** What the rules took out of the draft that made this proposal, right after the draft. */
+  leftOut?: readonly LeftOutChange[];
   onDecided: (proposal: Proposal) => void;
   onReload: (notice: string) => void;
   onProfile?: (profile: Profile | null) => void;
@@ -167,6 +174,7 @@ export function ProposalCard({
       </div>
 
       {proposal.kind === "nutrition" ? <TargetNotes proposal={proposal} /> : null}
+      <LeftOutList items={leftOut} />
       <WayBack proposal={proposal} profile={profile} onProfile={onProfile} />
       {proposal.note ? <p className="text-sm text-muted">{t("note", { note: proposal.note })}</p> : null}
       {decided && proposal.kind === "program" && proposal.applied_version != null && proposal.program_id != null ? (
@@ -194,6 +202,7 @@ export function ProposalCard({
           </Button>
         </div>
       ) : null}
+      {llm ? <Explain proposal={proposal} /> : null}
       {error && !rejecting ? (
         <p role="alert" className="rounded-control bg-bad-soft px-3 py-2 text-sm font-medium text-bad">
           {error}

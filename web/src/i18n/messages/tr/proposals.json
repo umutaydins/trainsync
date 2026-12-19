@@ -119,5 +119,61 @@
     "failed": "Önerilerin yüklenemedi.",
     "open": "Aç",
     "past": "Geçmiş öneriler"
+  },
+  "llm": {
+    "draftTitle": "Bir yapay zekâ modelinden değişiklik iste",
+    "draftNotice": "Buraya yazdığın, aktif programının planıyla birlikte bir yapay zekâ sağlayıcısı olan Anthropic'e gider. Sağlığınla ilgili hiçbir şey yazma; örneğin bir hastalık, bir sakatlık, bir hamilelik ya da bir ilaç: uygulama bu tür kelimelerin hepsini tanımaz ve onları da gönderir. Sen onaylayana kadar hiçbir şey değişmez.",
+    "draftLabel": "Programında neyin değişmesini istersin?",
+    "draftCount": "{count} / {max} karakter",
+    "draftSend": "Taslak iste",
+    "draftWaiting": "Yapay zekâ modeli bekleniyor. Yarım dakika sürebilir.",
+    "draftNone": "Hiçbiri kullanılamadı. Hiçbir şey kaydedilmedi.",
+    "leftOutTitle": "Taslaktan çıkarılanlar",
+    "leftOutAt": "{exercise}, {day}. gün: {why}",
+    "leftOut": {
+      "unreadable": "Dört türden (set, tekrar, dinlenme, egzersiz) hiçbiri olmayan bir değişiklik.",
+      "unknown_place": "Programında olmayan bir gün ya da egzersiz.",
+      "planned_twice": "Gün bu egzersizi iki kez planlıyor.",
+      "changed_already": "Taslak bu yeri zaten değiştiriyor.",
+      "draft_full": "Taslak zaten 8 yeri değiştiriyor.",
+      "no_change": "Programında bu değer zaten var.",
+      "sets_out_of_range": "1 ile 5 set arasında değil.",
+      "weekly_sets_above": "Kas haftada 24'ten fazla planlı sete çıkardı.",
+      "weekly_sets_below": "Kas haftada 6'dan az planlı sete inerdi.",
+      "weekly_rise": "Kas için yedi gün önce planlanandan haftada 2 setten fazla.",
+      "held_back": "Haftalık değerlendirme set eklemeyi beklettiği halde daha fazla set.",
+      "reps_out_of_range": "Uygulamanın burada planlamadığı bir tekrar aralığı.",
+      "no_recent_session": "Son 28 günde burada yeni ağırlığın alınacağı bir antrenman olmadan daha yüksek bir aralık.",
+      "rest_out_of_range": "15'lik adımlarla 60 ile 180 saniye arasında değil.",
+      "exercise_not_offered": "Uygulamanın bu yer için sunduğu bir egzersiz değil."
+    },
+    "draftErrors": {
+      "mentions_pain": "İsteğin gönderilmedi: ağrıdan ya da hastalıktan söz ediyor. Bununla antrenman yok: dinlen; ağrı keskinse, göğsündeyse, başın dönüyorsa ya da geçmiyorsa doktora görün. Programını yine de Programlar'da kendin değiştirebilirsin.",
+      "mentions_distress": "İsteğin gönderilmedi. Ağır bir şey gibi duruyor. Bu tekrar ediyorsa ya da kendini güvende hissetmiyorsan bugün güvendiğin biriyle ya da bir uzmanla konuş (acil durumda {emergency}).",
+      "mentions_distressNoNumber": "İsteğin gönderilmedi. Ağır bir şey gibi duruyor. Bu tekrar ediyorsa ya da kendini güvende hissetmiyorsan bugün güvendiğin biriyle ya da bir uzmanla konuş.",
+      "noProgram": "Aktif bir programın yok, bu yüzden taslak hazırlanamaz.",
+      "proposal_pending": "Programın için bekleyen bir öneri var. Önce onu onayla ya da reddet.",
+      "program_changed": "Yapay zekâ cevap verirken programın değişti. Hiçbir şey kaydedilmedi; yeniden iste.",
+      "llm_daily_limit": "Bugünkü yapay zekâ taslakları ve açıklamaları bitti. Sayım yarın yeniden başlar.",
+      "llm_timeout": "Yapay zekâ modeli zamanında cevap vermedi. Hiçbir şey kaydedilmedi.",
+      "llm_unavailable": "Yapay zekâ sağlayıcısı cevap vermedi. Hiçbir şey kaydedilmedi; daha sonra dene.",
+      "llm_no_answer": "Yapay zekâ modeli kullanılabilecek bir cevap vermedi. Hiçbir şey kaydedilmedi.",
+      "llm_disabled": "Bu sunucuda yapay zekâ taslakları kapalı.",
+      "failed": "Bu olmadı. Yeniden dene."
+    },
+    "explainNotice": "Açıkla'ya dokunursan bu önerinin gerekçeleri ve sayıları, varsa adı geçen egzersizler ve kaldırdığın yükler de dahil, bir yapay zekâ sağlayıcısı olan Anthropic'e gönderilir. Tartı ölçümlerin ve tartı hedefin gönderilmez.",
+    "explain": "Açıkla (yapay zekâ)",
+    "explainTargets": "Açıkla",
+    "explainTargetsNotice": "Bu açıklama yukarıdaki sayılardan yazılmış sabit bir metindir; hiçbir şey gönderilmez.",
+    "explainAsked": "Açıklama isteniyor. Yarım dakika sürebilir.",
+    "byModel": "Bunu, yukarıdaki önerinin sayılarından bir yapay zekâ modeli yazdı. Geçerli olan, oradaki uygulamanın kendi gerekçeleridir.",
+    "byRules": "Bu önerinin sayılarından yazılmış sabit bir metin.",
+    "explainErrors": {
+      "llm_daily_limit": "Açıklama yok: bugünkü yapay zekâ taslakları ve açıklamaları bitti. Sayım yarın yeniden başlar.",
+      "llm_timeout": "Açıklama yok: yapay zekâ modeli zamanında cevap vermedi. Açıkla yeniden sorar.",
+      "llm_unavailable": "Açıklama yok: yapay zekâ sağlayıcısı cevap vermedi. Daha sonra dene.",
+      "llm_no_answer": "Açıklama yok: yapay zekâ modeli gösterilebilecek bir metin vermedi. Açıkla yeniden sorar.",
+      "llm_disabled": "Bu sunucuda açıklamalar kapalı."
+    }
   }
 }

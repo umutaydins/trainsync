@@ -6,6 +6,7 @@ import ProposalsPage from "@/app/(app)/proposals/page";
 import { ToastProvider } from "@/components/ui/toast";
 import { nutritionApi } from "@/features/nutrition/api";
 import { proposalsApi } from "@/features/proposals/api";
+import { settingsApi } from "@/features/settings/api";
 import { Inbox } from "@/features/proposals/components/inbox";
 import { ReviewCard } from "@/features/proposals/components/review-card";
 import { proposalErrorKey } from "@/features/proposals/errors";
@@ -111,6 +112,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: true, media: query, addEventListener: () => undefined, removeEventListener: () => undefined }));
   vi.spyOn(nutritionApi, "profile").mockRejectedValue(new ApiError(404, "profile not set"));
+  vi.spyOn(settingsApi, "settings").mockRejectedValue(new ApiError(502, "down"));
 });
 
 describe("proposals inbox: what a card says (spec item 4, the bot's words)", () => {
