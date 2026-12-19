@@ -212,9 +212,9 @@ function VersionItem({
           </Button>
         )}
         {current ? null : (
-          <Button variant="secondary" disabled={busy} onClick={onRevert} aria-label={t("revertLabel", { version: version.version })}>
+          <Button variant="secondary" disabled={busy} onClick={onRevert}>
             <RotateCcw aria-hidden />
-            {t("revert")}
+            {t("revertLabel", { version: version.version })}
           </Button>
         )}
       </div>

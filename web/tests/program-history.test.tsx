@@ -169,13 +169,12 @@ describe("the version history", () => {
     expect(within(item(2)).getByTestId("version-reason")).toHaveTextContent("Why: changes you asked for");
     expect(item(1)).toHaveTextContent("Created");
     expect(within(item(1)).queryByRole("button", { name: "Show changes" })).toBeNull();
-    // Every version but the current one can be brought back.
+    // Every version but the current one can be brought back. The button's name is its visible text
+    // (axe's label-content-name-mismatch: a label that differs from the text hides it from voice control).
     expect(within(item(4)).queryByRole("button", { name: /Go back/ })).toBeNull();
-    expect(screen.getAllByRole("button", { name: /Go back to version/ }).map((b) => b.getAttribute("aria-label"))).toEqual([
-      "Go back to version 3",
-      "Go back to version 2",
-      "Go back to version 1",
-    ]);
+    const back = screen.getAllByRole("button", { name: /Go back to version/ });
+    expect(back.map((b) => b.textContent)).toEqual(["Go back to version 3", "Go back to version 2", "Go back to version 1"]);
+    expect(back.map((b) => b.getAttribute("aria-label"))).toEqual([null, null, null]);
   });
 
   it("in Turkish, the rules as words too", () => {

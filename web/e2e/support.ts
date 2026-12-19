@@ -30,6 +30,7 @@ export const APP_PAGES = [
   "/training/progress",
   "/nutrition",
   "/progress",
+  "/progress/goals",
   "/activities",
   "/sync",
   "/me",
@@ -240,4 +241,38 @@ export function toast(page: Page, text: string | RegExp): Locator {
 export async function expectNotFound(page: Page): Promise<void> {
   await expect(page.getByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Back to Today" })).toBeVisible();
+}
+
+/**
+ * P9.8: weigh-ins and a body fat, a program with two versions, for a fresh made-up user through
+ * the public API (the e2e's own setup, ADR 0035: nothing of another spec's).
+ */
+export async function seedHub(request: APIRequestContext, user: User): Promise<{ programId: number; programName: string }> {
+  const weights = [82.4, 82.1, 81.9, 82.0, 81.6, 81.4, 81.2];
+  for (const [i, kg] of weights.entries()) {
+    const at = new Date(Date.now() - (weights.length - i) * 2 * DAY_MS).toISOString();
+    await apiPut(request, "/v1/body/measurements", { kind: "weight", value: kg, measured_at: at }, user.token);
+  }
+  await apiPut(request, "/v1/body/measurements", { kind: "body_fat_pct", value: 18.6, measured_at: new Date(Date.now() - DAY_MS).toISOString() }, user.token);
+  const { items } = await apiGet<{ items: { id: number; slug: string }[] }>(request, "/v1/training/exercises", {}, user.token);
+  const id = (slug: string) => {
+    const exercise = items.find((e) => e.slug === slug);
+    if (!exercise) throw new Error(`the exercise library has no ${slug}`);
+    return exercise.id;
+  };
+  const planned = (slug: string, sets: number) => ({ exercise_id: id(slug), sets, rep_min: 8, rep_max: 12, rest_seconds: 90, progression: "double", start_weight_kg: null });
+  const programName = "Hub Upper/Lower";
+  const body = (sets: number) => ({
+    name: programName,
+    goal: "hypertrophy",
+    weeks: 8,
+    days: [
+      { name: "Upper", exercises: [planned("bench-press", sets)] },
+      { name: "Lower", exercises: [planned("back-squat", 3)] },
+    ],
+  });
+  const created = await apiPost<{ id: number }>(request, "/v1/training/programs", body(3), user.token);
+  // Version 2: one more set of bench presses.
+  await apiPut(request, `/v1/training/programs/${created.id}`, body(4), user.token);
+  return { programId: created.id, programName };
 }

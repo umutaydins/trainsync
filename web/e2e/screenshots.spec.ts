@@ -15,10 +15,12 @@ import {
   PUBLIC_PAGES,
   THEMES,
   apiGet,
+  apiPost,
   apiSession,
   createUser,
   gotoReady,
   login,
+  seedHub,
   seedWorkout,
   setTheme,
 } from "./support";
@@ -127,4 +129,22 @@ test("Hevy screens for a user connected to fake-hevy", async ({ page, request })
 
   const removed = await request.delete(`${API_URL}/v1/me/hevy`, { headers: auth });
   expect(removed.status()).toBe(202);
+});
+
+/**
+ * P9.8: the progress hub for a made-up user: weigh-ins, a body fat, two workouts of back squats, a
+ * weight goal, and a program with three versions (the third back to the first). `/progress` over
+ * the last three months, so that every weigh-in of the last two weeks is in it on any day of a month.
+ */
+test("progress hub screens", async ({ page, request }) => {
+  const user = await createUser(request, "hub-screens");
+  const { programId } = await seedHub(request, user);
+  await seedWorkout(request, user.token, { daysAgo: 9, kg: 80, reps: 8 });
+  await seedWorkout(request, user.token, { daysAgo: 2, kg: 82.5, reps: 8 });
+  await apiPost(request, "/v1/goals", { kind: "weight", target: 79 }, user.token);
+  await apiPost(request, `/v1/training/programs/${programId}/revert`, { version: 1 }, user.token);
+  await login(page, user);
+  await shoot(page, "/progress?period=3m", "hub-progress");
+  await shoot(page, "/progress/goals", "hub-goals");
+  await shoot(page, `/training/programs/${programId}/history`, "hub-history");
 });
