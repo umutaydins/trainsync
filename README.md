@@ -293,7 +293,7 @@ the browser to `/login`.
 | `DASHBOARD_SESSION_SECRET` | required | Encrypts the session cookie that carries the API session token (AES-256-GCM); at least 32 characters |
 | `DASHBOARD_COOKIE_SECURE` | `true` in production | Cookie `Secure` flag; set `false` only for plain-HTTP setups other than localhost |
 | `OWNER_CONTACT_EMAIL` | `owner@example.com` (a placeholder) | Contact address on `/privacy` and `/terms` |
-| `UPSTREAM_TIMEOUT_MS` | `8000` | Timeout of the server-side calls to the API (`web/src/lib/upstream.ts`) |
+| `UPSTREAM_TIMEOUT_MS` | `8000` | Timeout of the server-side calls to the API (`web/src/lib/upstream.ts`); a draft or an explanation of the language model waits 30 s, or this value if it is longer |
 
 On the API side, `OAUTH_RETURN_TO_ALLOWLIST` must list `<WEB_PUBLIC_URL>/sync`,
 `<WEB_PUBLIC_URL>/onboarding` and `<WEB_PUBLIC_URL>/me/connections`, else "Connect with Strava"

@@ -15,6 +15,12 @@ import {
 } from "@/lib/upstream";
 
 export const dynamic = "force-dynamic";
+/**
+ * The longest a call through the BFF may run on Vercel, in seconds: a draft or an explanation of the
+ * language model waits up to `LLM_TIMEOUT_MS` (30 s) for the API. A self-hosted Next.js ignores it;
+ * the Vercel project's own maximum must allow it (`docs/deploy-vercel.md`).
+ */
+export const maxDuration = 60;
 
 const NO_STORE = { "Cache-Control": "no-store" };
 

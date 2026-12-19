@@ -1,10 +1,17 @@
 // @vitest-environment node
 import { NextRequest, type NextResponse } from "next/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
-import { DELETE, GET, PATCH, POST, PUT } from "@/app/api/ts/[...path]/route";
+import { DELETE, GET, PATCH, POST, PUT, maxDuration } from "@/app/api/ts/[...path]/route";
 import { CSRF_COOKIE } from "@/lib/csrf-cookie";
-import { BACKEND_UNREACHABLE, DEMO_READ_ONLY, MAX_BODY_BYTES, allowedMethods } from "@/lib/upstream";
+import {
+  BACKEND_UNREACHABLE,
+  DEFAULT_TIMEOUT_MS,
+  DEMO_READ_ONLY,
+  LLM_TIMEOUT_MS,
+  MAX_BODY_BYTES,
+  allowedMethods,
+} from "@/lib/upstream";
 import { TEST_TOKEN, jsonResponse, sessionCookie, stubServerEnv } from "./support/env";
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -609,5 +616,166 @@ describe("BFF allowlist: body and goals (P9.8)", () => {
       expect(response.status, `${method} ${path}`).toBe(403);
     }
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("BFF allowlist: proposals and Apple Health (P9.21)", () => {
+  beforeEach(() => {
+    stubServerEnv();
+    fetchMock.mockReset();
+    fetchMock.mockImplementation(async () => jsonResponse({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  // [method, path, expected status]: 200 forwarded, 404 unknown path, 405 known path, wrong method.
+  const TABLE: [HandlerMethod, string, number][] = [
+    ["GET", "v1/proposals?status=pending", 200],
+    ["GET", "v1/proposals?before=12&limit=20", 200],
+    ["POST", "v1/proposals/draft", 200],
+    ["POST", "v1/proposals/7/approve", 200],
+    ["POST", "v1/proposals/7/reject", 200],
+    ["POST", "v1/proposals/7/explanation", 200],
+    ["GET", "v1/me/apple-health", 200],
+    ["POST", "v1/me/apple-health/token", 200],
+    ["DELETE", "v1/me/apple-health/token", 200],
+    // Only what a screen uses: no proposal is written or deleted, and its own read is not used.
+    ["POST", "v1/proposals", 405],
+    ["DELETE", "v1/proposals", 405],
+    ["GET", "v1/proposals/draft", 405],
+    ["PUT", "v1/proposals/draft", 405],
+    ["GET", "v1/proposals/7/approve", 405],
+    ["PUT", "v1/proposals/7/reject", 405],
+    ["DELETE", "v1/proposals/7/explanation", 405],
+    ["PATCH", "v1/me/apple-health", 405],
+    ["POST", "v1/me/apple-health", 405],
+    ["DELETE", "v1/me/apple-health", 405],
+    ["GET", "v1/me/apple-health/token", 405],
+    ["PUT", "v1/me/apple-health/token", 405],
+    ["GET", "v1/proposals/7", 404],
+    ["DELETE", "v1/proposals/7", 404],
+    ["POST", "v1/proposals/abc/approve", 404],
+    ["POST", "v1/proposals/7/apply", 404],
+    ["POST", "v1/proposals/7/approve/x", 404],
+    ["POST", `v1/proposals/${"1".repeat(21)}/approve`, 404],
+    ["POST", "v1/proposals/draftx", 404],
+    ["GET", "v1/me/apple-healthx", 404],
+    ["POST", "v1/me/apple-health/token/x", 404],
+    ["POST", "v1/health/ingest", 404],
+    ["GET", "v1/health/ingest", 404],
+  ];
+
+  it.each(TABLE)("%s %s → %i", async (method, path, status) => {
+    const body = method === "POST" || method === "PUT" || method === "PATCH" ? "{}" : undefined;
+    const response = await call(method, path, { body });
+    expect(response.status).toBe(status);
+    expect(fetchMock).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+    if (status === 200) {
+      const [url, init] = fetchMock.mock.calls[0] ?? [];
+      expect(String(url)).toBe(`http://api.test:8000/${path}`);
+      expect(init?.method).toBe(method);
+    }
+  });
+
+  it("allows exactly the listed methods on each proposal and Apple Health path", () => {
+    expect(allowedMethods("/v1/proposals")).toEqual(["GET"]);
+    expect(allowedMethods("/v1/proposals/draft")).toEqual(["POST"]);
+    expect(allowedMethods("/v1/proposals/7/approve")).toEqual(["POST"]);
+    expect(allowedMethods("/v1/proposals/7/reject")).toEqual(["POST"]);
+    expect(allowedMethods("/v1/proposals/7/explanation")).toEqual(["POST"]);
+    expect(allowedMethods("/v1/me/apple-health")).toEqual(["GET"]);
+    expect(allowedMethods("/v1/me/apple-health/token")).toEqual(["POST", "DELETE"]);
+  });
+
+  it("needs the CSRF token for every proposal and token write", async () => {
+    for (const [method, path] of [
+      ["POST", "v1/proposals/draft"],
+      ["POST", "v1/proposals/7/approve"],
+      ["POST", "v1/proposals/7/reject"],
+      ["POST", "v1/proposals/7/explanation"],
+      ["POST", "v1/me/apple-health/token"],
+      ["DELETE", "v1/me/apple-health/token"],
+    ] as const) {
+      const response = await call(method, path, { body: "{}", headerToken: null });
+      expect(response.status, `${method} ${path}`).toBe(403);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("answers the health token with no-store and logs nothing of it", async () => {
+    const token = { url: "http://localhost:8000/v1/health/ingest", authorization: "Bearer test-health-value-not-real-000000000000000" };
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map((name) =>
+      vi.spyOn(console, name).mockImplementation(() => undefined),
+    );
+    try {
+      fetchMock.mockResolvedValueOnce(jsonResponse(token, 201));
+      // `mutate` sends a POST without a body with its JSON content type.
+      const response = await call("POST", "v1/me/apple-health/token", { headers: { "content-type": "application/json" } });
+      expect(response.status).toBe(201);
+      expect(fetchMock.mock.calls[0]?.[1]?.body).toBeNull();
+      expect(await response.json()).toEqual(token);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      for (const spy of spies) {
+        expect(JSON.stringify(spy.mock.calls)).not.toContain(token.authorization);
+      }
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+});
+
+describe("BFF: the longer timeout of the language model's two paths (P9.21, Fixed 6)", () => {
+  let timeout: MockInstance<typeof AbortSignal.timeout>;
+
+  beforeEach(() => {
+    stubServerEnv();
+    fetchMock.mockReset();
+    fetchMock.mockImplementation(async () => jsonResponse({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    timeout = vi.spyOn(AbortSignal, "timeout");
+    return () => timeout.mockRestore();
+  });
+
+  async function budget(method: HandlerMethod, path: string): Promise<number | undefined> {
+    timeout.mockClear();
+    const body = method === "GET" ? undefined : "{}";
+    const response = await call(method, path, { body });
+    expect(response.status, `${method} ${path}`).toBe(200);
+    expect(timeout).toHaveBeenCalledTimes(1);
+    return timeout.mock.calls[0]?.[0];
+  }
+
+  const LONG: [HandlerMethod, string][] = [
+    ["POST", "v1/proposals/draft"],
+    ["POST", "v1/proposals/7/explanation"],
+  ];
+  const GENERAL: [HandlerMethod, string][] = [
+    ["GET", "v1/proposals?status=pending"],
+    ["POST", "v1/proposals/7/approve"],
+    ["POST", "v1/proposals/7/reject"],
+    ["GET", "v1/me/apple-health"],
+    ["POST", "v1/me/apple-health/token"],
+    ["PUT", "v1/nutrition/profile"],
+    ["GET", "v1/activities"],
+  ];
+
+  it("waits 30 s for a draft and an explanation, 8 s for every other call", async () => {
+    expect(LLM_TIMEOUT_MS).toBe(30_000);
+    expect(DEFAULT_TIMEOUT_MS).toBe(8_000);
+    for (const [method, path] of LONG) expect(await budget(method, path), path).toBe(30_000);
+    for (const [method, path] of GENERAL) expect(await budget(method, path), path).toBe(8_000);
+  });
+
+  it("takes the larger of the two when UPSTREAM_TIMEOUT_MS is set", async () => {
+    stubServerEnv({ UPSTREAM_TIMEOUT_MS: "12000" });
+    for (const [method, path] of LONG) expect(await budget(method, path), path).toBe(30_000);
+    for (const [method, path] of GENERAL) expect(await budget(method, path), path).toBe(12_000);
+    stubServerEnv({ UPSTREAM_TIMEOUT_MS: "40000" });
+    for (const [method, path] of LONG) expect(await budget(method, path), path).toBe(40_000);
+    for (const [method, path] of GENERAL) expect(await budget(method, path), path).toBe(40_000);
+  });
+
+  it("lets the route run 60 s on Vercel, above the 30 s it waits", () => {
+    expect(maxDuration).toBe(60);
+    expect(maxDuration * 1000).toBeGreaterThan(LLM_TIMEOUT_MS);
   });
 });
