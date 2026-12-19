@@ -75,6 +75,11 @@ How the lead reads it, item by item, with what exists today. Each reading can be
 Order from 2026-12-19: P9.8; the nutrition tasks of item 4, once the owner has answered where they go;
 P9.3; P9.20; P9.10 and the checkpoint.
 
+At P9.8's Gate 1 (2026-12-19) the lead split it in two, on its plan's advice (`docs/log/P9.8-brief.md`, A1): P9.8 keeps
+the charts, the goals and the program versions; P9.21 takes the proposals inbox, the targets, the Apple Health page,
+the switch for minor changes and the privacy page. The order becomes: P9.8; P9.21; the nutrition tasks; P9.3; P9.20;
+P9.10.
+
 ## Acceptance criteria
 - Shortcut payload sent twice stores each sample once (test); `export.zip` of 100k records
   imports in bounded memory (test with generated fixture).
