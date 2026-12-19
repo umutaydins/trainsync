@@ -37,10 +37,24 @@ const BLOCKLIST = [
   // body and weight shaming
   "fat loss", "obese", "obesity", "overweight", "underweight", "skinny", "chubby", "flabby", "bulky",
   "ugly", "beach body", "bikini", "slim down", "get rid of", "problem area", "love handles", "fatty",
-  "ideal weight", "low weight",
+  "ideal weight", "low weight", "too few",
 ];
 
-const PATTERN = new RegExp(`\\b(${BLOCKLIST.map((w) => w.replace(/ /g, "\\s+")).join("|")})\\b`, "i");
+/**
+ * The English words of `tests/unit/modules/nutrition/test_neutral_texts.py` (verdict, body with the
+ * coach's `BODY_SHAMING`, command) that it matches from a word's start, as this list matches them:
+ * "fail" refuses "failing" too. Its words with an end (`good\b`, `too few\b`, `should\b`) are in
+ * the list above, matched as whole words like every word there. Its `fat\b` is not taken over:
+ * the web's own texts use it for the nutrient and the measurement ("Avg fat", "Body fat").
+ */
+const FROM_START = [
+  "cheat", "junk", "guilt", "fail", "excess", "deserve",
+  "overweight", "underweight", "slim", "ideal weight", "low weight",
+  "fatty", "fatso", "obese", "chubby", "skinny", "ugly", "belly", "lard",
+];
+
+const spaced = (words: string[]) => words.map((w) => w.replace(/ /g, "\\s+")).join("|");
+const PATTERN = new RegExp(`\\b(?:${spaced(FROM_START)}|(?:${spaced(BLOCKLIST)})\\b)`, "i");
 
 /** Everything readable: text, plus labels, placeholders, titles and alt texts. */
 function visibleStrings(container: HTMLElement): string[] {
@@ -119,8 +133,19 @@ describe("neutral nutrition copy", () => {
  * the message files themselves so that a text no test renders is checked too: the English list
  * above, and Turkish verdicts, body words and commands.
  */
-const TURKISH = ["iyi", "kötü", "kaçamak", "suçlu", "günah", "başarısız", "aşırı", "zayıf", "fazla kilo", "ideal kilo", "yasak", "şişman", "obez", "olmalı", "gerekir"];
-const TR_PATTERN = new RegExp(`(^|[^\\p{L}])(${TURKISH.join("|")})($|[^\\p{L}])`, "u");
+/**
+ * Every Turkish word of `test_neutral_texts.py` (verdict, body with `BODY_SHAMING`, command) and the
+ * web's own two commands, each matched from a word's start as that test matches them: a suffix
+ * carries the judgement ("Zayıfsın", "İdeal kilonda"). One exception: "iyileş…" (recovery) is not
+ * "iyi". Its `yag(?:li|lar\w*|lan\w*)\b` stays as narrow here: "Yağ oranı" and "Yağsız" are neutral.
+ */
+const TURKISH = [
+  "iyi(?!leş)", "kötü", "kaçamak", "suçlu", "günah", "başarısız", "aşırı",
+  "zayıf", "fazla kilo", "ideal kilo",
+  "şişko", "şişman", "obez", "kilolu", "göbe[kğ]", "yağ(?:lı(?!\\p{L})|lar|lan)", "çirkin", "hantal", "domuz",
+  "yasak", "olmalı", "gerekir",
+];
+const TR_PATTERN = new RegExp(`(^|[^\\p{L}])(${TURKISH.join("|")})`, "u");
 
 /**
  * The `i` flag does not fold the Turkish capital `İ` to `i`, also with `u`, so each text is
@@ -159,6 +184,36 @@ describe("neutral words in the body, weight and goal messages (P9.8)", () => {
     // A word inside another is no match: "iyileşme" is not "iyi".
     expect(hasTurkishWord("iyileşme")).toBe(false);
     expect(hasTurkishWord("İyileşme")).toBe(false);
+    // QA round 2, findings 4 and 5: the API's words, an English word with an ending, a Turkish one
+    // with a suffix; the nutrient's "yağ" stays out.
+    expect(PATTERN.test("Too few weigh-ins in this period.")).toBe(true);
+    expect(PATTERN.test("You look slim in this period.")).toBe(true);
+    expect(PATTERN.test("Do not fail this period.")).toBe(true);
+    expect(PATTERN.test("You are failing")).toBe(true);
+    expect(hasTurkishWord("İdeal kilonda göreli kuvvet")).toBe(true);
+    expect(hasTurkishWord("Henüz aktif bir hedef yok. Zayıfsın.")).toBe(true);
+    expect(hasTurkishWord("Bugün kötüsün")).toBe(true);
+    expect(hasTurkishWord("Başarısızsın")).toBe(true);
+    expect(hasTurkishWord("Yağ oranı ve yağsız kütle")).toBe(false);
+  });
+
+  // Every word of `test_neutral_texts.py`'s verdict, body and command lists, one case each, with an
+  // ending where that test matches from a word's start; English `fat` is left out (see `FROM_START`).
+  it.each([
+    "good", "bad", "a cheat meal", "junk", "guilt", "failing", "in excess", "too much", "too many",
+    "too little", "too few", "deserved", "overweight", "underweight", "slimmer", "ideal weights",
+    "low weights", "fatty", "fatso", "obese", "chubby", "skinny", "ugly", "belly", "lardy", "should",
+    "allowed", "forbidden",
+  ])("the English list refuses %s", (text) => {
+    expect(PATTERN.test(text)).toBe(true);
+  });
+
+  it.each([
+    "iyi", "kötü", "kaçamak", "suçlu", "günah", "başarısız", "aşırı", "zayıf", "fazla kilo", "ideal kilo",
+    "şişko", "şişman", "obezite", "kilolu", "göbeğin", "yağlı", "yağlarını", "yağlanma", "çirkin", "hantal",
+    "domuz", "yasak",
+  ])("the Turkish list refuses %s", (text) => {
+    expect(hasTurkishWord(text)).toBe(true);
   });
 });
 
