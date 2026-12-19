@@ -8,6 +8,8 @@ import { StatCard } from "@/features/progress/components/stat-card";
 import { formatNumber } from "@/features/progress/format";
 import type { ExerciseStats, Period, PeriodQuery, PersonalRecord, Records } from "@/features/progress/types";
 import { BETTER, progressHref } from "@/features/progress/types";
+import { chartGoal } from "@/features/progress/body";
+import type { GoalCard } from "@/features/progress/goals";
 import type { Loaded } from "@/lib/api";
 
 const KG_DIGITS = 1;
@@ -31,11 +33,14 @@ export function LiftsBlock({
   periodRecords,
   exercises,
   query,
+  goals = [],
 }: {
   allRecords: Loaded<Records>;
   periodRecords: Loaded<Records>;
   exercises: readonly ExerciseStats[];
   query: PeriodQuery;
+  /** The active goals: the lift's e1RM goal is drawn on its chart. */
+  goals?: readonly GoalCard[];
 }) {
   const t = useTranslations("progress.e1rm");
   const records = allRecords.ok ? allRecords.data.records : [];
@@ -51,7 +56,7 @@ export function LiftsBlock({
         <BlockEmpty>{t("none")}</BlockEmpty>
       ) : (
         <>
-          <E1rmChart lifts={lifts} lift={lift} records={records} query={query} />
+          <E1rmChart lifts={lifts} lift={lift} records={records} query={query} goal={chartGoal(goals, "e1rm", lift.id)} />
           {best ? (
             <StatGrid className="grid grid-cols-2 gap-2">
               <StatCard

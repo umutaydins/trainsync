@@ -228,7 +228,7 @@ token that opens one route, beside the three ways of `CurrentUser`. No job and n
 ```mermaid
 flowchart TB
     iphone(["iPhone<br/>the user's iOS Shortcut"])
-    caller(["The user, signed in<br/>(curl until P9.8)"])
+    caller(["The user, signed in<br/>(curl until P9.21)"])
 
     subgraph api["API process (FastAPI)"]
         ingest["modules/apple_health<br/>POST /v1/health/ingest<br/>reads the lines"]

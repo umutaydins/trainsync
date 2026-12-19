@@ -12,6 +12,7 @@ import {
   CHART_HEIGHT,
   ChartEmpty,
   ChartFrame,
+  ChartLegend,
   GRID,
   MARGIN,
   TICK,
@@ -19,8 +20,12 @@ import {
   X_TICK_GAP,
   Y_AXIS_WIDTH,
   Y_TICKS,
+  goalDrawn,
+  goalLine,
   useChartAnimation,
+  useGoalLegend,
 } from "@/features/progress/components/chart-kit";
+import type { ChartGoal } from "@/features/progress/body";
 import { formatNumber } from "@/features/progress/format";
 import type { PeriodQuery, PersonalRecord } from "@/features/progress/types";
 import { progressHref } from "@/features/progress/types";
@@ -49,14 +54,18 @@ export function E1rmChart({
   lift,
   records,
   query,
+  goal = null,
 }: {
   lifts: readonly Lift[];
   lift: Lift;
   /** Every PR of every lift, newest first (`/v1/stats/prs?period=all`). */
   records: readonly PersonalRecord[];
   query: PeriodQuery;
+  /** The lift's active e1RM goal, drawn as a dashed line. */
+  goal?: ChartGoal | null;
 }) {
   const t = useTranslations("progress.e1rm");
+  const goalLegend = useGoalLegend();
   const locale = useLocale();
   const router = useRouter();
   const animate = useChartAnimation();
@@ -68,6 +77,7 @@ export function E1rmChart({
   const format = useFormatter();
   const date = (time: number, year: "numeric" | "2-digit" = "numeric") => format.dateTime(time, { day: "numeric", month: "short", year });
   const best = points[points.length - 1];
+  const drawn = goalDrawn(goal, points.map((p) => p.e1rm), DOMAIN_PAD_KG);
 
   return (
     <div className="flex flex-col gap-3">
@@ -91,6 +101,15 @@ export function E1rmChart({
         // One dot is no trend: say what it is in a line instead of drawing a near-empty chart.
         <BlockEmpty testId="e1rm-single">{t("single", { lift: lift.name, value: kg(best.e1rm), date: date(best.time) })}</BlockEmpty>
       ) : (
+        <>
+        {goal ? (
+          <ChartLegend
+            items={[
+              { mark: "line", label: t("legend"), color: "var(--chart-1)" },
+              goalLegend(goal, t("kgValue", { value: kg(goal.target) }), drawn),
+            ]}
+          />
+        ) : null}
         <ChartFrame
           testId="e1rm-chart"
           summary={t("summary", { lift: lift.name, count: points.length, best: kg(best.e1rm), date: date(best.time) })}
@@ -144,9 +163,11 @@ export function E1rmChart({
                 isAnimationActive={animate}
                 animationDuration={CHART_ANIMATION_MS}
               />
+              {drawn ? goalLine(goal) : null}
             </LineChart>
           </ResponsiveContainer>
         </ChartFrame>
+        </>
       )}
     </div>
   );

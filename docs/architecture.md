@@ -184,8 +184,8 @@ user's session token (ADR 0011, ADR 0034).
 
 | Folder | Holds |
 |---|---|
-| `app/` | routes only, each page a thin composition of a feature. Signed-in group `(app)/` (shell layout with sidebar and tab bar, `error.tsx`, `not-found.tsx`, a `template.tsx` for the CSS page entrance): `(today)/` → `/`, `training/` (start, `programs`, `workout/[id]`, `history`, `history/[id]`, `progress` (lifts), `checkins`), `nutrition`, `progress`, `me/` (hub, `profile`, `security`, `coach`, `connections` with `connections/hevy/exercises`, `data`), `activities`, `activities/[id]`, `sync`, `onboarding`, `admin`. Public: `login`, `register`, `invite/[code]`, `forgot-password`, `reset-password` (`?token=` and `[token]`), `privacy`, `terms`, `offline`. Route handlers: `api/auth/{login,logout,register,registration,reset}`, `api/account` (+ `export`), `api/strava/connect`, `api/ts/[...path]` (the BFF), `api/health`, `api/backend-status`, `sw.js` (the service worker), `manifest.ts` |
-| `features/<domain>/` | components, loaders, API calls, hooks and types per domain: `activities`, `admin`, `auth`, `checkins`, `legal`, `nutrition`, `onboarding`, `progress`, `settings`, `shell` (sidebar, tab bar, nav, theme switch, link pending bar, service-worker registration, load-failed and last-synced states), `sync`, `today`, `training`, `hevy` (the connection card with the routine push and the webhook block, the exercise links list, the "Hevy" badge and the skipped sets, the error codes' messages; P9.18) |
+| `app/` | routes only, each page a thin composition of a feature. Signed-in group `(app)/` (shell layout with sidebar and tab bar, `error.tsx`, `not-found.tsx`, a `template.tsx` for the CSS page entrance): `(today)/` → `/`, `training/` (start, `programs` with `programs/[id]/history`, `workout/[id]`, `history`, `history/[id]`, `progress` (lifts), `checkins`), `nutrition`, `progress` with `progress/goals`, `me/` (hub, `profile`, `security`, `coach`, `connections` with `connections/hevy/exercises`, `data`), `activities`, `activities/[id]`, `sync`, `onboarding`, `admin`. Public: `login`, `register`, `invite/[code]`, `forgot-password`, `reset-password` (`?token=` and `[token]`), `privacy`, `terms`, `offline`. Route handlers: `api/auth/{login,logout,register,registration,reset}`, `api/account` (+ `export`), `api/strava/connect`, `api/ts/[...path]` (the BFF), `api/health`, `api/backend-status`, `sw.js` (the service worker), `manifest.ts` |
+| `features/<domain>/` | components, loaders, API calls, hooks and types per domain: `activities`, `admin`, `auth`, `checkins`, `legal`, `nutrition`, `onboarding`, `progress` (the period's statistics and charts, the body charts from `/v1/body`, the goals with their bars and their page; P9.8), `settings`, `shell` (sidebar, tab bar, nav, theme switch, link pending bar, service-worker registration, load-failed and last-synced states), `sync`, `today`, `training` (with a program's version history and its changes in words, P9.8), `hevy` (the connection card with the routine push and the webhook block, the exercise links list, the "Hevy" badge and the skipped sets, the error codes' messages; P9.18) |
 | `components/ui/` | shadcn-style primitives on Radix and vaul, copied into the repo, variants with `class-variance-authority`: `button`, `card`, `input`, `field`, `switch`, `segmented`, `tabs`, `dialog`, `sheet` (vaul drawer on phones, dialog on desktop), `confirm-sheet`, `dropdown-menu`, `badge`, `skeleton`, `stat`, `count-up`, `change` (▲▼), `progress-ring`, `toast`, `page-header`, `states` (empty / error) |
 | `i18n/` | `config.ts` (locales `en` / `tr`, the `lang` / `tz` cookie names, `Accept-Language` negotiation), `request.ts` (next-intl request config), `messages/{en,tr}/<namespace>.json` with the namespaces `common`, `nav`, `auth`, `onboarding`, `legal`, `settings`, `admin`, `progress`, `today`, `training`, `workout`, `checkins`, `nutrition`, `activities`, `sync`, `hevy` |
 | `styles/` | `tokens.css` (colour for dark and light, radius, spacing, type scale, shadows, motion durations as CSS variables, mapped into Tailwind v4 with `@theme inline`), `globals.css` |
@@ -236,7 +236,9 @@ bundle secret scan) and `make web-e2e` (Playwright against the compose stack: ac
 onboarding, Strava and Today/Progress against the API, training and food, progress periods,
 settings, tenant isolation and Admin visibility, Hevy against `fake-hevy` (connect, the first
 import, read-only Hevy workouts, a re-link that changes the statistics, disconnect; `make web-e2e`
-turns Hevy on for its stack), axe and no sideways scroll on every page in both themes). Lighthouse
+turns Hevy on for its stack), the progress hub (P9.8: the weight chart with its trend, a goal set on the
+goals page reached from `/progress`, a program's history reached from `/training/programs` with its changes
+and a revert), axe and no sideways scroll on every page in both themes). Lighthouse
 (mobile) on Today, Workout, Food and Progress: 91–98 performance, 100 accessibility (P8.17, a manual
 run recorded in ADR 0039).
 
@@ -977,7 +979,7 @@ it. The code is `modules/apple_health`, the writes are `modules/body`'s; diagram
    `DELETE /v1/me/apple-health/token` removes it (`204`, also when none was set). `GET
    /v1/me/apple-health` answers `url`, `token_set`, `token_created_at`, `last_request_at` and
    `last_data_at`, never the token. Lines `health_token_created` (`replaced`) and `health_token_removed`
-   (`removed`). No screen makes a token yet (P9.8); the guide does it with `curl`.
+   (`removed`). No screen makes a token yet (P9.21); the guide does it with `curl`.
 2. Credential: `POST /v1/health/ingest` looks the SHA-256 of its bearer value up, for an account that is
    not marked deleted. No, a malformed, an unknown, a replaced and a removed token, a session token and an
    API key get one answer, `401` with `WWW-Authenticate: Bearer`, before the body is read
@@ -1031,7 +1033,7 @@ it. The code is `modules/apple_health`, the writes are `modules/body`'s; diagram
 
 Left open: what an iPhone really writes, shows and does, owner checks 55 to 67 in `docs/operations.md`; a
 total that was too high stays (ADR 0049); which of a typed and a measured weight counts, the owner's
-question, to be answered before the deploy; the privacy page and the screens (P9.8, items 1, 5 and 9); the
+question, to be answered before the deploy; the privacy page and the token's page (P9.21, items 9 and 5); the
 import of the export file, which is to read its names by `kinds.py` and write under a source of its own,
 `apple_health_export` (P9.3).
 
@@ -1233,9 +1235,13 @@ RPE 1–10 in 0.5 steps) and JSON numbers in responses.
     workouts' `program_version_id`; the purge removes them with the user (ADR 0037). Migration
     0026 is reversible: its downgrade drops the versions and the workouts' links to them, and
     every other row stays.
-  - **Not built yet.** No screen shows the versions, a diff or a revert: the web's program
-    timeline and diff view come with P9.8. In the chat a user approves a weekly proposal since P9.9,
-    which writes a version (flow 7g). Since P9.18 the web's
+  - **On the web** (P9.8). `/training/programs/<id>/history`, linked from each program's row, lists
+    the versions newest first (`/versions`, a page at a time, older ones by `before`): who made each
+    one (`change_source`), its reason (an engine version's rule ids each as words, an unknown id as it
+    is), the restored version, and on request its changes against the version before
+    (`/diff?from=n-1&to=n`), in the bot's words. "Go back to version N" reverts after a confirmation,
+    without a reason, and reads the list again. In the chat a user approves a weekly proposal since
+    P9.9, which writes a version (flow 7g). Since P9.18 the web's
     program editor keeps each day's weekday and start time when it saves (A11 of
     `docs/log/P9.4-brief.md`; ADR 0043, "Consequences", names the fault), so a save no longer
     writes `day_rescheduled` entries for days whose schedule the user left alone.
@@ -1383,7 +1389,7 @@ The bot stays an API client (read and write, its service key acting as the linke
   program); consistency (active days, training streak in ISO weeks, check-in streak in days,
   check-in rate); nutrition (average kcal vs target, macros, days over the sugar limit, logged
   days); body (the daily weights of flow 7f: first / last / change, 7-day moving average, rate
-  per week; `body_fat_pct` null, P9.8 decides what it shows).
+  per week; `body_fat_pct` stays null: the web takes body fat from `/v1/body/measurements`, P9.8).
 - **Series, heatmap, PRs**: `GET /v1/stats/series?metric=&period=&bucket=day|week|month&sport=`
   gives one zero-filled point per bucket (weight: the mean, null without entries; kcal with the
   target); the default bucket is day up to 31 days, week up to 183, month beyond.
@@ -1449,7 +1455,7 @@ The bot stays an API client (read and write, its service key acting as the linke
   with `STATS_DIGEST_ENABLED=false`, or with the user's `stats_digest_enabled=false`; the two also
   switch off the messages for proposals (flow 7g, "In the chat").
 - The trend weight and the goals go through Telegram, whose servers can read a bot's messages. The
-  privacy page does not say so yet (P9.8).
+  privacy page does not say so yet (P9.21).
 
 ### 7f. Body measurements, trend weight and goals (Phase 9, P9.1, ADR 0042)
 - **Measurements** (`/v1/body`, signed in, per user, `modules/body`): `PUT /measurements` stores
@@ -1484,7 +1490,7 @@ The bot stays an API client (read and write, its service key acting as the linke
   no source rank: Hevy's samples stand at 12:00 local time, as the day entries do, so a Hevy body
   fat pairs with whichever weight of that noon has the lower id, Hevy's or a day entry's, and a
   Hevy lean mass is listed beside another source's (left so by P9.16, A6 of
-  `docs/log/P9.16-brief.md`; carried to P9.8).
+  `docs/log/P9.16-brief.md`; the web's chart draws the two as two dots and lists both, P9.8).
 - **Goals** (`/v1/goals`, signed in, per user, `modules/stats`): `POST` (`201`; an `e1rm` goal
   names a built-in exercise or one of the caller's, otherwise `400`; a second active goal of a
   kind, or of an exercise for `e1rm`, is `409`, decided by the partial unique indexes, so two
@@ -1518,11 +1524,18 @@ The bot stays an API client (read and write, its service key acting as the linke
   write invalidates the statistics cache (flow 7e); the totals are not, since no statistic reads them.
 - **In the chat** (P9.9): `/progress` and Monday's digest show the trend weight and the active goals
   (flow 7e, "The week's message"). No command sets or changes a goal.
-- **Not built yet**: no screen shows `/v1/body` or `/v1/goals` (the web's progress hub is P9.8). The web
-  reads its weights through `/v1/training/body-metrics`, the nutrition answers and the statistics, as
-  before, and `/weight` in the chat writes through the first; a Hevy weight shows there on a day
-  without another weight, and one from Apple Health as the rank by source has it (Data model, "Body and
-  goals"). No screen shows steps or active energy, or makes a health token (P9.8). Hevy's measurements
+- **On the web** (P9.8): `/progress` reads, for the period's window, `/v1/body/trend` (the day's weights
+  as dots, the trend weight as a line, the lean masses), `/v1/body/measurements` (body fat and resting
+  heart rate, every page up to 5,000 samples) and `/v1/body/daily-totals` (steps), and the active goals
+  with their progress, each with its bar and as a dashed line on its chart (named in the legend and
+  not drawn where the target lies far outside the drawn values); `/progress/goals` makes,
+  changes, ends and deletes goals. A goal of a lift, of volume or of running whose target lies below its
+  start has no bar and is never shown as reached, as in the bot (P9.9).
+- **Not built yet**: the web's other weights still come through `/v1/training/body-metrics`, the
+  nutrition answers and the statistics, and `/weight` in the chat writes through the first; a Hevy
+  weight shows there on a day without another weight, and one from Apple Health as the rank by source
+  has it (Data model, "Body and goals"). No screen shows active energy or makes a health token (P9.21),
+  and no screen writes through `/v1/body`. Hevy's measurements
   arrive since P9.16 (flow 1f), Apple Health's since P9.2 (flow 1h); its export file comes with P9.3, and
   measurements and goals in the demo seed with P9.10.
 
@@ -1676,7 +1689,7 @@ also serve the drafts a user asks a language model for (flow 7i).
      of few sessions can be two weeks of illness.
   4. *The buttons*: one that approves the whole proposal and one that rejects it, while it is pending; a
      part of it can be approved only through the API. A third is a link to `/proposals` of the web, only
-     where `DASHBOARD_PUBLIC_URL` begins with `https://`; that page comes with P9.8. A fourth asks for an
+     where `DASHBOARD_PUBLIC_URL` begins with `https://`; that page comes with P9.21. A fourth asks for an
      explanation: only under a program's proposal that is pending, and only while
      `PROPOSALS_LLM_ENABLED` is on for the worker, which has the switch without the key. Where it stands,
      the message ends with what goes to Anthropic, the reasons and the numbers, with the exercises the
@@ -1708,7 +1721,7 @@ also serve the drafts a user asks a language model for (flow 7i).
      cost one more request, until the user's daily limit ends it, which the owner does not have. A flood
      limit on a reply is no stop (flow 7c).
 - **Not built yet**: no screen shows a proposal of either kind (the web's inbox with its diff view and
-  the switch for `auto_apply_minor` are P9.8), and the demo seeds none and its worker runs no review
+  the switch for `auto_apply_minor` are P9.21), and the demo seeds none and its worker runs no review
   (P9.10).
 
 ### 7h. Expenditure estimate and calorie targets (Phase 9, P9.6, ADR 0046)
@@ -1801,7 +1814,7 @@ part, also not in the explanation of such a proposal, which is a fixed text (flo
   so before its buttons (P9.9): that a target stays as it is when its user stops or ends the goal, that
   the estimate needs about four weeks to follow a change, and who talks to a doctor or a dietitian first
   (`target.stays`, `target.lag`, `target.health.*` in `coach/packs/neutral.py`, the same in every tone).
-  The web shows the same texts with P9.8.
+  The web shows the same texts with P9.21.
 - **What a proposal holds** (`changes.py`): `kcal_target_changed` and `protein_target_changed`, each
   with `before` (null: no target was set) and `after`, and each with a reason of its own,
   `energy_target` or `protein_target`, whose numbers give the target again: the goal, the weights, the
@@ -1840,7 +1853,7 @@ part, also not in the explanation of such a proposal, which is a fixed text (flo
   caller's rows alone.
 - **In the chat** (P9.9): a proposal of targets comes as a message of its own with its buttons, as flow 7g
   has it.
-- **Not built yet**: no screen shows the estimate or a proposal of targets (P9.8), and no bot command the
+- **Not built yet**: no screen shows the estimate or a proposal of targets (P9.21), and no bot command the
   estimate. An approved target shows where a typed one does: the Food page, the profile, the statistics,
   `/kcal`, `/stats`, `/progress` and the digests.
 
@@ -1860,7 +1873,7 @@ and 42.
   order in which nothing is held while the model answers and no refusal costs a call:
   1. The words of the wish. One in which the word lists of `coach/guardrails.py` find distress or pain
      is not sent: `422 mentions_distress` or `mentions_pain`, for which a client has a calm text
-     (P9.8).
+     (P9.21).
   2. One session reads and is closed: what a weekly review reads (flow 7g, point 2), as of the user's
      local day (`read_for_draft`). Its past goes up to that day, so a draft on a Monday knows the set
      that Sunday's deload took. No active program: `404 no active program`. A proposal that waits for
@@ -1966,8 +1979,8 @@ and 42.
   receives it keeps for up to 30 days, longer when it flags it (ADR 0047).
 - **In the chat** a button under a program's proposal asks for its explanation (P9.9; flow 7g, "In the
   chat", point 6). Nothing in the chat asks for a draft.
-- **Not built yet**: no screen asks for a draft or shows an explanation (the web's are P9.8), and the
-  privacy page does not say yet what is sent (P9.8). The feature stays off until it does
+- **Not built yet**: no screen asks for a draft or shows an explanation (the web's are P9.21), and the
+  privacy page does not say yet what is sent (P9.21). The feature stays off until it does
   (`docs/operations.md`, "Drafts and explanations by a language model").
 
 ### 8. Operations

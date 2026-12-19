@@ -47,6 +47,9 @@ describe("BFF /api/ts/[...path]", () => {
     "v1/stats/weekly",
     "v1/stats/summary",
     "v1/sync/status",
+    "v1/body/trend",
+    "v1/goals",
+    "v1/goals/10000000123/progress",
   ])("allows %s", async (path) => {
     fetchMock.mockResolvedValue(jsonResponse({}));
     expect((await call(path)).status).toBe(200);

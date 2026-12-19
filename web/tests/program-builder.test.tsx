@@ -112,6 +112,12 @@ describe("program builder", () => {
     await waitFor(() => expect(within(screen.getByTestId("program-list")).getByText("Active")).toBeInTheDocument());
   });
 
+  it("links each program to its version history (P9.8)", () => {
+    render(<ProgramBuilder initial={[SAVED, { ...SAVED, id: 4, name: "Full body" }]} exercises={[BENCH, CURL]} />);
+    expect(screen.getByRole("link", { name: "Version history of Upper/Lower hypertrophy" })).toHaveAttribute("href", "/training/programs/3/history");
+    expect(screen.getByRole("link", { name: "Version history of Full body" })).toHaveAttribute("href", "/training/programs/4/history");
+  });
+
   it("sends a saved program's schedule back unchanged when it is edited and saved", async () => {
     const saved = program({ id: 3, name: "Upper/Lower hypertrophy", active: false });
     saved.days = [

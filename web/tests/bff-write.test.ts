@@ -539,3 +539,75 @@ describe("BFF allowlist: Hevy (P9.18, spec item 6)", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
   });
 });
+
+describe("BFF allowlist: body and goals (P9.8)", () => {
+  beforeEach(() => {
+    stubServerEnv();
+    fetchMock.mockReset();
+    fetchMock.mockImplementation(async () => jsonResponse({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  // [method, path, expected status]: 200 forwarded, 404 unknown path, 405 known path, wrong method.
+  const TABLE: [HandlerMethod, string, number][] = [
+    ["GET", "v1/body/trend?from=2026-11-01&to=2026-11-30", 200],
+    ["GET", "v1/body/daily-totals?kind=steps", 200],
+    ["GET", "v1/body/measurements?kind=body_fat_pct&cursor=abc", 200],
+    ["GET", "v1/goals?active=true", 200],
+    ["POST", "v1/goals", 200],
+    ["PATCH", "v1/goals/7", 200],
+    ["DELETE", "v1/goals/7", 200],
+    ["GET", "v1/goals/7/progress", 200],
+    // No screen writes a measurement, and the goal's own read is not used.
+    ["PUT", "v1/body/measurements", 405],
+    ["POST", "v1/body/measurements", 405],
+    ["DELETE", "v1/body/trend", 405],
+    ["GET", "v1/goals/7", 405],
+    ["PUT", "v1/goals/7", 405],
+    ["POST", "v1/goals/7", 405],
+    ["PATCH", "v1/goals", 405],
+    ["DELETE", "v1/goals", 405],
+    ["POST", "v1/goals/7/progress", 405],
+    ["DELETE", "v1/body/measurements/7", 404],
+    ["GET", "v1/body", 404],
+    ["GET", "v1/body/metrics", 404],
+    ["GET", "v1/body/trendx", 404],
+    ["GET", "v1/goals/abc", 404],
+    ["GET", "v1/goals/7/progress/x", 404],
+    ["GET", `v1/goals/${"1".repeat(21)}/progress`, 404],
+    ["POST", "v1/health/ingest", 404],
+  ];
+
+  it.each(TABLE)("%s %s → %i", async (method, path, status) => {
+    const body = method === "POST" || method === "PUT" || method === "PATCH" ? "{}" : undefined;
+    const response = await call(method, path, { body });
+    expect(response.status).toBe(status);
+    expect(fetchMock).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+    if (status === 200) {
+      const [url, init] = fetchMock.mock.calls[0] ?? [];
+      expect(String(url)).toBe(`http://api.test:8000/${path}`);
+      expect(init?.method).toBe(method);
+    }
+  });
+
+  it("allows exactly the listed methods on each body and goal path", () => {
+    expect(allowedMethods("/v1/body/trend")).toEqual(["GET"]);
+    expect(allowedMethods("/v1/body/daily-totals")).toEqual(["GET"]);
+    expect(allowedMethods("/v1/body/measurements")).toEqual(["GET"]);
+    expect(allowedMethods("/v1/goals")).toEqual(["GET", "POST"]);
+    expect(allowedMethods("/v1/goals/7")).toEqual(["PATCH", "DELETE"]);
+    expect(allowedMethods("/v1/goals/7/progress")).toEqual(["GET"]);
+  });
+
+  it("needs the CSRF token for every goal write", async () => {
+    for (const [method, path] of [
+      ["POST", "v1/goals"],
+      ["PATCH", "v1/goals/7"],
+      ["DELETE", "v1/goals/7"],
+    ] as const) {
+      const response = await call(method, path, { body: "{}", headerToken: null });
+      expect(response.status, `${method} ${path}`).toBe(403);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});

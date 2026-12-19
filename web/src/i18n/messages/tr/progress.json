@@ -44,10 +44,21 @@
   "weight": {
     "title": "Kilo",
     "empty": "Bu dönemde tartı kaydı yok.",
-    "summary": "Kilo: {count} tartım, {first} kg’dan {last} kg’a.",
-    "columns": { "day": "Gün", "weight": "Kilo (kg)", "average": "7 günlük ortalama (kg)" },
-    "tooltip": { "weight": "Tartım {value} kg", "average": "7 günlük ortalama {value} kg" },
-    "legend": { "weighIns": "Tartımlar", "average": "7 günlük ortalama" }
+    "summary": "Kilo: {count} tartım, {first} kg’dan {last} kg’a; eğilim kilosu {trend} kg.",
+    "kg": "{value} kg",
+    "columns": {
+      "day": "Gün",
+      "weight": "Kilo (kg)",
+      "trend": "Eğilim kilosu (kg)"
+    },
+    "tooltip": {
+      "weight": "Tartım {value} kg",
+      "trend": "Eğilim kilosu {value} kg"
+    },
+    "legend": {
+      "weighIns": "Tartımlar",
+      "trend": "Eğilim kilosu"
+    }
   },
   "kcal": {
     "title": "Günlük enerji",
@@ -124,7 +135,9 @@
     "beat": "{value} kg geçildi",
     "best": "Dönemin en iyi e1RM’i",
     "kg": "kg",
-    "sets": "Dönemdeki set"
+    "sets": "Dönemdeki set",
+    "legend": "Rekorlar",
+    "kgValue": "{value} kg"
   },
   "prs": {
     "title": "Bu dönemde {count, plural, =0 {rekor yok} other {# rekor}}",
@@ -191,7 +204,8 @@
     "rate": "Haftalık",
     "kgPerWeek": "kg/hf",
     "bodyFat": "Yağ oranı",
-    "soon": "Yakında"
+    "bodyFatOn": "{date} tarihinde",
+    "bodyFatNone": "Bu dönemde ölçüm yok"
   },
   "fresh": {
     "title": "Henüz burada bir şey yok",
@@ -199,5 +213,161 @@
     "strava": "Strava’yı bağla",
     "workout": "Antrenmana başla",
     "food": "Yemek kaydet"
+  },
+  "goals": {
+    "title": "Hedefler",
+    "subtitle": "Tartı, yağ oranı, bir kaldırış, haftalık hacim ya da koşu için bir hedef ve yolun neresinde olduğun.",
+    "back": "İlerleme",
+    "all": "Tüm hedefler",
+    "set": "Hedef koy",
+    "empty": "Henüz aktif bir hedef yok.",
+    "loadFailed": "Hedeflerin yüklenemedi",
+    "failed": "Bu hedefin ilerlemesi yüklenemedi.",
+    "name": {
+      "weight": "Tartı eğilimi",
+      "body_fat_pct": "Yağ oranı eğilimi",
+      "e1rm": "{name}, tahmini 1RM",
+      "weekly_volume": "Hacim, son tam hafta",
+      "running_km": "Koşu, son tam hafta"
+    },
+    "kind": {
+      "weight": "Kilo (eğilim)",
+      "body_fat_pct": "Yağ oranı (eğilim)",
+      "e1rm": "Bir kaldırışın tahmini 1RM'i",
+      "weekly_volume": "Haftalık ağırlık hacmi",
+      "running_km": "Haftalık koşu mesafesi"
+    },
+    "unit": {
+      "weight": "kg",
+      "body_fat_pct": "%",
+      "e1rm": "kg",
+      "weekly_volume": "kg",
+      "running_km": "km"
+    },
+    "amount": {
+      "kg": "{value} kg",
+      "pct": "%{value}",
+      "km": "{value} km"
+    },
+    "value": "{current} → {target}",
+    "reached": "{current}, {target} hedefine ulaşıldı",
+    "part": "yolun %{percent} kadarı",
+    "barLabel": "{name}: yolun ne kadarı",
+    "target": "Hedef {target}",
+    "none": "Son 28 günde değer yok.",
+    "noneWeekly": "Son 8 haftada değer yok.",
+    "insufficient": "Bir çizgi için henüz yeterli değer yok.",
+    "projection": "Bu çizgide yaklaşık {date}",
+    "by": "Hedef tarihi {date}",
+    "ended": "Bitti",
+    "new": "Yeni hedef",
+    "change": "Değiştir",
+    "end": "Bitir",
+    "delete": "Sil",
+    "deleteTitle": "Bu hedef silinsin mi?",
+    "deleteBody": "Hedef silinir ve geri getirilemez. Tartıların, antrenmanların ve koşuların kalır.",
+    "toast": {
+      "created": "Hedef kondu",
+      "saved": "Hedef kaydedildi",
+      "ended": "Hedef bitirildi",
+      "deleted": "Hedef silindi"
+    },
+    "form": {
+      "newTitle": "Yeni hedef",
+      "changeTitle": "Hedefi değiştir",
+      "kind": "Tür",
+      "lift": "Kaldırış",
+      "pickLift": "Bir kaldırış seç",
+      "needsLift": "Önce bir kaldırış seç.",
+      "liftsFailed": "Egzersizler yüklenemedi. Sayfayı yenile.",
+      "target": "Hedef ({unit})",
+      "targetHint": "0'dan büyük ve {limit} altında.",
+      "missing": "Bir hedef gir.",
+      "range": "0'dan büyük, {limit} altında ve en çok iki ondalıklı bir sayı gir.",
+      "date": "Hedef tarihi (isteğe bağlı)",
+      "dateHint": "Tarihsiz bir hedef için boş bırak.",
+      "twin": "Bu türde zaten aktif bir hedefin var. Önce onu bitir.",
+      "twinLift": "Bu kaldırış için zaten aktif bir hedefin var. Önce onu bitir.",
+      "create": "Hedefi koy",
+      "save": "Kaydet"
+    },
+    "errors": {
+      "activeExists": "Bu türde zaten aktif bir hedefin var. Önce onu bitir.",
+      "exerciseNotFound": "Bu egzersiz kullanılamıyor. Başka birini seç.",
+      "notFound": "Bu hedef artık yok. Sayfayı yenile.",
+      "failed": "Bu olmadı. Yeniden dene."
+    }
+  },
+  "goalLine": {
+    "goal": "Hedef {target}",
+    "projection": "bu çizgide yaklaşık {date}",
+    "notDrawn": "grafiğin değerlerinin dışında, çizilmedi"
+  },
+  "bodyComp": {
+    "title": "Vücut kompozisyonu",
+    "fatTitle": "Yağ oranı",
+    "fatLegend": "Yağ oranı ölçümleri",
+    "fatEmpty": "Bu dönemde yağ oranı ölçümü yok.",
+    "fatSummary": "Yağ oranı: {count} ölçüm, sonuncusu %{last}.",
+    "capped": "Yalnızca en yeni {count} ölçüm gösteriliyor.",
+    "leanTitle": "Yağsız kütle",
+    "measured": "Ölçülmüş",
+    "derived": "Bir yağ oranı ve bir kilodan",
+    "leanSummary": "Yağsız kütle: {count} değer, sonuncusu {last} kg.",
+    "pct": "%{value}",
+    "kg": "{value} kg",
+    "columns": {
+      "when": "Ne zaman",
+      "fat": "Yağ oranı (%)",
+      "lean": "Yağsız kütle (kg)",
+      "how": "Nasıl"
+    }
+  },
+  "relative": {
+    "title": "Göreli kuvvet",
+    "basis": "Eğilim kilosunun kilogramı başına tahmini 1RM: {date} tarihinde {trend} kg.",
+    "summary": "Eğilim kilosunun ({trend} kg) kilogramı başına tahmini 1RM: {lifts}.",
+    "item": "{ratio} × · e1RM {e1rm} kg",
+    "needsWeight": "Göreli kuvvet için bu dönemin sonunda ya da öncesinde bir tartı gerekiyor.",
+    "empty": "Bu dönemde tahmini 1RM'i olan bir hareket yok.",
+    "columns": {
+      "lift": "Hareket",
+      "ratio": "× eğilim kilosu · e1RM"
+    }
+  },
+  "weekly": {
+    "title": "Haftalık koşu ve ağırlık",
+    "run": "Koşu",
+    "lift": "Ağırlık",
+    "week": "{start} haftası",
+    "km": "{value} km",
+    "kg": "{value} kg",
+    "runSummary": "Koşu: {count} haftada {total} km.",
+    "liftSummary": "Ağırlık: {count} haftada {total} kg.",
+    "runEmpty": "Bu dönemde koşu yok.",
+    "liftEmpty": "Bu dönemde ağırlık antrenmanı yok.",
+    "columns": {
+      "week": "Hafta",
+      "km": "km",
+      "kg": "kg"
+    }
+  },
+  "health": {
+    "title": "Adımlar ve dinlenik nabız",
+    "steps": "Adımlar",
+    "stepsLegend": "Günlük adım",
+    "stepsSummary": "{count} günde adım, günde ortalama {average}.",
+    "stepsValue": "{value} adım",
+    "hr": "Dinlenik nabız",
+    "hrLegend": "Dinlenik nabız ölçümleri",
+    "hrSummary": "Dinlenik nabız: {count} ölçüm, sonuncusu {last} bpm.",
+    "bpm": "{value} bpm",
+    "empty": "Bu dönemde adım ya da dinlenik nabız yok.",
+    "columns": {
+      "day": "Gün",
+      "steps": "Adım",
+      "when": "Ne zaman",
+      "bpm": "bpm"
+    }
   }
 }

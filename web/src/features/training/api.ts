@@ -9,6 +9,7 @@ import type {
   ExerciseProgress,
   ProgramList,
   ProgramOut,
+  ProgramVersionPage,
   RecordList,
   WeeklyVolume,
   WorkoutDetail,
@@ -21,6 +22,8 @@ export const trainingApi = {
   programs: cache(() => getJson<ProgramList>("/v1/training/programs")),
   program: cache((id: number) => getJson<ProgramOut>(`/v1/training/programs/${id}`)),
   activeProgram: cache(() => getJson<ProgramOut>("/v1/training/programs/active")),
+  /** A program's versions, newest first (P9.4, ADR 0043). */
+  versions: cache((id: number, before?: number) => getJson<ProgramVersionPage>(`/v1/training/programs/${id}/versions`, { before })),
   workouts: cache((limit = 20, cursor?: string) => getJson<WorkoutPage>("/v1/training/workouts", { limit, cursor })),
   workout: cache((id: number) => getJson<WorkoutDetail>(`/v1/training/workouts/${id}`)),
   exerciseProgress: cache((id: number, from?: string, to?: string) =>
