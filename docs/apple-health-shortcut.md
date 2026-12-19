@@ -88,10 +88,13 @@ screen once, because you have to copy it.
    ```
    <!-- /cut -->
 
-   The answer is one line like the one below. If it holds `detail` instead, no token was made:
+   The answer is one line like the one below. If it holds `detail` instead, or a path that begins with
+   `/login`, no token was made:
 
    - `Not Found`: the address of step 1 is wrong, for example because it has a slash at its end. Go back to
      step 1.
+   - `/login?next=%2Fv1%2Fme%2Fapple-health%2Ftoken`: the address of step 1 is the web app's, which sends
+     whoever is not signed in to its sign-in page. Go back to step 1 with the address of the server (section 2).
    - `sign in or send a valid API key`: the e-mail address or the password was wrong. Go back to step 2. After
      five wrong passwords you get this answer for the right one too, for up to 15 minutes.
 

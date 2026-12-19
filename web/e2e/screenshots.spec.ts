@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
 
+import type { ProposalPage } from "@/features/proposals/types";
 import type { WorkoutPage } from "@/features/training/types";
 
 import {
@@ -13,9 +14,11 @@ import {
   PHONE,
   OWNER,
   PUBLIC_PAGES,
+  REVIEWER_SHOTS,
   THEMES,
   apiGet,
   apiPost,
+  apiPut,
   apiSession,
   createUser,
   gotoReady,
@@ -147,4 +150,26 @@ test("progress hub screens", async ({ page, request }) => {
   await shoot(page, "/progress?period=3m", "hub-progress");
   await shoot(page, "/progress/goals", "hub-goals");
   await shoot(page, `/training/programs/${programId}/history`, "hub-history");
+});
+
+/**
+ * P9.21: the weekly review's inbox with a waiting proposal and, after two of its three changes are
+ * approved, decided; the targets card on Food, the Apple Health page with a token, the Weekly review
+ * card on Coach & reminders. For the made-up user that the seed of `scripts/web_e2e.sh` gives a
+ * proposal (`REVIEWER_SHOTS`). The token is made through the API, so no value of it is on screen.
+ */
+test("weekly review, targets and Apple Health screens", async ({ page, request }) => {
+  const { token } = await apiSession(request, REVIEWER_SHOTS);
+  const waiting = await apiGet<ProposalPage>(request, "/v1/proposals", { status: "pending" }, token);
+  const proposal = waiting.items[0];
+  if (!proposal) throw new Error("the seed's proposal is not waiting: take these shots on a fresh stack");
+  await apiPut(request, "/v1/nutrition/profile", { sex: "female", birth_year: 1990, height_cm: 168, activity_baseline: "light", kcal_target: 2100, protein_target_g: 110 }, token);
+  await apiPost(request, "/v1/me/apple-health/token", {}, token);
+  await login(page, REVIEWER_SHOTS);
+  await shoot(page, "/proposals", "review-inbox");
+  await shoot(page, "/nutrition", "review-targets");
+  await shoot(page, "/me/health", "review-health");
+  await shoot(page, "/me/coach", "review-coach");
+  await apiPost(request, `/v1/proposals/${proposal.id}/approve`, { changes: [0, 2] }, token);
+  await shoot(page, "/proposals", "review-decided");
 });
