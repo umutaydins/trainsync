@@ -178,6 +178,32 @@
       "height": "Enter a height from {min} to {max} cm.",
       "kcalTarget": "From {min} to {max}, or leave it empty.",
       "proteinTarget": "From {min} to {max} g, or leave it empty."
+    },
+    "conflict": {
+      "kcal": "Your calorie target was changed to {value} since you opened this form. Check it and save again.",
+      "kcalRemoved": "Your calorie target was removed since you opened this form. Check it and save again.",
+      "protein": "Your protein target was changed to {value} since you opened this form. Check it and save again.",
+      "proteinRemoved": "Your protein target was removed since you opened this form. Check it and save again."
     }
+  },
+  "targets": {
+    "title": "Calorie and protein targets",
+    "estimate": "You burn about {tdee} a day, estimated from your food log and your weights of the last weeks.",
+    "gaps": {
+      "no_profile": "No estimate yet: it needs your nutrition profile.",
+      "no_body_weight": "No estimate yet: it needs your weight.",
+      "not_enough_logged_days": "No estimate yet: it needs more days with your food logged, 8 of every 10 days of two to three weeks.",
+      "not_enough_weights": "No estimate yet: it needs six weigh-ins or more, the first and the last at least twelve days apart.",
+      "out_of_range": "No estimate: the food log and the weights do not fit together yet, so no target is worked out from them."
+    },
+    "partly": "{count, plural, one {# day left out: its entries stayed under about {value}.} other {# days left out: their entries stayed under about {value}.}}",
+    "lag": "The estimate takes about four weeks to follow a lasting change. If you train much more than before, or begin to log everything, you may need to eat more than the target until then.",
+    "logGaps": "When food is missing from the log, the estimate is too low, and so is the target.",
+    "logMore": "If you begin to log more completely, wait some weeks before you follow a target.",
+    "stays": "A target you approve stays as it is when you stop using the scale or logging, or end the goal. Keep doing both while you follow it, and set it anew when you stop or reach the goal.",
+    "notEverybody": "The app does not propose a target to everybody. Anyone can type one in the profile.",
+    "waits": "A proposal for your targets waits.",
+    "proposals": "Your proposals",
+    "failed": "Could not load the estimate."
   }
 }

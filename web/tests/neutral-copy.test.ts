@@ -115,15 +115,19 @@ const SECTIONS = [
   "settings.coach.digestsHint",
   "workout.exercise.why.fromProposal",
   "training.programs.proposalWaits",
+  "nutrition.targets",
+  "nutrition.profile.conflict",
 ] as const;
 
 /**
  * Words a list refuses that stand in a neutral sense, each named in the task log; equal, not less, so
  * an exemption nobody needs any more fails here. The bot's sentence on a stalled lift says "the best
- * set" of a lift (`WHY_STALLED_*`, which `tests/shared-texts.test.ts` holds equal to the bot's).
+ * set" of a lift (`WHY_STALLED_*`), and the two texts on who talks to a doctor first say the
+ * numbers are "for healthy adults" (`TARGET_HEALTH_*`); `tests/shared-texts.test.ts` holds each equal
+ * to the bot's.
  */
 const EXEMPT: Partial<Record<`${Locale} ${(typeof SECTIONS)[number]}`, string[]>> = {
-  "en proposals": ["best", "best"],
+  "en proposals": ["best", "best", "healthy", "healthy"],
 };
 
 describe("neutral words in P9.21's messages (spec item 6)", () => {

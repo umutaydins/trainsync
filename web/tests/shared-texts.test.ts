@@ -131,6 +131,20 @@ const SAME: readonly (readonly [string, string])[] = [
   ["TARGETS_PROTEIN_NEW", "proposals.targets.proteinNew"],
   ["PROPOSAL_STALE", "proposals.errors.stale"],
   ["PROPOSAL_NO_FIT", "proposals.errors.noFit"],
+  // why a target is proposed, its limits, and what a target does not know (P9.21, part 7)
+  ["TARGET_BASIS", "proposals.targets.basis"],
+  ["TARGET_BELOW", "proposals.targets.below"],
+  ["TARGET_ABOVE", "proposals.targets.above"],
+  ["TARGET_SAME", "proposals.targets.same"],
+  ...(["bmr", "least_intake", "deficit", "weekly_loss", "no_deficit", "surplus", "step", "first_step", "step_passed"] as const).map(
+    (limit) => [`TARGET_LIMIT_${limit.toUpperCase()}`, `proposals.targets.limit.${limit}`] as const,
+  ),
+  ["TARGET_PROTEIN", "proposals.targets.proteinWhy"],
+  ["TARGET_HEALTH_CALORIES", "proposals.targets.healthCalories"],
+  ["TARGET_HEALTH_PROTEIN", "proposals.targets.healthProtein"],
+  ["TARGET_LOG_GAPS", "nutrition.targets.logGaps"],
+  ["TARGET_LAG", "nutrition.targets.lag"],
+  ["TARGET_STAYS", "nutrition.targets.stays"],
   // a goal's name (P9.8, part 3)
   ["GOAL_SCALE", "progress.goals.name.weight"],
   ["GOAL_FAT_SHARE", "progress.goals.name.body_fat_pct"],

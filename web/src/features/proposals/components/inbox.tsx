@@ -5,6 +5,7 @@ import { useTranslations } from "next-intl";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import type { Profile } from "@/features/nutrition/types";
 import { ProposalCard } from "@/features/proposals/components/proposal-card";
 import { PAGE_SIZE, PENDING_LIMIT, PROPOSALS, type Proposal, type ProposalPage } from "@/features/proposals/types";
 import { bffGet } from "@/lib/bff-get";
@@ -13,7 +14,7 @@ import { bffGet } from "@/lib/bff-get";
  * `/proposals`: what waits first, then what was decided, newest first, with older ones by `before`.
  * A decision moves its card from the first list to the top of the second with the API's answer.
  */
-export function Inbox({ pending, page }: { pending: ProposalPage; page: ProposalPage }) {
+export function Inbox({ pending, page, profile: initialProfile = null }: { pending: ProposalPage; page: ProposalPage; profile?: Profile | null }) {
   const t = useTranslations("proposals");
   const [waiting, setWaiting] = useState(pending.items);
   const [decided, setDecided] = useState(page.items.filter((p) => p.status !== "pending"));
@@ -21,6 +22,7 @@ export function Inbox({ pending, page }: { pending: ProposalPage; page: Proposal
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [profile, setProfile] = useState(initialProfile);
 
   function onDecided(proposal: Proposal) {
     setWaiting((items) => items.filter((p) => p.id !== proposal.id));
@@ -74,7 +76,7 @@ export function Inbox({ pending, page }: { pending: ProposalPage; page: Proposal
             {t("noneWaiting")}
           </p>
         ) : (
-          waiting.map((proposal) => <ProposalCard key={proposal.id} proposal={proposal} onDecided={onDecided} onReload={(text) => void reload(text)} />)
+          waiting.map((proposal) => <ProposalCard key={proposal.id} proposal={proposal} profile={profile} onDecided={onDecided} onReload={(text) => void reload(text)} onProfile={setProfile} />)
         )}
       </section>
       <section aria-labelledby="proposals-decided" className="flex flex-col gap-3">
@@ -84,7 +86,7 @@ export function Inbox({ pending, page }: { pending: ProposalPage; page: Proposal
         {decided.length === 0 && next == null ? (
           <p className="text-sm text-muted">{t("noneDecided")}</p>
         ) : (
-          decided.map((proposal) => <ProposalCard key={proposal.id} proposal={proposal} onDecided={onDecided} onReload={(text) => void reload(text)} />)
+          decided.map((proposal) => <ProposalCard key={proposal.id} proposal={proposal} profile={profile} onDecided={onDecided} onReload={(text) => void reload(text)} onProfile={setProfile} />)
         )}
         {next != null ? (
           <Button type="button" variant="outline" className="self-start" disabled={busy} onClick={() => void older()}>

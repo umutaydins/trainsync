@@ -87,7 +87,30 @@
     "kcal": "Calories a day: {before} → {after}",
     "kcalNew": "Calories a day: {after} (none is set)",
     "protein": "Protein a day: {before} → {after}",
-    "proteinNew": "Protein a day: {after} (none is set)"
+    "proteinNew": "Protein a day: {after} (none is set)",
+    "basis": "The calories are worked out from your food log, your scale readings and the goal you set for the scale.",
+    "below": "You burn an estimated {estimate} a day. The proposed target is {target} a day, {distance} below that estimate.",
+    "above": "You burn an estimated {estimate} a day. The proposed target is {target} a day, {distance} above that estimate.",
+    "same": "You burn an estimated {estimate} a day. The proposed target is {target} a day, the same as that estimate.",
+    "limit": {
+      "bmr": "It is not below {value}, about what you burn at rest.",
+      "least_intake": "It is not below the least the app proposes for a day.",
+      "deficit": "It is at most {percent}% below that estimate.",
+      "weekly_loss": "The app plans no loss of more than {value} a week.",
+      "no_deficit": "It is not below that estimate.",
+      "surplus": "It is at most {percent}% above that estimate.",
+      "step": "A target moves by at most {step} at a time, and it was {before}.",
+      "first_step": "A first target lies at most {step} from what you logged, {logged} a day on average.",
+      "step_passed": "A target moves by at most {step} at a time, but another of these limits asked for a larger change."
+    },
+    "proteinWhy": "The proposed protein target is {target} a day. That is the low end of the range the app uses for {counted}, {low} to {high}, rounded up.",
+    "healthCalories": "These numbers are estimates for healthy adults. If you are pregnant or breastfeeding, have or had an eating disorder, or have a medical condition, talk to a doctor or a dietitian before you follow them.",
+    "healthProtein": "The protein range is for healthy adults who train. With a kidney disease, one kidney or a raised risk of kidney disease, let a doctor or a dietitian set the amount.",
+    "back": "Go back to {before}",
+    "removeKcal": "Remove the calorie target",
+    "removeProtein": "Remove the protein target",
+    "backDone": "Done: your target is what it was before this proposal.",
+    "moved": "Your target has changed since; nothing was changed."
   },
   "review": {
     "title": "Weekly review",

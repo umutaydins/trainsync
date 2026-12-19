@@ -87,7 +87,30 @@
     "kcal": "Günlük kalori: {before} → {after}",
     "kcalNew": "Günlük kalori: {after} (şu an hedef yok)",
     "protein": "Günlük protein: {before} → {after}",
-    "proteinNew": "Günlük protein: {after} (şu an hedef yok)"
+    "proteinNew": "Günlük protein: {after} (şu an hedef yok)",
+    "basis": "Kaloriler yiyecek kaydından, tartı ölçümlerinden ve tartı için koyduğun hedeften hesaplanır.",
+    "below": "Günde tahminen {estimate} yakıyorsun. Önerilen hedef günde {target}: bu tahminin {distance} altında.",
+    "above": "Günde tahminen {estimate} yakıyorsun. Önerilen hedef günde {target}: bu tahminin {distance} üstünde.",
+    "same": "Günde tahminen {estimate} yakıyorsun. Önerilen hedef günde {target}: bu tahminle aynı.",
+    "limit": {
+      "bmr": "Dinlenirken yaktığın yaklaşık {value} değerinin altında değil.",
+      "least_intake": "Uygulamanın bir gün için önerdiği en düşük değerin altında değil.",
+      "deficit": "Bu tahminin en fazla %{percent} altında.",
+      "weekly_loss": "Uygulama haftada {value} üstünde bir kayıp planlamaz.",
+      "no_deficit": "Bu tahminin altında değil.",
+      "surplus": "Bu tahminin en fazla %{percent} üstünde.",
+      "step": "Bir hedef tek seferde en fazla {step} değişir; önceki hedef {before} idi.",
+      "first_step": "İlk hedef, kaydettiğin günlerin ortalamasından ({logged}) en fazla {step} uzakta olur.",
+      "step_passed": "Bir hedef tek seferde en fazla {step} değişir, ama bu sınırlardan bir başkası daha büyük bir değişiklik gerektirdi."
+    },
+    "proteinWhy": "Önerilen protein hedefi günde {target}. Bu, uygulamanın {counted} için kullandığı {low} ile {high} aralığının yukarı yuvarlanmış alt ucudur.",
+    "healthCalories": "Bu sayılar sağlıklı yetişkinler için tahminlerdir. Hamileysen, emziriyorsan, yemeyle ilgili bir bozukluğun varsa ya da geçmişte olduysa veya bir sağlık sorunun varsa, bunlara uymadan önce bir doktorla ya da diyetisyenle konuş.",
+    "healthProtein": "Protein aralığı, antrenman yapan sağlıklı yetişkinler içindir. Böbrek hastalığın ya da tek böbreğin varsa veya böbrek hastalığı riskin yüksekse, miktarı bir doktor ya da diyetisyen belirlesin.",
+    "back": "{before} değerine dön",
+    "removeKcal": "Kalori hedefini kaldır",
+    "removeProtein": "Protein hedefini kaldır",
+    "backDone": "Tamam: hedefin bu öneriden önceki haline döndü.",
+    "moved": "Hedefin o zamandan beri değişti; hiçbir şey değiştirilmedi."
   },
   "review": {
     "title": "Haftalık değerlendirme",

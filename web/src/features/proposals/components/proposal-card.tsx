@@ -12,6 +12,8 @@ import { useProposalError } from "@/features/proposals/errors";
 import { approveBody, choices } from "@/features/proposals/selection";
 import { NOTE_MAX, PROPOSALS, isOpen, type Proposal, type ProposedChange } from "@/features/proposals/types";
 import { useProposalWords } from "@/features/proposals/components/proposal-words";
+import { TargetNotes, WayBack } from "@/features/proposals/components/target-parts";
+import type { Profile } from "@/features/nutrition/types";
 import { post } from "@/lib/mutate";
 
 const TONE = { pending: "accent", approved: "ok", applied: "ok", rejected: "neutral", expired: "neutral" } as const;
@@ -20,16 +22,22 @@ const TONE = { pending: "accent", approved: "ok", applied: "ok", rejected: "neut
  * One proposal of the weekly review (ADR 0045): its title and state, each reason's sentence with what
  * the rule saw and its changes. While it is open, a checkbox per change (one for the changes of an
  * `atomic` reason), "Approve all", "Approve selected" and "Reject" with an optional note; a stale one
- * can only be rejected. Once decided, what became of it, and for a program the version it made.
+ * can only be rejected. Once decided, what became of it, and for a program the version it made; a
+ * proposal of targets says why each is proposed and, once approved, has the way back.
  */
 export function ProposalCard({
   proposal,
+  profile = null,
   onDecided,
   onReload,
+  onProfile = () => undefined,
 }: {
   proposal: Proposal;
+  /** The nutrition profile as last read: a target proposal's way back shows only while it holds what the approval wrote. */
+  profile?: Profile | null;
   onDecided: (proposal: Proposal) => void;
   onReload: (notice: string) => void;
+  onProfile?: (profile: Profile | null) => void;
 }) {
   const t = useTranslations("proposals");
   const common = useTranslations("common.actions");
@@ -158,6 +166,8 @@ export function ProposalCard({
         ))}
       </div>
 
+      {proposal.kind === "nutrition" ? <TargetNotes proposal={proposal} /> : null}
+      <WayBack proposal={proposal} profile={profile} onProfile={onProfile} />
       {proposal.note ? <p className="text-sm text-muted">{t("note", { note: proposal.note })}</p> : null}
       {decided && proposal.kind === "program" && proposal.applied_version != null && proposal.program_id != null ? (
         <Link href={`/training/programs/${proposal.program_id}/history`} className="self-start text-sm font-semibold text-accent-ink hover:underline">

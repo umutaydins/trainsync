@@ -16,6 +16,7 @@ export type ProfileIn = Schemas["ProfileIn"];
 export type Meal = Schemas["Meal"];
 export type ActivityBaseline = Schemas["ActivityBaseline"];
 export type EstimateGap = Schemas["EstimateGap"];
+export type Tdee = Schemas["TdeeOut"];
 
 export const MEALS: readonly Meal[] = ["breakfast", "lunch", "dinner", "snack"];
 
