@@ -1,0 +1,100 @@
+{
+  "title": "Proposals",
+  "subtitle": "What the weekly review proposes for your program and your daily targets. Nothing changes until you approve.",
+  "loadFailed": "Could not load your proposals",
+  "minorHint": "Small program changes can also be applied by themselves.",
+  "minorLink": "Weekly review settings",
+  "waiting": "Waiting for you",
+  "noneWaiting": "Nothing waits for you.",
+  "decided": "Decided",
+  "noneDecided": "No decided proposals yet.",
+  "older": "Older proposals",
+  "olderFailed": "Could not load older proposals. Try again.",
+  "status": {
+    "pending": "Waits for you",
+    "approved": "Approved",
+    "rejected": "Rejected",
+    "expired": "Expired; nothing was changed",
+    "applied": "Applied by itself: small changes"
+  },
+  "stale": {
+    "program": "Out of date: your program has changed since. It can only be rejected.",
+    "nutrition": "Out of date: what it was worked out from has changed, or it is more than a week old. It can only be rejected."
+  },
+  "cardTitle": {
+    "program": "Your program: weekly review of {date}",
+    "draft": "Your program: the draft you asked for on {date}",
+    "nutrition": "Your daily targets: weekly review of {date}"
+  },
+  "atomic": "These changes go together: all of them or none.",
+  "leftOut": "left out",
+  "approveAll": "Approve all",
+  "approveSelected": "Approve selected ({count})",
+  "reject": "Reject",
+  "rejectTitle": "Reject this proposal?",
+  "rejectBody": {
+    "program": "Nothing in your program changes.",
+    "nutrition": "Your targets stay as they are."
+  },
+  "noteLabel": "Why (optional)",
+  "noteHint": "Kept with the proposal. {count} of {max} characters.",
+  "note": "Your note: {note}",
+  "version": "Version {version}",
+  "errors": {
+    "decided": "This proposal was decided already. Its state is shown now.",
+    "stale": "Not approved: what this proposal was worked out from has changed since, or it is more than a week old. A later weekly review can bring a new one.",
+    "noFit": "Not approved: these changes do not fit your program any more.",
+    "exerciseGone": "An exercise of this proposal does not exist any more. Nothing was changed.",
+    "notFound": "This proposal is not there any more. Reload the page.",
+    "failed": "That did not work. Try again."
+  },
+  "why": {
+    "stalledReps": "Three full sessions with the same top load, in which neither the best set nor the total reps of the planned sets grew. A higher rep range gives a new way forward:",
+    "stalledSwap": "Three full sessions with the same top load, in which neither the best set nor the total reps of the planned sets grew. Another exercise for the same muscle takes over:",
+    "deloadRpe": "The estimated 1RM fell over two sessions, and the sets you rated in them were very hard on average. Lighter for a while, so that recovery catches up:",
+    "deloadMissed": "Each of the last two sessions had a set under the planned reps. Lighter for a while, so that they are in reach again:",
+    "deloadEnd": "Trained since it was made lighter. The set it lost comes back:",
+    "overperformance": "In the last two sessions every set went at least {past} reps past the plan. A bigger step up than usual:",
+    "fewerDays": "Planned days trained in the last two weeks: {weeks}. The program is made again with {fewer} days a week instead of {days}, so that it fits your week:",
+    "shorterSessions": "Planned days trained in the last two weeks: {weeks}. The days stay, with less to do in them, so that they fit your week:",
+    "volumeCut": "The estimated 1RM of your main lifts fell by {percent}% (median) within four weeks, while your goal for the scale is below your trend. These exercises get one set less, so that recovery catches up:",
+    "templateSwitch": "You set a strength goal for {name}, and the program is built for muscle growth. It becomes a strength program, with the sets, reps and rest for it:",
+    "fewSets": "Under the {bound} planned sets a week that the app plans for a muscle at least. One set more:",
+    "manySets": "Above the {bound} planned sets a week that the app plans for a muscle at most. One set less:",
+    "draft": "From the changes you asked for. An AI model drafted them, and the rules of the app let them stand:"
+  },
+  "saw": {
+    "topLoad": "up to {load}: {reps}",
+    "minimum": "at least {minimum} planned: {reps}",
+    "maximum": "up to {maximum} planned: {reps}",
+    "sets": "{muscle}: {sets} sets a week",
+    "rpe": "1RM {before} → {after}, RPE {rpe}"
+  },
+  "muscle": {
+    "chest": "Chest",
+    "back": "Back",
+    "shoulders": "Shoulders",
+    "biceps": "Biceps",
+    "triceps": "Triceps",
+    "forearms": "Forearms",
+    "quads": "Quads",
+    "hamstrings": "Hamstrings",
+    "glutes": "Glutes",
+    "calves": "Calves",
+    "core": "Core"
+  },
+  "targets": {
+    "kcal": "Calories a day: {before} → {after}",
+    "kcalNew": "Calories a day: {after} (none is set)",
+    "protein": "Protein a day: {before} → {after}",
+    "proteinNew": "Protein a day: {after} (none is set)"
+  },
+  "review": {
+    "title": "Weekly review",
+    "waiting": "{count, plural, one {# proposal waits for you.} other {# proposals wait for you.}}",
+    "none": "Nothing waits for you.",
+    "failed": "Could not load your proposals.",
+    "open": "Open",
+    "past": "Past proposals"
+  }
+}

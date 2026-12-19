@@ -30,6 +30,8 @@ describe("app shell (P8.12)", () => {
     expect(screen.queryByRole("link", { name: "Admin" })).not.toBeInTheDocument();
     rerender(<Sidebar isOwner account={{ display_name: "Umut", email: "boss@example.com" }} />);
     expect(screen.getByRole("link", { name: "Admin" })).toHaveAttribute("href", "/admin");
+    // The desktop sidebar lists the proposals (P9.21, A3); the phone's tab bar keeps its five.
+    expect(screen.getByRole("link", { name: "Proposals" })).toHaveAttribute("href", "/proposals");
     expect(visibleNav(false).some((item) => item.ownerOnly)).toBe(false);
   });
 

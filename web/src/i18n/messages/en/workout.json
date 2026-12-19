@@ -24,7 +24,8 @@
       "start": "start weight",
       "increase": "all reps reached last time",
       "hold": "same as last time",
-      "deload": "lighter after two short sessions"
+      "deload": "lighter after two short sessions",
+      "fromProposal": "from a change you approved or that was applied for you"
     },
     "plates": "Plates",
     "addSet": "Add set"

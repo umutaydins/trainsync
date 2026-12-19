@@ -85,6 +85,7 @@
     "editLabel": "Edit {name}",
     "history": "History",
     "historyLabel": "Version history of {name}",
+    "proposalWaits": "A proposal of the weekly review waits",
     "activate": "Activate",
     "activateLabel": "Activate {name}",
     "activated": "Program activated. Start a day from Today.",

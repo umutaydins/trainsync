@@ -13,6 +13,7 @@ import { VolumeChart } from "@/features/progress/components/volume-chart";
 import { WeightChart } from "@/features/progress/components/weight-chart";
 import { YearHeatmap } from "@/features/progress/components/year-heatmap";
 import { EnduranceBlock } from "@/features/progress/components/endurance-block";
+import { proposalsApi } from "@/features/proposals/api";
 import { ApiError } from "@/lib/api";
 import { violations } from "./support/axe";
 import { renderWithIntl } from "./support/intl";
@@ -39,9 +40,18 @@ beforeEach(() => {
   vi.spyOn(progressApi, "trend").mockResolvedValue(trend());
   vi.spyOn(progressApi, "measurements").mockImplementation(async (kind) => ({ items: samples(kind, [["2026-10-18T07:00:00+02:00", kind === "resting_hr" ? 52 : 18.4]]).items, next_cursor: null }));
   vi.spyOn(progressApi, "dailyTotals").mockResolvedValue(dailyTotals("steps", [["2026-10-18", 8400]]));
+  vi.spyOn(proposalsApi, "pending").mockResolvedValue({ items: [], next_before: null, llm_enabled: false });
 });
 
 describe("progress route", () => {
+  it("puts the Weekly review card at the top, with what waits (P9.21)", async () => {
+    vi.mocked(proposalsApi.pending).mockResolvedValue({ items: [{ id: 1 }, { id: 2 }] as never, next_before: null, llm_enabled: false });
+    renderWithIntl(await ProgressPage({ searchParams: Promise.resolve({}) }));
+    const card = screen.getByTestId("review-card");
+    expect(card).toHaveTextContent("2 proposals wait for you.");
+    expect(card.compareDocumentPosition(screen.getByTestId("period-switcher"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
   it("reads every block for the URL's period, kcal by day, the body in the summary's window", async () => {
     renderWithIntl(await ProgressPage({ searchParams: Promise.resolve({ period: "custom", from: "2026-09-01", to: "2026-09-30", year: "2025" }) }));
     expect(progressApi.summary).toHaveBeenCalledWith("custom", "2026-09-01", "2026-09-30");

@@ -38,11 +38,13 @@ import enHevy from "@/i18n/messages/en/hevy.json";
 import trHevy from "@/i18n/messages/tr/hevy.json";
 import enHealth from "@/i18n/messages/en/health.json";
 import trHealth from "@/i18n/messages/tr/health.json";
+import enProposals from "@/i18n/messages/en/proposals.json";
+import trProposals from "@/i18n/messages/tr/proposals.json";
 
 /** Every message file, synchronously (tests do not go through next-intl's request config). */
 export const MESSAGES = {
-  en: { common: enCommon, nav: enNav, auth: enAuth, onboarding: enOnboarding, legal: enLegal, settings: enSettings, admin: enAdmin, progress: enProgress, today: enToday, training: enTraining, workout: enWorkout, checkins: enCheckins, nutrition: enNutrition, activities: enActivities, sync: enSync, hevy: enHevy, health: enHealth },
-  tr: { common: trCommon, nav: trNav, auth: trAuth, onboarding: trOnboarding, legal: trLegal, settings: trSettings, admin: trAdmin, progress: trProgress, today: trToday, training: trTraining, workout: trWorkout, checkins: trCheckins, nutrition: trNutrition, activities: trActivities, sync: trSync, hevy: trHevy, health: trHealth },
+  en: { common: enCommon, nav: enNav, auth: enAuth, onboarding: enOnboarding, legal: enLegal, settings: enSettings, admin: enAdmin, progress: enProgress, today: enToday, training: enTraining, workout: enWorkout, checkins: enCheckins, nutrition: enNutrition, activities: enActivities, sync: enSync, hevy: enHevy, health: enHealth, proposals: enProposals },
+  tr: { common: trCommon, nav: trNav, auth: trAuth, onboarding: trOnboarding, legal: trLegal, settings: trSettings, admin: trAdmin, progress: trProgress, today: trToday, training: trTraining, workout: trWorkout, checkins: trCheckins, nutrition: trNutrition, activities: trActivities, sync: trSync, hevy: trHevy, health: trHealth, proposals: trProposals },
 } satisfies Record<Locale, Record<(typeof NAMESPACES)[number], unknown>>;
 
 /** `render` inside the intl provider; `rerender` keeps it (the provider is the wrapper). */

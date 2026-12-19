@@ -85,6 +85,7 @@
     "editLabel": "{name} programını düzenle",
     "history": "Geçmiş",
     "historyLabel": "{name} programının sürüm geçmişi",
+    "proposalWaits": "Haftalık değerlendirmenin bir önerisi bekliyor",
     "activate": "Etkinleştir",
     "activateLabel": "{name} programını etkinleştir",
     "activated": "Program etkinleştirildi. Bugün sekmesinden bir gün başlat.",

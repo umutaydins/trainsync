@@ -25,7 +25,7 @@ import type { Period, ProgressSummary, Series } from "@/features/progress/types"
 import type { Loaded } from "@/lib/api";
 
 /** `/progress`: the period switcher, then one block per area, each with its own error state. */
-export function ProgressView({ data }: { data: ProgressData }) {
+export function ProgressView({ data, review }: { data: ProgressData; review?: ReactNode }) {
   const t = useTranslations("progress");
   const locale = useLocale();
   const { query, summary } = data;
@@ -37,6 +37,7 @@ export function ProgressView({ data }: { data: ProgressData }) {
   return (
     <div className="flex flex-col gap-4" data-testid="progress" data-period={period}>
       <PageTitle title={t("title")} subtitle={subtitle} />
+      {review}
       <PeriodSwitcher query={query} today={data.today} />
       {isFresh(data) ? (
         <>
