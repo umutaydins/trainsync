@@ -2,10 +2,11 @@
 
 import { CheckCircle2 } from "lucide-react";
 import { useTranslations } from "next-intl";
+import Link from "next/link";
 import { useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, Failure } from "@/components/ui/states";
 import { isBackendDown } from "@/features/shell/components/load-failed";
@@ -166,7 +167,14 @@ function ProgramList({
                 </p>
                 <p className="text-sm text-muted">{t("meta", { goal: goals(p.goal), days: p.days_per_week, weeks: p.weeks })}</p>
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
+                <Link
+                  href={`/training/programs/${p.id}/history`}
+                  className={buttonVariants({ variant: "ghost" })}
+                  aria-label={t("historyLabel", { name: p.name })}
+                >
+                  {t("history")}
+                </Link>
                 <Button variant="secondary" onClick={() => onEdit(p.id)} disabled={busy} aria-label={t("editLabel", { name: p.name })}>
                   {t("edit")}
                 </Button>
