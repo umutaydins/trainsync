@@ -11,6 +11,7 @@
     "security": { "title": "Security", "hint": "Password and signed-in devices" },
     "coach": { "title": "Coach & reminders", "hint": "Voice, check-ins, quiet hours, digests" },
     "connections": { "title": "Connections", "hint": "The apps and services linked to trainsync" },
+    "health": { "title": "Apple Health", "hint": "Your iPhone's Shortcut and its token" },
     "data": { "title": "Data", "hint": "Export · Delete account" },
     "admin": { "title": "Admin", "hint": "Invites and accounts" }
   },

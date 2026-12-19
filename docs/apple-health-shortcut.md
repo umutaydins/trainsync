@@ -45,13 +45,20 @@ name is there too. The names can differ a little on your iPhone. We have not fou
 - An iPhone with Apple's Shortcuts app, and data in the Health app.
 - A trainsync account.
 - The address of your trainsync server, such as `https://trainsync.example.ts.net`. Its owner knows it.
-- A computer with a terminal, for a few minutes: the Terminal app on a Mac, any terminal on Linux, Git Bash
-  on Windows. The web app has no page for this yet.
+- For the token, one of two ways (section 3): the trainsync web app, or a computer with a terminal for a few
+  minutes (the Terminal app on a Mac, any terminal on Linux, Git Bash on Windows).
 
 ## 3. Make your health token
 
 The Shortcut needs a health token. It can send samples to your account and do nothing else; it reads
 nothing. You have one at a time.
+
+**In the web app**: open Me, then Apple Health (`/me/health`), and tap Make a token. The page shows two values,
+the address and the Authorization header value, each with a copy button. They are shown once: copy both into
+the Shortcut (section 6) before you tap Done, or bring them to your iPhone as step 6 below says. The page also
+shows when a request of your Shortcut last came and when one last brought data.
+
+**With a terminal**, if you prefer it or have no web app:
 
 None of these commands puts your password, an API key or the token into the history of your shell. Each is
 typed without being shown and handed to `curl` on its standard input. The new token is printed on your
@@ -210,7 +217,7 @@ The words at the start of a line stay English, whatever language your iPhone spe
    shown by others, a unit and a source are not **(untried)**. The vertical bar is on the second page of the
    keyboard's symbols, behind `123` and `#+=` **(untried)**.
 9. Tap the Start Date in the line. Set its date format to ISO 8601 and turn on the option that includes the
-   time.
+   time **(untried)**.
 
 > Screenshot to add: the finished block for weight, with the date format open.
 
@@ -363,15 +370,17 @@ iOS 27 also has Allow Running When Locked. It does not help here: a locked phone
 To see whether it works, weigh yourself and wait until the new weight shows in the Health app. Open the app you
 chose, and then run the Shortcut by hand with Show Result at its end. If `inserted` is 0, the automation had sent the
 new weight already. Without the look into the Health app a 0 says nothing: your scale's app may not have written the
-weight yet. trainsync also keeps when a request of yours last came and when one last brought data:
-`GET /v1/me/apple-health` answers both. The web app does not show them yet.
+weight yet. trainsync also keeps when a request of yours last came and when one last brought data: the web app's
+Apple Health page (`/me/health`) shows both, and `GET /v1/me/apple-health` answers them.
 
 ## 9. Change or remove the token
 
-- **Make a new one** if you lost the old one, lost your phone or are in doubt: section 3 again. The old token
-  ends at once, so put the new value into the header. A new password does not end the token.
-- **Remove it** if you want to stop: section 3 again, with `-X DELETE` in place of `-X POST` in the line that
-  ends in `/v1/me/apple-health/token`. Only an empty line is printed. What was sent stays in trainsync.
+- **Make a new one** if you lost the old one, lost your phone or are in doubt: Make a new token on the web app's
+  Apple Health page, or section 3 again. The old token ends at once, so put the new value into the header. A new
+  password does not end the token.
+- **Remove it** if you want to stop: Remove token on that page, or section 3 again, with `-X DELETE` in place of
+  `-X POST` in the line that ends in `/v1/me/apple-health/token`. Only an empty line is printed. What was sent
+  stays in trainsync.
 - **Deleting your trainsync account** ends the token at once.
 
 ## 10. Limits

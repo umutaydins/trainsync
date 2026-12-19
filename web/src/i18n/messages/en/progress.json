@@ -401,6 +401,7 @@
     "hrSummary": "Resting heart rate: {count, plural, one {# measurement} other {# measurements}}, the last {last} bpm.",
     "bpm": "{value} bpm",
     "empty": "No steps or resting heart rate in this period.",
+    "setUp": "Send them from your iPhone",
     "columns": {
       "day": "Day",
       "steps": "Steps",

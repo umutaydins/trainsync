@@ -363,6 +363,7 @@
     "hrSummary": "Dinlenik nabız: {count} ölçüm, sonuncusu {last} bpm.",
     "bpm": "{value} bpm",
     "empty": "Bu dönemde adım ya da dinlenik nabız yok.",
+    "setUp": "iPhone'undan gönder",
     "columns": {
       "day": "Gün",
       "steps": "Adım",

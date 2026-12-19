@@ -71,8 +71,10 @@ describe("Me hub", () => {
       "/me/security",
       "/me/coach",
       "/me/connections",
+      "/me/health",
       "/me/data",
     ]);
+    expect(within(nav).getByRole("link", { name: /Apple Health.*Your iPhone's Shortcut and its token/ })).toHaveAttribute("href", "/me/health");
     expect(screen.getByRole("link", { name: "Set up again" })).toHaveAttribute("href", "/onboarding");
     expect(screen.getByRole("link", { name: "Privacy" })).toHaveAttribute("href", "/privacy");
     expect(screen.getByRole("link", { name: "Terms" })).toHaveAttribute("href", "/terms");

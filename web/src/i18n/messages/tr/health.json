@@ -1,0 +1,31 @@
+{
+  "loadFailed": "Apple Health bağlantın yüklenemedi",
+  "shortcut": {
+    "title": "iPhone'undaki kestirme",
+    "body": "iPhone'un sağlık verilerini bir kez kurduğun bir kestirmeyle gönderir ve onu seçtiğin bir uygulamayı açtığında çalıştırır.",
+    "kinds": "Yedi tür alınır: kilo, vücut yağı, yağsız vücut kütlesi, boy ve dinlenik nabız; adım ve aktif enerji de günde birer toplam olarak.",
+    "guide": "Nasıl kurulur"
+  },
+  "token": {
+    "title": "Sağlık anahtarı",
+    "body": "Anahtar, kestirmenin hesabına veri göndermesine izin verir, başka hiçbir şeye değil; gönderdiklerinin sayıları dışında hiçbir şey okumaz.",
+    "replaces": "Yeni bir anahtar eskisinin yerini alır ve eskisi hemen çalışmayı bırakır. Yeni bir şifre onu sonlandırmaz.",
+    "none": "Henüz bir anahtarın yok.",
+    "create": "Anahtar oluştur",
+    "onceOnly": "Yalnızca bir kez gösterilir: iki değeri de şimdi kestirmeye kopyala. trainsync anahtarın yalnızca bir parmak izini saklar ve onu yeniden gösteremez.",
+    "url": "Adres",
+    "header": "Authorization başlığı değeri",
+    "made": "Anahtar {date} tarihinde oluşturuldu. Bunu sen yapmadıysan yeni bir tane oluştur.",
+    "lastRequest": "Son istek: {time}",
+    "lastData": "Son veri: {time}",
+    "never": "henüz yok",
+    "locked": "Kilitli bir iPhone Sağlık verilerini okuyamaz; kilitliyken yapılan bir çalıştırma hiçbir şey getirmez ve kestirmen göndermeyi bıraktığında trainsync bunu sana söylemez. Bu zamanlar ilerlemiyorsa uygulamanı telefonun kilidi açıkken bir kez aç.",
+    "rotate": "Yeni anahtar oluştur",
+    "rotateTitle": "Yeni bir anahtar oluşturulsun mu?",
+    "rotateBody": "Eski anahtar hemen çalışmayı bırakır: yeni değeri kestirmene koy.",
+    "remove": "Anahtarı kaldır",
+    "removeTitle": "Anahtar kaldırılsın mı?",
+    "removeBody": "Kaldırırsan kestirmen durur; gönderdikleri trainsync'te kalır.",
+    "failed": "Bu olmadı. Yeniden dene."
+  }
+}

@@ -184,10 +184,10 @@ user's session token (ADR 0011, ADR 0034).
 
 | Folder | Holds |
 |---|---|
-| `app/` | routes only, each page a thin composition of a feature. Signed-in group `(app)/` (shell layout with sidebar and tab bar, `error.tsx`, `not-found.tsx`, a `template.tsx` for the CSS page entrance): `(today)/` → `/`, `training/` (start, `programs` with `programs/[id]/history`, `workout/[id]`, `history`, `history/[id]`, `progress` (lifts), `checkins`), `nutrition`, `progress` with `progress/goals`, `me/` (hub, `profile`, `security`, `coach`, `connections` with `connections/hevy/exercises`, `data`), `activities`, `activities/[id]`, `sync`, `onboarding`, `admin`. Public: `login`, `register`, `invite/[code]`, `forgot-password`, `reset-password` (`?token=` and `[token]`), `privacy`, `terms`, `offline`. Route handlers: `api/auth/{login,logout,register,registration,reset}`, `api/account` (+ `export`), `api/strava/connect`, `api/ts/[...path]` (the BFF), `api/health`, `api/backend-status`, `sw.js` (the service worker), `manifest.ts` |
-| `features/<domain>/` | components, loaders, API calls, hooks and types per domain: `activities`, `admin`, `auth`, `checkins`, `legal`, `nutrition`, `onboarding`, `progress` (the period's statistics and charts, the body charts from `/v1/body`, the goals with their bars and their page; P9.8), `settings`, `shell` (sidebar, tab bar, nav, theme switch, link pending bar, service-worker registration, load-failed and last-synced states), `sync`, `today`, `training` (with a program's version history and its changes in words, P9.8), `hevy` (the connection card with the routine push and the webhook block, the exercise links list, the "Hevy" badge and the skipped sets, the error codes' messages; P9.18) |
+| `app/` | routes only, each page a thin composition of a feature. Signed-in group `(app)/` (shell layout with sidebar and tab bar, `error.tsx`, `not-found.tsx`, a `template.tsx` for the CSS page entrance): `(today)/` → `/`, `training/` (start, `programs` with `programs/[id]/history`, `workout/[id]`, `history`, `history/[id]`, `progress` (lifts), `checkins`), `nutrition`, `progress` with `progress/goals`, `me/` (hub, `profile`, `security`, `coach`, `connections` with `connections/hevy/exercises`, `health`, `data`), `activities`, `activities/[id]`, `sync`, `onboarding`, `admin`. Public: `login`, `register`, `invite/[code]`, `forgot-password`, `reset-password` (`?token=` and `[token]`), `privacy`, `terms`, `offline`. Route handlers: `api/auth/{login,logout,register,registration,reset}`, `api/account` (+ `export`), `api/strava/connect`, `api/ts/[...path]` (the BFF), `api/health`, `api/backend-status`, `sw.js` (the service worker), `manifest.ts` |
+| `features/<domain>/` | components, loaders, API calls, hooks and types per domain: `activities`, `admin`, `auth`, `checkins`, `legal`, `nutrition`, `onboarding`, `progress` (the period's statistics and charts, the body charts from `/v1/body`, the goals with their bars and their page; P9.8), `settings`, `shell` (sidebar, tab bar, nav, theme switch, link pending bar, service-worker registration, load-failed and last-synced states), `sync`, `today`, `training` (with a program's version history and its changes in words, P9.8), `hevy` (the connection card with the routine push and the webhook block, the exercise links list, the "Hevy" badge and the skipped sets, the error codes' messages; P9.18), `health` (the Apple Health page: the Shortcut, its token shown once, when it last sent; P9.21) |
 | `components/ui/` | shadcn-style primitives on Radix and vaul, copied into the repo, variants with `class-variance-authority`: `button`, `card`, `input`, `field`, `switch`, `segmented`, `tabs`, `dialog`, `sheet` (vaul drawer on phones, dialog on desktop), `confirm-sheet`, `dropdown-menu`, `badge`, `skeleton`, `stat`, `count-up`, `change` (▲▼), `progress-ring`, `toast`, `page-header`, `states` (empty / error) |
-| `i18n/` | `config.ts` (locales `en` / `tr`, the `lang` / `tz` cookie names, `Accept-Language` negotiation), `request.ts` (next-intl request config), `messages/{en,tr}/<namespace>.json` with the namespaces `common`, `nav`, `auth`, `onboarding`, `legal`, `settings`, `admin`, `progress`, `today`, `training`, `workout`, `checkins`, `nutrition`, `activities`, `sync`, `hevy` |
+| `i18n/` | `config.ts` (locales `en` / `tr`, the `lang` / `tz` cookie names, `Accept-Language` negotiation), `request.ts` (next-intl request config), `messages/{en,tr}/<namespace>.json` with the namespaces `common`, `nav`, `auth`, `onboarding`, `legal`, `settings`, `admin`, `progress`, `today`, `training`, `workout`, `checkins`, `nutrition`, `activities`, `sync`, `hevy`, `health` |
 | `styles/` | `tokens.css` (colour for dark and light, radius, spacing, type scale, shadows, motion durations as CSS variables, mapped into Tailwind v4 with `@theme inline`), `globals.css` |
 | `lib/` | BFF and server plumbing: `upstream.ts` (the one place that adds the Bearer token), `api.ts` (typed reads for server components), `bff-get.ts` / `mutate.ts` (client calls through the BFF), `session.ts` (sealed cookie), `csrf.ts`, `origins.ts`, `auth.ts`, `login-limit.ts`, `env.ts`, `preferences.ts` (the `lang` / `tz` cookies), `theme.ts`, `motion.ts`, `format.ts`, `time-zones.ts`, `sports.ts`, generated `api-types.ts` |
 | `proxy.ts` | the access gate: every non-public path needs a session cookie that opens; issues the CSRF cookie |
@@ -204,7 +204,7 @@ A design change is a token change: a test fails on any raw colour value outside 
 
 - next-intl runs without locale routes. `i18n/request.ts` takes the locale from the `lang`
   cookie, else the first supported language of `Accept-Language`, else `en`; the time zone from
-  the `tz` cookie, else `UTC`; and loads the 16 namespace files of that locale.
+  the `tz` cookie, else `UTC`; and loads the 17 namespace files of that locale.
 - The BFF writes both cookies (path `/`, `SameSite=Lax`, one year, readable by the page):
   right after sign-in and registration it reads `GET /v1/me/settings` (`lang`) and `GET /v1/me`
   (`timezone`) with the new token, and every BFF answer of those two paths (also the `PATCH`
@@ -979,7 +979,8 @@ it. The code is `modules/apple_health`, the writes are `modules/body`'s; diagram
    `DELETE /v1/me/apple-health/token` removes it (`204`, also when none was set). `GET
    /v1/me/apple-health` answers `url`, `token_set`, `token_created_at`, `last_request_at` and
    `last_data_at`, never the token. Lines `health_token_created` (`replaced`) and `health_token_removed`
-   (`removed`). No screen makes a token yet (P9.21); the guide does it with `curl`.
+   (`removed`). The web makes, replaces and removes it on `/me/health` (P9.21, `features/health`), where the two
+   values are shown once and held in the page's state alone; the guide does it with `curl` too.
 2. Credential: `POST /v1/health/ingest` looks the SHA-256 of its bearer value up, for an account that is
    not marked deleted. No, a malformed, an unknown, a replaced and a removed token, a session token and an
    API key get one answer, `401` with `WWW-Authenticate: Bearer`, before the body is read
@@ -1024,7 +1025,8 @@ it. The code is `modules/apple_health`, the writes are `modules/body`'s; diagram
    `last_request_at` is when a request under this token last passed steps 2 and 3 and either arrived whole,
    whatever came of it but a 5xx, or was a `413` for its bytes, which is read only up to the bound of step
    4; `last_data_at` when one last had a line that could be used, new or known.
-   The two are all the server knows about the phone: nothing tells the user that a Shortcut has stopped.
+   The two are all the server knows about the phone, and `/me/health` shows them: trainsync tells nobody that a
+   Shortcut has stopped (whether the iPhone does is not known, guide section 13).
 8. What the user sees: a sample is a measurement like any other (flow 7f), so a weight from the phone is in
    the day's weight, the trend, the goals, the statistics, the BMR and the estimate of what they burn. Which
    weight counts where one is typed and one measured on a day: Data model, "Body and goals". Steps and
@@ -1033,7 +1035,7 @@ it. The code is `modules/apple_health`, the writes are `modules/body`'s; diagram
 
 Left open: what an iPhone really writes, shows and does, owner checks 55 to 67 in `docs/operations.md`; a
 total that was too high stays (ADR 0049); which of a typed and a measured weight counts, the owner's
-question, to be answered before the deploy; the privacy page and the token's page (P9.21, items 9 and 5); the
+question, to be answered before the deploy; the privacy page (P9.21, item 9); the
 import of the export file, which is to read its names by `kinds.py` and write under a source of its own,
 `apple_health_export` (P9.3).
 

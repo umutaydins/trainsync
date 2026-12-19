@@ -413,9 +413,9 @@ Health and posts them each time you open an app you chose (P9.2,
   and named in the answer, and the others are stored. Of two totals of a day the higher one stays, so a
   total that was too high, for example from a phone and a watch added up, stays too.
 - **A token of your own** opens that one route and no other, is shown once and is stored as a hash. You make,
-  replace and remove it with a command from the guide; the web gets a page for it with P9.21.
-- **What it cannot do**: a locked phone cannot read Health, and nobody tells you when a Shortcut has
-  stopped (`GET /v1/me/apple-health` says when your phone last sent). The guide has not been walked
+  replace and remove it in the web app (Me → Apple Health, `/me/health`) or with a command from the guide.
+- **What it cannot do**: a locked phone cannot read Health, and trainsync does not tell you when a Shortcut has
+  stopped (the web's Apple Health page shows when your phone last sent and last brought data). The guide has not been walked
   through on a real iPhone yet; it marks every step that nobody is known to have tried, and the owner
   checks that settle them are in [docs/operations.md](docs/operations.md#owner-checks).
 
@@ -771,7 +771,7 @@ curl -s -H 'X-API-Key: dev-key-1' -H 'Content-Type: application/json' \
   -d '{"kind":"weight","target":78,"target_date":"2026-12-31"}' http://localhost:8000/v1/goals
 curl -s -H 'X-API-Key: dev-key-1' http://localhost:8000/v1/goals/<id>/progress
 
-# Apple Health (P9.2, ADR 0049; the web gets its page with P9.21). Make a health token: the address and the
+# Apple Health (P9.2, ADR 0049; in the web: Me → Apple Health). Make a health token: the address and the
 # Authorization value for the iOS Shortcut, shown once (a second call replaces the token)
 curl -s -X POST -H 'X-API-Key: dev-key-1' http://localhost:8000/v1/me/apple-health/token
 # What the Shortcut sends with it, one line of text per sample (made-up values); sent twice, nothing is
