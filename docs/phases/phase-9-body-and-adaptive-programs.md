@@ -35,6 +35,46 @@ Hevy (task files P9.11–P9.19; planned after the P9.10 gate, built before it un
 17. Web: connection card, exercise links, Hevy badge on workouts, sync and privacy pages.
 18. Hevy gate.
 
+## Owner's direction of 2026-12-19
+
+The owner's words, in the lead's session of 2026-12-19: "dont do a lot of work on telegram bot just
+continue to hevy and after that we follow to user progress and we will update the user fitness rutin and
+fitness program.and We made return to user to progress . weigt is up like that. and we update the user
+program. Also calorie tracktion is needed if user just enter the makros vitamins and supplements like
+kreatin bcaa togat ali, boron magnazium. focus on that also user can use the site when he in gym. can enter
+weights, reps to program after start workout.and a count down for between sets. and handle other bussiness"
+
+How the lead reads it, item by item, with what exists today. Each reading can be turned round by the owner.
+
+1. **The bot.** No new bot feature in what is left of Phase 9 or in what the lead proposes after it: the
+   web app is where a feature is shown ("Checkpoints" allows a screen or a bot command). The bot's existing
+   messages stay and are kept working; P9.9, the last bot task, is closed.
+2. **Hevy.** Built (P9.11 to P9.19) and merged into `main` with pull request #16. What is left needs the
+   owner: owner checks 39 to 54 with the real Hevy account, and the deploy. The lead asked the owner on
+   2026-12-19 whether "continue to hevy" means more than that.
+3. **Progress, the program updated from it, and the user told how they are doing ("weight is up").** The API
+   is built: trend weight and goals (P9.1), program versions (P9.4), the weekly review with its proposals
+   (P9.5), calorie and protein targets (P9.6), drafts and explanations (P9.7), the bot's weekly message (P9.9).
+   Its screens are P9.8. **Decided by the lead under the delegation: P9.8 goes before P9.3**, and the
+   `export.zip` upload of P9.8, item 5, is split off into P9.20, after P9.3 and P9.8. P9.3's plan run, which
+   had started before this, is taken to Gate 1; its contracts wait until P9.8 is closed. At P9.3's Gate 1 its brief's
+   "Shown in" names P9.20 in place of P9.8, item 5.
+4. **Calorie tracking with macros alone, vitamins and supplements** (creatine, BCAA, tongkat ali, boron,
+   magnesium are the owner's examples). Not built: the food log takes a food and its grams (kcal, protein,
+   carbs, fat and sugars per 100 g, `modules/nutrition/models.py`); there is no entry of macros without a
+   food, no vitamin and no supplement. New tasks, a backend task and its screen, with a decision record
+   first, since they add tables and routes. Outside the delegation until the owner says otherwise. Questions
+   asked on 2026-12-19: what "just enter the macros" means, what a supplement entry holds, and whether
+   these tasks come into Phase 9 before its gate or open Phase 10.
+5. **In the gym: weights and reps after starting a workout, and a countdown between sets.** Built in Phase 8
+   (2026-10-19): `/training/workout/[id]`, `web/src/features/training/components/workout-screen.tsx` and
+   `rest-timer.tsx` (a full-screen ring, -/+15 s, skip, a bar while hidden, a notification). Not deployed yet
+   (README, "Status", Phase 7). The owner was asked to try it and say what is missing.
+6. **"Handle other business"**: the rest of Phase 9 (P9.3, P9.20, P9.10) and its checkpoint, as before.
+
+Order from 2026-12-19: P9.8; the nutrition tasks of item 4, once the owner has answered where they go;
+P9.3; P9.20; P9.10 and the checkpoint.
+
 ## Acceptance criteria
 - Shortcut payload sent twice stores each sample once (test); `export.zip` of 100k records
   imports in bounded memory (test with generated fixture).
