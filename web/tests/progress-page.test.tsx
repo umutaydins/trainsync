@@ -35,6 +35,7 @@ beforeEach(() => {
   vi.spyOn(progressApi, "series").mockImplementation(async (metric) => (metric === "weight_kg" ? weightSeries() : series(metric, [1000, 2000])));
   vi.spyOn(progressApi, "heatmap").mockResolvedValue(heatmap());
   vi.spyOn(progressApi, "prs").mockResolvedValue(records(ALL_RECORDS));
+  vi.spyOn(progressApi, "goals").mockResolvedValue({ items: [] });
 });
 
 describe("progress route", () => {
@@ -47,6 +48,22 @@ describe("progress route", () => {
     expect(progressApi.heatmap).toHaveBeenCalledWith(2025);
     expect(progressApi.prs).toHaveBeenCalledWith("all");
     expect(screen.getByTestId("progress")).toHaveAttribute("data-period", "custom");
+  });
+
+  it("reads the active goals, and shows them above the volume", async () => {
+    vi.mocked(progressApi.goals).mockResolvedValue({
+      items: [{ id: 5, kind: "weight", unit: "kg", target: 75, target_date: null, exercise_id: null, active: true, created_at: "2026-10-01T08:00:00Z", updated_at: "2026-10-01T08:00:00Z" }],
+    });
+    vi.spyOn(progressApi, "goalProgress").mockResolvedValue({
+      goal_id: 5, kind: "weight", unit: "kg", as_of: "2026-10-19", status: "ok", target: 75, target_date: null, start: 80, current: 78,
+      progress_pct: 40, rate_per_week: -0.3, projected_value: null, projected_date: null, on_track: null, points: [{ date: "2026-10-19", value: 78 }],
+    });
+    renderWithIntl(await ProgressPage({ searchParams: Promise.resolve({}) }));
+    expect(progressApi.goals).toHaveBeenCalledWith(true);
+    expect(progressApi.goalProgress).toHaveBeenCalledWith(5);
+    const block = screen.getByRole("region", { name: "Goals" });
+    expect(block).toHaveTextContent("78 kg → 75 kg");
+    expect(block.compareDocumentPosition(screen.getByTestId("volume-chart")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("one failing call does not break the page", async () => {

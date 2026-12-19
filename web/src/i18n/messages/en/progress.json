@@ -247,5 +247,89 @@
     "strava": "Connect Strava",
     "workout": "Start a workout",
     "food": "Log food"
+  },
+  "goals": {
+    "title": "Goals",
+    "subtitle": "A goal for the scale, body fat, a lift, weekly volume or running, and how far along you are.",
+    "back": "Progress",
+    "all": "All goals",
+    "set": "Set a goal",
+    "empty": "No active goal yet.",
+    "loadFailed": "Could not load your goals",
+    "failed": "Could not load this goal's progress.",
+    "name": {
+      "weight": "Scale trend",
+      "body_fat_pct": "BF trend",
+      "e1rm": "{name}, estimated 1RM",
+      "weekly_volume": "Volume, last full week",
+      "running_km": "Running, last full week"
+    },
+    "kind": {
+      "weight": "Weight (trend)",
+      "body_fat_pct": "Body fat (trend)",
+      "e1rm": "Estimated 1RM of a lift",
+      "weekly_volume": "Lifting volume per week",
+      "running_km": "Running distance per week"
+    },
+    "unit": {
+      "weight": "kg",
+      "body_fat_pct": "%",
+      "e1rm": "kg",
+      "weekly_volume": "kg",
+      "running_km": "km"
+    },
+    "amount": {
+      "kg": "{value} kg",
+      "pct": "{value}%",
+      "km": "{value} km"
+    },
+    "value": "{current} → {target}",
+    "reached": "{current}, goal of {target} reached",
+    "part": "{percent}% of the way",
+    "barLabel": "{name}: share of the way",
+    "target": "Target {target}",
+    "none": "No value in the last 28 days.",
+    "noneWeekly": "No value in the last 8 weeks.",
+    "insufficient": "Not enough values yet for a line.",
+    "projection": "On this line about {date}",
+    "by": "Target date {date}",
+    "ended": "Ended",
+    "new": "New goal",
+    "change": "Change",
+    "end": "End",
+    "delete": "Delete",
+    "deleteTitle": "Delete this goal?",
+    "deleteBody": "The goal is removed for good. Your weights, workouts and runs stay.",
+    "toast": {
+      "created": "Goal set",
+      "saved": "Goal saved",
+      "ended": "Goal ended",
+      "deleted": "Goal deleted"
+    },
+    "form": {
+      "newTitle": "New goal",
+      "changeTitle": "Change goal",
+      "kind": "Kind",
+      "lift": "Lift",
+      "pickLift": "Pick a lift",
+      "needsLift": "Pick a lift first.",
+      "liftsFailed": "Could not load the exercises. Reload the page.",
+      "target": "Target ({unit})",
+      "targetHint": "Above 0 and below {limit}.",
+      "missing": "Enter a target.",
+      "range": "Enter a number above 0 and below {limit}, with two decimals at most.",
+      "date": "Target date (optional)",
+      "dateHint": "Leave it empty for a goal without a date.",
+      "twin": "You have an active goal of this kind already. End it first.",
+      "twinLift": "You have an active goal for this lift already. End it first.",
+      "create": "Set goal",
+      "save": "Save"
+    },
+    "errors": {
+      "activeExists": "You have an active goal of this kind already. End it first.",
+      "exerciseNotFound": "That exercise is not available. Pick another one.",
+      "notFound": "This goal is not there any more. Reload the page.",
+      "failed": "That did not work. Try again."
+    }
   }
 }

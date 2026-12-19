@@ -2,11 +2,12 @@ import "server-only";
 
 import { cache } from "react";
 
+import type { GoalList, GoalProgress } from "@/features/progress/goals";
 import type { Bucket, Heatmap, Metric, Period, ProgressSummary, Records, Series } from "@/features/progress/types";
 import { getJson } from "@/lib/api";
 
 /**
- * Typed `/v1/stats` progress reads for server components (ADR 0038). Primitive arguments, so
+ * Typed `/v1/stats` and `/v1/goals` progress reads for server components (ADR 0038). Primitive arguments, so
  * `cache` (which compares by identity) dedupes the same call within a request.
  */
 export const progressApi = {
@@ -18,4 +19,7 @@ export const progressApi = {
   ),
   heatmap: cache((year?: number) => getJson<Heatmap>("/v1/stats/heatmap", { year })),
   prs: cache((period: Period, from?: string, to?: string) => getJson<Records>("/v1/stats/prs", { period, from, to })),
+  /** `/v1/goals` (P9.1, ADR 0042): every goal, or the active ones. */
+  goals: cache((active?: boolean) => getJson<GoalList>("/v1/goals", { active })),
+  goalProgress: cache((id: number) => getJson<GoalProgress>(`/v1/goals/${id}/progress`)),
 };

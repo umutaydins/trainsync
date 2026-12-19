@@ -48,6 +48,7 @@ function progressData(overrides: Partial<ProgressData> = {}): ProgressData {
     heatmap: { ok: true, data: heatmap() },
     prs: { ok: true, data: records([ALL_RECORDS[0]!], { period: "month" }) },
     allPrs: { ok: true, data: records(ALL_RECORDS) },
+    goals: { ok: true, data: [] },
     ...overrides,
   };
 }
@@ -265,7 +266,7 @@ describe("progress page", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Progress");
     expect(screen.getByText("Oct 1 – 19, 2026 · vs Sep 1 – 19, 2026")).toBeInTheDocument();
     const blocks = [...document.querySelectorAll("[data-block]")];
-    expect(blocks.map((b) => b.getAttribute("data-block"))).toEqual(["volume", "endurance", "strength", "lift-chart", "consistency", "nutrition", "body"]);
+    expect(blocks.map((b) => b.getAttribute("data-block"))).toEqual(["goals", "volume", "endurance", "strength", "lift-chart", "consistency", "nutrition", "body"]);
     expect(blocks.every((b) => b.getAttribute("data-period") === "month")).toBe(true);
   });
 
@@ -300,7 +301,9 @@ describe("progress page", () => {
     expect(screen.getByRole("link", { name: "Connect Strava" })).toHaveAttribute("href", "/me/connections");
     expect(screen.getByRole("link", { name: "Start a workout" })).toHaveAttribute("href", "/training");
     expect(screen.getByRole("link", { name: "Log food" })).toHaveAttribute("href", "/nutrition");
-    expect(document.querySelector("[data-block]")).toBeNull();
+    // A goal can be set before there is any number: the goals block is the one block shown.
+    expect([...document.querySelectorAll("[data-block]")].map((b) => b.getAttribute("data-block"))).toEqual(["goals"]);
+    expect(screen.getByRole("link", { name: "Set a goal" })).toHaveAttribute("href", "/progress/goals");
   });
 
   it("an empty period shows each block's own empty state", () => {

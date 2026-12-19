@@ -1,6 +1,8 @@
 import "server-only";
 
 import { progressApi } from "@/features/progress/api";
+import type { GoalCard } from "@/features/progress/goals";
+import { loadGoals } from "@/features/progress/load-goals";
 import type { Heatmap, PeriodQuery, ProgressSummary, Records, Series } from "@/features/progress/types";
 import { type Loaded, load } from "@/lib/api";
 
@@ -18,6 +20,8 @@ export interface ProgressData {
   prs: Loaded<Records>;
   /** Every record (the e1RM chart, and the first year of data). */
   allPrs: Loaded<Records>;
+  /** The active goals with their progress (P9.8). */
+  goals: Loaded<GoalCard[]>;
 }
 
 /**
@@ -30,7 +34,7 @@ export async function loadProgress(query: PeriodQuery, today: string): Promise<P
   const thisYear = Number(today.slice(0, 4));
   // No year (or one still to come): the last 12 months up to today.
   const year = query.year !== undefined && query.year <= thisYear ? query.year : undefined;
-  const [summary, distance, tonnage, weight, kcal, heatmap, prs, allPrs] = await Promise.all([
+  const [summary, distance, tonnage, weight, kcal, heatmap, prs, allPrs, goals] = await Promise.all([
     load(() => progressApi.summary(period, from, to)),
     load(() => progressApi.series("distance_m", period, from, to)),
     load(() => progressApi.series("tonnage_kg", period, from, to)),
@@ -39,8 +43,9 @@ export async function loadProgress(query: PeriodQuery, today: string): Promise<P
     load(() => progressApi.heatmap(year)),
     load(() => progressApi.prs(period, from, to)),
     load(() => progressApi.prs("all")),
+    loadGoals(true),
   ]);
-  return { query, today, summary, distance, tonnage, weight, kcal, heatmap, prs, allPrs };
+  return { query, today, summary, distance, tonnage, weight, kcal, heatmap, prs, allPrs, goals };
 }
 
 /**

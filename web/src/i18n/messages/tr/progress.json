@@ -199,5 +199,89 @@
     "strava": "Strava’yı bağla",
     "workout": "Antrenmana başla",
     "food": "Yemek kaydet"
+  },
+  "goals": {
+    "title": "Hedefler",
+    "subtitle": "Tartı, yağ oranı, bir kaldırış, haftalık hacim ya da koşu için bir hedef ve yolun neresinde olduğun.",
+    "back": "İlerleme",
+    "all": "Tüm hedefler",
+    "set": "Hedef koy",
+    "empty": "Henüz aktif bir hedef yok.",
+    "loadFailed": "Hedeflerin yüklenemedi",
+    "failed": "Bu hedefin ilerlemesi yüklenemedi.",
+    "name": {
+      "weight": "Tartı eğilimi",
+      "body_fat_pct": "Yağ oranı eğilimi",
+      "e1rm": "{name}, tahmini 1RM",
+      "weekly_volume": "Hacim, son tam hafta",
+      "running_km": "Koşu, son tam hafta"
+    },
+    "kind": {
+      "weight": "Kilo (eğilim)",
+      "body_fat_pct": "Yağ oranı (eğilim)",
+      "e1rm": "Bir kaldırışın tahmini 1RM'i",
+      "weekly_volume": "Haftalık ağırlık hacmi",
+      "running_km": "Haftalık koşu mesafesi"
+    },
+    "unit": {
+      "weight": "kg",
+      "body_fat_pct": "%",
+      "e1rm": "kg",
+      "weekly_volume": "kg",
+      "running_km": "km"
+    },
+    "amount": {
+      "kg": "{value} kg",
+      "pct": "%{value}",
+      "km": "{value} km"
+    },
+    "value": "{current} → {target}",
+    "reached": "{current}, {target} hedefine ulaşıldı",
+    "part": "yolun %{percent} kadarı",
+    "barLabel": "{name}: yolun ne kadarı",
+    "target": "Hedef {target}",
+    "none": "Son 28 günde değer yok.",
+    "noneWeekly": "Son 8 haftada değer yok.",
+    "insufficient": "Bir çizgi için henüz yeterli değer yok.",
+    "projection": "Bu çizgide yaklaşık {date}",
+    "by": "Hedef tarihi {date}",
+    "ended": "Bitti",
+    "new": "Yeni hedef",
+    "change": "Değiştir",
+    "end": "Bitir",
+    "delete": "Sil",
+    "deleteTitle": "Bu hedef silinsin mi?",
+    "deleteBody": "Hedef kalıcı olarak kaldırılır. Tartıların, antrenmanların ve koşuların kalır.",
+    "toast": {
+      "created": "Hedef kondu",
+      "saved": "Hedef kaydedildi",
+      "ended": "Hedef bitirildi",
+      "deleted": "Hedef silindi"
+    },
+    "form": {
+      "newTitle": "Yeni hedef",
+      "changeTitle": "Hedefi değiştir",
+      "kind": "Tür",
+      "lift": "Kaldırış",
+      "pickLift": "Bir kaldırış seç",
+      "needsLift": "Önce bir kaldırış seç.",
+      "liftsFailed": "Egzersizler yüklenemedi. Sayfayı yenile.",
+      "target": "Hedef ({unit})",
+      "targetHint": "0'dan büyük ve {limit} altında.",
+      "missing": "Bir hedef gir.",
+      "range": "0'dan büyük, {limit} altında ve en çok iki ondalıklı bir sayı gir.",
+      "date": "Hedef tarihi (isteğe bağlı)",
+      "dateHint": "Tarihsiz bir hedef için boş bırak.",
+      "twin": "Bu türde zaten aktif bir hedefin var. Önce onu bitir.",
+      "twinLift": "Bu kaldırış için zaten aktif bir hedefin var. Önce onu bitir.",
+      "create": "Hedefi koy",
+      "save": "Kaydet"
+    },
+    "errors": {
+      "activeExists": "Bu türde zaten aktif bir hedefin var. Önce onu bitir.",
+      "exerciseNotFound": "Bu egzersiz kullanılamıyor. Başka birini seç.",
+      "notFound": "Bu hedef artık yok. Sayfayı yenile.",
+      "failed": "Bu olmadı. Yeniden dene."
+    }
   }
 }

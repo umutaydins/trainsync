@@ -8,6 +8,7 @@ import { PageTitle } from "@/components/ui/page-header";
 import { Empty } from "@/components/ui/states";
 import { Block, BlockFailure } from "@/features/progress/components/block";
 import { EnduranceBlock } from "@/features/progress/components/endurance-block";
+import { GoalsBlock } from "@/features/progress/components/goals-block";
 import { BodyBlock, ConsistencyBlock, NutritionBlock } from "@/features/progress/components/habit-blocks";
 import { KcalChart } from "@/features/progress/components/kcal-chart";
 import { LiftsBlock } from "@/features/progress/components/lifts-block";
@@ -35,9 +36,13 @@ export function ProgressView({ data }: { data: ProgressData }) {
       <PageTitle title={t("title")} subtitle={subtitle} />
       <PeriodSwitcher query={query} today={data.today} />
       {isFresh(data) ? (
-        <FreshEmpty />
+        <>
+          <FreshEmpty />
+          <GoalsBlock goals={data.goals} period={period} />
+        </>
       ) : (
         <>
+          <GoalsBlock goals={data.goals} period={period} />
           <Block id="volume" title={t("volume.title")} period={period}>
             {!data.distance.ok && !data.tonnage.ok ? (
               <BlockFailure error={data.distance.error} />
