@@ -37,6 +37,7 @@ const BLOCKLIST = [
   // body and weight shaming
   "fat loss", "obese", "obesity", "overweight", "underweight", "skinny", "chubby", "flabby", "bulky",
   "ugly", "beach body", "bikini", "slim down", "get rid of", "problem area", "love handles", "fatty",
+  "ideal weight", "low weight",
 ];
 
 const PATTERN = new RegExp(`\\b(${BLOCKLIST.map((w) => w.replace(/ /g, "\\s+")).join("|")})\\b`, "i");
@@ -119,7 +120,16 @@ describe("neutral nutrition copy", () => {
  * above, and Turkish verdicts, body words and commands.
  */
 const TURKISH = ["iyi", "kötü", "kaçamak", "suçlu", "günah", "başarısız", "aşırı", "zayıf", "fazla kilo", "ideal kilo", "yasak", "şişman", "obez", "olmalı", "gerekir"];
-const TR_PATTERN = new RegExp(`(^|[^\\p{L}])(${TURKISH.join("|")})($|[^\\p{L}])`, "iu");
+const TR_PATTERN = new RegExp(`(^|[^\\p{L}])(${TURKISH.join("|")})($|[^\\p{L}])`, "u");
+
+/**
+ * The `i` flag does not fold the Turkish capital `İ` to `i`, also with `u`, so each text is
+ * lower-cased by the Turkish rules first ("İdeal kilo" → "ideal kilo") and the list stays in
+ * lower case.
+ */
+function hasTurkishWord(text: string): boolean {
+  return TR_PATTERN.test(text.toLocaleLowerCase("tr"));
+}
 
 function texts(node: unknown): string[] {
   if (typeof node === "string") return [node];
@@ -127,23 +137,28 @@ function texts(node: unknown): string[] {
 }
 
 describe("neutral words in the body, weight and goal messages (P9.8)", () => {
-  const SECTIONS = ["weight", "body", "bodyComp", "goals", "goalLine", "health"] as const;
+  const SECTIONS = ["weight", "body", "bodyComp", "relative", "weekly", "goals", "goalLine", "health"] as const;
   it.each(SECTIONS)("progress.%s", (section) => {
     const en = texts(MESSAGES.en.progress[section]);
     const tr = texts(MESSAGES.tr.progress[section]);
     expect(en.length).toBeGreaterThan(0);
     expect(en.filter((text) => PATTERN.test(text))).toEqual([]);
-    expect(tr.filter((text) => TR_PATTERN.test(text))).toEqual([]);
+    expect(tr.filter(hasTurkishWord)).toEqual([]);
   });
 
   it("the lists catch what they are for", () => {
     expect(PATTERN.test("You are overweight")).toBe(true);
     expect(PATTERN.test("You should eat less")).toBe(true);
-    expect(TR_PATTERN.test("Bu kilo iyi")).toBe(true);
-    expect(TR_PATTERN.test("Aşırı kalori")).toBe(true);
-    expect(TR_PATTERN.test("Fazla kilo verdin")).toBe(true);
+    expect(PATTERN.test("Relative strength at your ideal weight")).toBe(true);
+    expect(hasTurkishWord("Bu kilo iyi")).toBe(true);
+    expect(hasTurkishWord("Aşırı kalori")).toBe(true);
+    expect(hasTurkishWord("Fazla kilo verdin")).toBe(true);
+    // A text that begins with the capital "İ" (QA round 1, finding 1).
+    expect(hasTurkishWord("İdeal kilo")).toBe(true);
+    expect(hasTurkishWord("İyi gidiyorsun")).toBe(true);
     // A word inside another is no match: "iyileşme" is not "iyi".
-    expect(TR_PATTERN.test("iyileşme")).toBe(false);
+    expect(hasTurkishWord("iyileşme")).toBe(false);
+    expect(hasTurkishWord("İyileşme")).toBe(false);
   });
 });
 
