@@ -54,14 +54,19 @@ table, `RULES` in `lib/upstream.ts`, and are tested table-driven (`tests/bff-wri
 | `/v1/me/hevy/webhook-secret`                                        | POST, DELETE                  |
 | `/v1/me/hevy/exercises`                                             | GET                           |
 | `/v1/me/hevy/exercises/{template_id}`                               | PUT                           |
+| `/v1/body/trend`, `/v1/body/daily-totals`, `/v1/body/measurements` | GET                           |
+| `/v1/goals`                                                         | GET, POST                     |
+| `/v1/goals/{id}`                                                    | PATCH, DELETE                 |
+| `/v1/goals/{id}/progress`                                           | GET                           |
 | `/v1/admin/invites`, `/v1/admin/users`                              | GET, POST                     |
 | `/v1/admin/invites/{id}`                                            | DELETE                        |
 | `/v1/admin/users/{id}/reset-link`                                   | POST                          |
 | `/v1/nutrition/foods/{id}`, `/v1/training/exercises/{id}`           | GET, POST, PUT, DELETE, PATCH |
 | `/v1/training/**`, `/v1/nutrition/**`, `/v1/checkins/**`            | GET, POST, PUT, DELETE        |
 
-The table is `RULES` as it stands after P9.18: the account (`/v1/me`), Admin and further
-statistics rows came with Phase 8, the `/v1/me/hevy` rows with P9.18. `{id}` is 1 to 20 digits;
+The table is `RULES` as it stands after P9.8: the account (`/v1/me`), Admin and further
+statistics rows came with Phase 8, the `/v1/me/hevy` rows with P9.18, the body and goal rows with
+P9.8. `{id}` is 1 to 20 digits;
 `{template_id}` is Hevy's template id, 1 to 64 letters, digits and hyphens (8 characters for a
 built-in template, a UUID for the user's own). The first rule that matches a path decides.
 
@@ -130,8 +135,9 @@ part needs no BFF change.
 - New read endpoints must be added to the allowlist in `lib/upstream.ts` deliberately. Anything
   new under `/v1/training`, `/v1/nutrition` or `/v1/checkins` is reachable (GET/POST/PUT/DELETE)
   without a BFF change; other prefixes need a new row in `RULES`. `PATCH` is allowed only on
-  `/v1/me`, `/v1/me/settings`, `/v1/me/hevy` (the routine push switch, P9.18),
-  `/v1/nutrition/foods/{id}` and `/v1/training/exercises/{id}` (partial updates).
+  `/v1/me`, `/v1/me/settings`, `/v1/me/hevy` (the routine push switch, P9.18), `/v1/goals/{id}`
+  (a goal's target, date or end, P9.8), `/v1/nutrition/foods/{id}` and
+  `/v1/training/exercises/{id}` (partial updates).
 - Writes only work when the dashboard is opened at exactly `WEB_PUBLIC_URL` (scheme, host and
   port): `http://127.0.0.1:3000` against `http://localhost:3000` gets 403 on every write.
 - The dashboard password is the only secret between the internet and the data if `web` is exposed:

@@ -52,6 +52,12 @@ export const RULES: readonly { pattern: RegExp; methods: readonly Method[] }[] =
   { pattern: /^\/v1\/me\/hevy\/webhook-secret$/, methods: ["POST", "DELETE"] },
   { pattern: /^\/v1\/me\/hevy\/exercises$/, methods: READ },
   { pattern: /^\/v1\/me\/hevy\/exercises\/[A-Za-z0-9-]{1,64}$/, methods: PUT_ONLY },
+  // The body and the goals (P9.8, ADR 0042): the progress hub reads the trend, the samples and the
+  // daily totals, and makes, changes, ends and deletes goals. No screen writes a measurement.
+  { pattern: /^\/v1\/body\/(?:trend|daily-totals|measurements)$/, methods: READ },
+  { pattern: /^\/v1\/goals$/, methods: ["GET", "POST"] },
+  { pattern: /^\/v1\/goals\/\d{1,20}$/, methods: ["PATCH", "DELETE"] },
+  { pattern: /^\/v1\/goals\/\d{1,20}\/progress$/, methods: READ },
   { pattern: /^\/v1\/me\/export$/, methods: READ },
   { pattern: /^\/v1\/me\/coach-preview$/, methods: READ },
   // Owner only; the API answers 403 to everyone else.
