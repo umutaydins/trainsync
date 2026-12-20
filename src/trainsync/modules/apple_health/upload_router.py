@@ -7,18 +7,26 @@ or health token opens them. The credential is checked first, with one answer for
 before the body is read. The body of a piece is never declared as a parameter: the route reads it
 as it comes, and no answer of the framework can repeat it.
 
-Part 0 of P9.3: the contract. The refusal of the credential is real; every other call answers
-`501 not built yet`, which the API document does not list. Part 2 builds the routes.
+A piece is written to the import's file as it comes and counted afterwards, under the import's
+row: a crash in between leaves bytes beyond the count, which the next piece cuts away. With the last
+piece the import is `queued` and its read is queued (P9.3, part 3 runs it).
 """
 
+from dataclasses import dataclass
+from pathlib import Path as FilePath
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Request, Security, status
+from fastapi import APIRouter, Depends, Path, Request, Security, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.exc import SQLAlchemyError
+from starlette.requests import ClientDisconnect
 
-from trainsync.core.deps import ClockDep, SessionmakerDep
+from trainsync.core.deps import ClockDep, JobQueueDep, SessionmakerDep, SettingsDep
+from trainsync.core.jobs import JobQueue
+from trainsync.core.logging import get_logger
+from trainsync.core.metrics import HEALTH_IMPORT_BYTES_RECEIVED
 from trainsync.core.security import token_hash
-from trainsync.modules.apple_health.import_repository import import_for_token
+from trainsync.modules.apple_health.import_repository import count_piece, import_for_token
 from trainsync.modules.apple_health.import_schemas import (
     CREDENTIAL_REFUSED,
     FREE_BYTES_KEPT,
@@ -35,9 +43,19 @@ from trainsync.modules.apple_health.import_schemas import (
     RefusalCode,
     UploadStateOut,
     refusal_example,
+    wrong_offset,
 )
-from trainsync.modules.apple_health.models import HealthImport
+from trainsync.modules.apple_health.models import HealthImport, ImportState
 from trainsync.modules.apple_health.refusals import ImportRefusedError, ImportRoute
+from trainsync.modules.apple_health.upload import (
+    PieceFault,
+    PieceNotStoredError,
+    free_bytes,
+    upload_file,
+    write_piece,
+)
+
+log = get_logger(__name__)
 
 _import_token = HTTPBearer(
     scheme_name="HealthImportToken",
@@ -83,24 +101,34 @@ def _id_of(request: Request) -> int | None:
     return number if 0 < number <= _MAX_ID else None
 
 
+@dataclass(frozen=True, slots=True)
+class TokenUpload:
+    """The import the token opens, as the look-up found it, and the token's SHA-256."""
+
+    row: HealthImport
+    token_hash: bytes
+
+
 async def _upload_of(
     request: Request,
     sessionmaker: SessionmakerDep,
     clock: ClockDep,
     bearer: Annotated[HTTPAuthorizationCredentials | None, Security(_import_token)],
-) -> HealthImport:
-    """The import whose token was sent, if it is the one the path names."""
+) -> TokenUpload:
+    """The import whose token was sent, if it is the one the path names. No transaction stays
+    open: the piece is written before its count takes the row."""
     import_id = _id_of(request)
     if bearer is None or import_id is None:
         raise _refused()
+    hashed = token_hash(bearer.credentials)
     async with sessionmaker() as session:
-        found = await import_for_token(session, token_hash(bearer.credentials), import_id, clock())
+        found = await import_for_token(session, hashed, import_id, clock())
     if found is None:
         raise _refused()
-    return found
+    return TokenUpload(found, hashed)
 
 
-UploadOf = Annotated[HealthImport, Depends(_upload_of)]
+UploadOf = Annotated[TokenUpload, Depends(_upload_of)]
 
 
 def _refused() -> ImportRefusedError:
@@ -112,9 +140,41 @@ def _refused() -> ImportRefusedError:
     )
 
 
-def _not_built() -> HTTPException:
-    """Stands in for the routes until part 2 of P9.3: no answer of theirs."""
-    return HTTPException(status.HTTP_501_NOT_IMPLEMENTED, "not built yet")
+def _refusal_of(
+    status_code: int, code: RefusalCode, detail: str, received: int | None = None
+) -> ImportRefusedError:
+    headers = {"Retry-After": str(NO_ROOM_RETRY_S)} if code is RefusalCode.NO_ROOM else None
+    return ImportRefusedError(
+        status_code,
+        ImportRefusalOut(code=code, detail=detail, received=received),
+        headers=headers,
+    )
+
+
+def _state_of(row: HealthImport) -> UploadStateOut:
+    return UploadStateOut(
+        id=row.id,
+        state=ImportState(row.state),
+        size=row.size_bytes,
+        received=row.received_bytes,
+        piece_bytes=PIECE_BYTES,
+        expires_at=row.expires_at,
+    )
+
+
+def _length_of(request: Request) -> int | None:
+    """The piece's bytes, as its `Content-Length` says: digits, nothing else."""
+    raw = request.headers.get("content-length", "")
+    return int(raw) if raw.isascii() and raw.isdecimal() else None
+
+
+async def _queue_read(queue: JobQueue, import_id: int) -> None:
+    """The read of a whole file. A queue that cannot be reached is no fault of the piece: the same
+    piece sent again queues it again (and the sweep is to, in P9.3's part 3)."""
+    try:
+        await queue.enqueue_health_import_read(import_id)
+    except Exception as error:  # the piece is stored: the queue is told again later
+        log.warning("health_import_queue_failed", import_id=import_id, error=type(error).__name__)
 
 
 def _refusal(description: str, *examples: tuple[str, dict[str, Any]]) -> dict[str, Any]:
@@ -139,7 +199,7 @@ def _refusal(description: str, *examples: tuple[str, dict[str, Any]]) -> dict[st
 async def upload_state(
     upload: UploadOf, import_id: Annotated[int, Path(examples=[12])]
 ) -> UploadStateOut:
-    raise _not_built()
+    return _state_of(upload.row)
 
 
 @router.put(
@@ -218,8 +278,93 @@ async def upload_state(
     },
 )
 async def put_piece(
+    request: Request,
     upload: UploadOf,
     import_id: Annotated[int, Path(examples=[12])],
     offset: Annotated[int, Path(ge=0, examples=[3 * PIECE_BYTES])],
+    sessionmaker: SessionmakerDep,
+    clock: ClockDep,
+    settings: SettingsDep,
+    queue: JobQueueDep,
 ) -> UploadStateOut:
-    raise _not_built()
+    row = upload.row
+    length = _length_of(request)
+    if length is None:
+        raise _refusal_of(
+            status.HTTP_411_LENGTH_REQUIRED, RefusalCode.LENGTH_REQUIRED, LENGTH_REQUIRED
+        )
+    if offset + length <= row.received_bytes:  # sent before: nothing changes
+        if row.state == ImportState.QUEUED:
+            await _queue_read(queue, row.id)
+        return _state_of(row)
+    if offset != row.received_bytes:
+        raise _refusal_of(
+            status.HTTP_409_CONFLICT,
+            RefusalCode.WRONG_OFFSET,
+            wrong_offset(row.received_bytes),
+            received=row.received_bytes,
+        )
+    if length > PIECE_BYTES or offset + length > row.size_bytes:
+        raise _refusal_of(status.HTTP_413_CONTENT_TOO_LARGE, RefusalCode.TOO_LARGE, PIECE_TOO_LARGE)
+    root = FilePath(settings.health_import_dir)
+    if free_bytes(root) - length < FREE_BYTES_KEPT:
+        raise _refusal_of(status.HTTP_503_SERVICE_UNAVAILABLE, RefusalCode.NO_ROOM, NO_ROOM)
+    await _write(request, row, offset, length, root)
+    try:
+        async with sessionmaker.begin() as session:
+            done = await count_piece(session, upload.token_hash, row.id, offset, length, clock())
+    except SQLAlchemyError as error:
+        log.error(
+            "health_import_piece_failed",
+            import_id=row.id,
+            reason="database",
+            error=type(error).__name__,
+        )
+        raise _refusal_of(
+            status.HTTP_503_SERVICE_UNAVAILABLE, RefusalCode.NOT_STORED, NOT_STORED
+        ) from None
+    if done is None:  # the import ended, or its token went, while the piece was written
+        raise _refused()
+    if not done.counted:
+        raise _refusal_of(
+            status.HTTP_409_CONFLICT,
+            RefusalCode.WRONG_OFFSET,
+            wrong_offset(done.row.received_bytes),
+            received=done.row.received_bytes,
+        )
+    HEALTH_IMPORT_BYTES_RECEIVED.inc(length)
+    if done.row.state == ImportState.QUEUED:
+        log.info("health_import_uploaded", user_id=done.row.user_id, import_id=row.id)
+        await _queue_read(queue, row.id)
+    return _state_of(done.row)
+
+
+async def _write(
+    request: Request, row: HealthImport, offset: int, length: int, root: FilePath
+) -> None:
+    """The piece into the import's file, or the refusal that says why it is not there."""
+    try:
+        await write_piece(upload_file(root, row.id), offset, length, request.stream())
+    except PieceNotStoredError as error:
+        if error.fault is PieceFault.GONE:  # the import has ended: its file went with it
+            raise _refused() from None
+        if error.fault is PieceFault.TOO_LARGE:
+            raise _refusal_of(
+                status.HTTP_413_CONTENT_TOO_LARGE, RefusalCode.TOO_LARGE, PIECE_TOO_LARGE
+            ) from None
+        if error.fault in (PieceFault.NO_ROOM, PieceFault.FAILED):
+            reason = "no_room" if error.fault is PieceFault.NO_ROOM else "disk"
+            log.error(
+                "health_import_piece_failed", import_id=row.id, reason=reason, error=error.error
+            )
+        if error.fault is PieceFault.NO_ROOM:
+            raise _refusal_of(
+                status.HTTP_503_SERVICE_UNAVAILABLE, RefusalCode.NO_ROOM, NO_ROOM
+            ) from None
+        raise _refusal_of(
+            status.HTTP_503_SERVICE_UNAVAILABLE, RefusalCode.NOT_STORED, NOT_STORED
+        ) from None
+    except ClientDisconnect:  # the body broke off: whoever sent it is gone
+        raise _refusal_of(
+            status.HTTP_503_SERVICE_UNAVAILABLE, RefusalCode.NOT_STORED, NOT_STORED
+        ) from None

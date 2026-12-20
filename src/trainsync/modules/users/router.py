@@ -1,14 +1,17 @@
 """`/v1/me`: the signed-in user's profile, password, sessions and settings."""
 
 from decimal import Decimal
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Response, status
 from fastapi.responses import JSONResponse
 
 from trainsync.core.deps import ClockDep, JobQueueDep, SessionmakerDep, SettingsDep
 from trainsync.core.errors import UNAUTHORIZED, error
+from trainsync.core.logging import get_logger
 from trainsync.core.security import verify_password
 from trainsync.core.settings import BotIntensity, BotLang, BotProfanity, BotTone, Settings
+from trainsync.modules.apple_health.upload import remove_upload
 from trainsync.modules.auth import service
 from trainsync.modules.auth.dependencies import CurrentUser
 from trainsync.modules.auth.errors import AuthError
@@ -35,6 +38,7 @@ from trainsync.modules.users.schemas import (
 from trainsync.modules.users.settings import FIELDS, UserSettingsRepository, effective
 
 router = APIRouter(prefix="/v1/me", tags=["me"], responses=UNAUTHORIZED)
+log = get_logger(__name__)
 
 NOT_FOUND = error("No such session of yours", "session not found")
 
@@ -230,6 +234,7 @@ async def delete_me(
     sessionmaker: SessionmakerDep,
     clock: ClockDep,
     queue: JobQueueDep,
+    settings: SettingsDep,
 ) -> Response:
     if principal.is_owner:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "the owner account cannot be deleted")
@@ -238,6 +243,14 @@ async def delete_me(
     if user is None or not await verify_password(body.password, user.password_hash):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "the password is wrong")
     async with sessionmaker.begin() as session:
-        await delete_account(session, principal.user_id, clock())
+        cancelled = await delete_account(session, principal.user_id, clock())
+    for import_id in cancelled:  # the files of the imports that had not ended
+        remove_upload(Path(settings.health_import_dir), import_id)
+        log.info(
+            "health_import_cancelled",
+            user_id=principal.user_id,
+            import_id=import_id,
+            by="account_deleted",
+        )
     await queue.enqueue_purge_user(principal.user_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

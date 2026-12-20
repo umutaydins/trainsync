@@ -1,15 +1,26 @@
 """`/v1/me/apple-health/imports`: open, list, read and cancel my imports of an Apple Health export,
 and give an upload a new token (P9.3, ADR 0050).
 
-Part 0 of P9.3: the contract. A caller who is not signed in gets `401`; every other call answers
-`501 not built yet`, which the API document does not list. Part 2 builds the routes.
+An open checks, in this order: the size against `HEALTH_IMPORT_MAX_BYTES`, the user's import that
+has not ended, the opens of the last 24 hours, the files of every user's open imports against
+`HEALTH_IMPORT_TOTAL_BYTES`, and the free disk. The import's directory and empty file are made in
+the transaction of its row. A cancel removes the directory after its commit.
 """
 
+import math
+from datetime import datetime, timedelta
+from pathlib import Path as FilePath
 from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Path, status
+from fastapi import APIRouter, HTTPException, Path, Response, status
+from sqlalchemy.exc import IntegrityError
 
+from trainsync.core.deps import ClockDep, SessionmakerDep, SettingsDep
 from trainsync.core.errors import UNAUTHORIZED, error
+from trainsync.core.logging import get_logger
+from trainsync.core.security import new_token, token_hash
+from trainsync.core.settings import Settings
+from trainsync.modules.apple_health.import_repository import ImportRepository, open_bytes
 from trainsync.modules.apple_health.import_schemas import (
     FREE_BYTES_KEPT,
     IMPORT_ENDED,
@@ -25,6 +36,7 @@ from trainsync.modules.apple_health.import_schemas import (
     TOO_MANY_IMPORTS,
     UPLOAD_HOURS,
     UPLOAD_PATH,
+    ImportCounts,
     ImportListOut,
     ImportOpenedOut,
     ImportOpenIn,
@@ -32,12 +44,23 @@ from trainsync.modules.apple_health.import_schemas import (
     ImportRefusalOut,
     ImportTokenOut,
     RefusalCode,
+    fault_text,
     file_too_large,
     refusal_example,
 )
-from trainsync.modules.apple_health.models import ImportState
-from trainsync.modules.apple_health.refusals import ImportRoute
+from trainsync.modules.apple_health.models import (
+    ENDED_STATES,
+    HealthImport,
+    ImportFault,
+    ImportState,
+)
+from trainsync.modules.apple_health.refusals import ImportRefusedError, ImportRoute
+from trainsync.modules.apple_health.upload import free_bytes, make_upload, remove_upload
 from trainsync.modules.auth.dependencies import CurrentUser
+
+log = get_logger(__name__)
+# The window of `OPENS_PER_DAY`.
+_DAY = timedelta(hours=24)
 
 router = APIRouter(
     prefix=IMPORTS_PATH, tags=["me"], responses=UNAUTHORIZED, route_class=ImportRoute
@@ -67,9 +90,45 @@ def _retry_after(description: str) -> dict[str, Any]:
     return {"Retry-After": {"description": description, "schema": {"type": "integer"}}}
 
 
-def _not_built() -> HTTPException:
-    """Stands in for the routes until part 2 of P9.3: no answer of theirs."""
-    return HTTPException(status.HTTP_501_NOT_IMPLEMENTED, "not built yet")
+def _refused(
+    status_code: int,
+    code: RefusalCode,
+    detail: str,
+    *,
+    retry_after: int | None = None,
+    **beside: int | ImportState,
+) -> ImportRefusedError:
+    headers = None if retry_after is None else {"Retry-After": str(retry_after)}
+    refusal = ImportRefusalOut.model_validate({"code": code, "detail": detail, **beside})
+    return ImportRefusedError(status_code, refusal, headers=headers)
+
+
+def _not_found() -> HTTPException:
+    return HTTPException(status.HTTP_404_NOT_FOUND, NOT_FOUND)
+
+
+def _import_out(row: HealthImport, settings: Settings) -> ImportOut:
+    fault = ImportFault(row.error) if row.error is not None else None
+    return ImportOut(
+        id=row.id,
+        state=ImportState(row.state),
+        size=row.size_bytes,
+        received=row.received_bytes,
+        read=row.read_bytes,
+        attempts=row.attempts,
+        created_at=row.created_at,
+        expires_at=row.expires_at,
+        uploaded_at=row.uploaded_at,
+        started_at=row.started_at,
+        finished_at=row.finished_at,
+        counts=ImportCounts.model_validate(row.counts),
+        error=fault,
+        error_text=fault_text(fault, settings) if fault is not None else None,
+    )
+
+
+def _seconds_until(moment: datetime, now: datetime) -> int:
+    return max(1, math.ceil((moment - now).total_seconds()))
 
 
 @router.post(
@@ -131,8 +190,84 @@ def _not_built() -> HTTPException:
         },
     },
 )
-async def open_import(principal: CurrentUser, body: ImportOpenIn) -> ImportOpenedOut:
-    raise _not_built()
+async def open_import(
+    principal: CurrentUser,
+    body: ImportOpenIn,
+    response: Response,
+    sessionmaker: SessionmakerDep,
+    clock: ClockDep,
+    settings: SettingsDep,
+) -> ImportOpenedOut:
+    now = clock()
+    if body.size > settings.health_import_max_bytes:
+        raise _refused(
+            status.HTTP_413_CONTENT_TOO_LARGE,
+            RefusalCode.TOO_LARGE,
+            file_too_large(settings.health_import_max_bytes),
+        )
+    root = FilePath(settings.health_import_dir)
+    token = new_token()
+    made: int | None = None
+    try:
+        async with sessionmaker.begin() as session:
+            imports = ImportRepository(session, principal.user_id)
+            await _may_open(imports, now)
+            if await open_bytes(session) + body.size > settings.health_import_total_bytes:
+                raise _no_room()
+            if free_bytes(root) < body.size + FREE_BYTES_KEPT:
+                raise _no_room()
+            row = await imports.add(body.size, token_hash(token), now)
+            made = row.id
+            make_upload(root, row.id)
+    except IntegrityError:  # another open of the user's came first
+        async with sessionmaker() as session:
+            current = await ImportRepository(session, principal.user_id).open_one()
+        raise _open_already(current.id if current is not None else 0) from None
+    except BaseException:
+        if made is not None:  # the row went with the transaction: so does its directory, if any
+            remove_upload(root, made)
+        raise
+    log.info("health_import_opened", user_id=principal.user_id, import_id=row.id, size=body.size)
+    response.headers["Cache-Control"] = "no-store"
+    return ImportOpenedOut(
+        id=row.id,
+        state=ImportState.UPLOADING,
+        size=row.size_bytes,
+        received=0,
+        piece_bytes=PIECE_BYTES,
+        upload_url=f"{settings.public_api_base_url}{UPLOAD_PATH}/{row.id}",
+        authorization=f"Bearer {token}",
+        expires_at=row.expires_at,
+    )
+
+
+async def _may_open(imports: ImportRepository, now: datetime) -> None:
+    """Raises if the user has an import that has not ended, or opened `OPENS_PER_DAY` in the
+    24 hours before `now`."""
+    current = await imports.open_one()
+    if current is not None:
+        raise _open_already(current.id)
+    opened = await imports.opened_since(now - _DAY)
+    if len(opened) >= OPENS_PER_DAY:
+        raise _refused(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            RefusalCode.TOO_MANY_IMPORTS,
+            TOO_MANY_IMPORTS,
+            retry_after=_seconds_until(opened[-OPENS_PER_DAY] + _DAY, now),
+        )
+
+
+def _open_already(import_id: int) -> ImportRefusedError:
+    return _refused(status.HTTP_409_CONFLICT, RefusalCode.IMPORT_OPEN, IMPORT_OPEN, id=import_id)
+
+
+def _no_room() -> ImportRefusedError:
+    return _refused(
+        status.HTTP_503_SERVICE_UNAVAILABLE,
+        RefusalCode.NO_ROOM,
+        NO_ROOM,
+        retry_after=NO_ROOM_RETRY_S,
+    )
 
 
 @router.get(
@@ -144,8 +279,12 @@ async def open_import(principal: CurrentUser, body: ImportOpenIn) -> ImportOpene
     ),
     response_model=ImportListOut,
 )
-async def list_imports(principal: CurrentUser) -> ImportListOut:
-    raise _not_built()
+async def list_imports(
+    principal: CurrentUser, sessionmaker: SessionmakerDep, clock: ClockDep, settings: SettingsDep
+) -> ImportListOut:
+    async with sessionmaker() as session:
+        rows = await ImportRepository(session, principal.user_id).listed(clock())
+    return ImportListOut(imports=[_import_out(row, settings) for row in rows])
 
 
 @router.get(
@@ -159,8 +298,17 @@ async def list_imports(principal: CurrentUser) -> ImportListOut:
     response_model=ImportOut,
     responses={404: NOT_FOUND_ANSWER},
 )
-async def get_import(principal: CurrentUser, import_id: ImportId) -> ImportOut:
-    raise _not_built()
+async def get_import(
+    principal: CurrentUser,
+    import_id: ImportId,
+    sessionmaker: SessionmakerDep,
+    settings: SettingsDep,
+) -> ImportOut:
+    async with sessionmaker() as session:
+        row = await ImportRepository(session, principal.user_id).get(import_id)
+    if row is None:
+        raise _not_found()
+    return _import_out(row, settings)
 
 
 @router.delete(
@@ -185,8 +333,29 @@ async def get_import(principal: CurrentUser, import_id: ImportId) -> ImportOut:
         ),
     },
 )
-async def cancel_import(principal: CurrentUser, import_id: ImportId) -> None:
-    raise _not_built()
+async def cancel_import(
+    principal: CurrentUser,
+    import_id: ImportId,
+    sessionmaker: SessionmakerDep,
+    clock: ClockDep,
+    settings: SettingsDep,
+) -> Response:
+    async with sessionmaker.begin() as session:
+        imports = ImportRepository(session, principal.user_id)
+        row = await imports.locked(import_id)
+        if row is None:
+            raise _not_found()
+        if row.state in ENDED_STATES:
+            raise _refused(
+                status.HTTP_409_CONFLICT,
+                RefusalCode.IMPORT_ENDED,
+                IMPORT_ENDED,
+                state=ImportState(row.state),
+            )
+        await imports.end(row, ImportState.CANCELLED, clock())
+    remove_upload(FilePath(settings.health_import_dir), import_id)
+    log.info("health_import_cancelled", user_id=principal.user_id, import_id=import_id, by="user")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post(
@@ -212,5 +381,22 @@ async def cancel_import(principal: CurrentUser, import_id: ImportId) -> None:
         ),
     },
 )
-async def new_upload_token(principal: CurrentUser, import_id: ImportId) -> ImportTokenOut:
-    raise _not_built()
+async def new_upload_token(
+    principal: CurrentUser,
+    import_id: ImportId,
+    response: Response,
+    sessionmaker: SessionmakerDep,
+    clock: ClockDep,
+) -> ImportTokenOut:
+    token = new_token()
+    async with sessionmaker.begin() as session:
+        row = await ImportRepository(session, principal.user_id).locked(import_id)
+        if row is None:
+            raise _not_found()
+        if row.state != ImportState.UPLOADING or row.expires_at <= clock():
+            raise _refused(status.HTTP_409_CONFLICT, RefusalCode.NOT_UPLOADING, NOT_UPLOADING)
+        row.token_hash = token_hash(token)
+        await session.flush()
+        received, expires_at = row.received_bytes, row.expires_at
+    response.headers["Cache-Control"] = "no-store"
+    return ImportTokenOut(authorization=f"Bearer {token}", expires_at=expires_at, received=received)

@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, a
 from tests.support.accounts import API_KEY, PASSWORD, Account, client, create_user, signed_in
 from tests.support.apple_health import REFUSED, new_token, ok, send
 from tests.support.factories import create_athlete, strava_activity
+from tests.support.health_imports import files_of, open_through_api, put_piece
 from tests.support.hevy_connections import connect_hevy, connection_of, hevy_rows
 from tests.support.hevy_links import builtin_id, link_template
 from tests.support.hevy_workouts import hevy_workout_json, store_hevy_workout
@@ -237,6 +238,9 @@ async def test_export_has_every_row_of_mine_and_no_secret(
     alice_hevy = await _seed(app, sessionmaker, alice)
     await _seed(app, sessionmaker, bob)
     alice_phone, _ = await _phone(app, alice), await _phone(app, bob)
+    # P9.3: an import of an Apple Health export each, uploading.
+    alices_import, alice_upload = await open_through_api(app, alice, 1024)
+    await open_through_api(app, bob, 2048)
     async with signed_in(app, alice) as api:
         response = await api.get("/v1/me/export")
     assert response.status_code == 200
@@ -352,6 +356,12 @@ async def test_export_has_every_row_of_mine_and_no_secret(
     assert set(token) == {"user_id", "created_at", "last_request_at", "last_data_at"}
     assert token["last_request_at"] == token["last_data_at"] > token["created_at"]
     assert alice_phone.removeprefix("Bearer ") not in response.text
+    # P9.3: her import, as it stands, without its token's hash.
+    (health_import,) = document["tables"]["health_imports"]
+    assert (health_import["id"], health_import["state"]) == (alices_import, "uploading")
+    assert health_import["size_bytes"] == 1024
+    assert "token_hash" not in health_import
+    assert alice_upload.removeprefix("Bearer ") not in response.text
     assert hevy_key(alice.id) not in response.text
     assert alice_hevy.decode() not in response.text
 
@@ -364,6 +374,9 @@ async def test_delete_ends_access_at_once_and_the_purge_removes_everything(
     await _seed(app, sessionmaker, alice)
     await _seed(app, sessionmaker, bob)
     alice_phone, bob_phone = await _phone(app, alice), await _phone(app, bob)
+    # P9.3: an import each, uploading, with its file.
+    alices_import, alice_upload = await open_through_api(app, alice, 1024)
+    bobs_import, _ = await open_through_api(app, bob, 2048)
     bob_rows = await _rows_of(sessionmaker, bob.id)
     # P9.1: both have measurements and goals, so the purge below has them to remove.
     for rows in (bob_rows, await _rows_of(sessionmaker, alice.id)):
@@ -373,6 +386,7 @@ async def test_delete_ends_access_at_once_and_the_purge_removes_everything(
         assert {"programs": 1, "program_versions": 3, "workouts": 2}.items() <= rows.items()
         assert {"proposals": 4, "nutrition_profile": 1}.items() <= rows.items()
         assert {"health_ingest_tokens": 1, "daily_totals": 2}.items() <= rows.items()  # P9.2
+        assert rows["health_imports"] == 1  # P9.3
     async with signed_in(app, alice) as api:
         assert (
             await api.request("DELETE", "/v1/me", json={"password": "wrong!"})
@@ -389,6 +403,15 @@ async def test_delete_ends_access_at_once_and_the_purge_removes_everything(
     assert ("health_ingest_tokens" in left, left["daily_totals"]) == (False, 2)
     refused = await send(app, alice_phone, "steps | 9000 | count | 2026-10-18")
     assert (refused.status_code, refused.content) == (401, REFUSED)
+    # P9.3: her import is cancelled and its file gone at once, its token with it; Bob's stays.
+    async with sessionmaker() as session:
+        states = dict(
+            (await session.execute(text("SELECT id, state FROM health_imports ORDER BY id"))).all()
+        )
+    assert states == {alices_import: "cancelled", bobs_import: "uploading"}
+    assert sorted(p.name for p in files_of(app).iterdir()) == [str(bobs_import)]
+    late = await put_piece(app, alice_upload, alices_import, 0, b"PK\x03\x04")
+    assert late.status_code == 401
 
     strava = Strava()
     assert await purge(sessionmaker, strava, alice.id) == "purged"

@@ -86,9 +86,9 @@ def _state_in(states: tuple[ImportState, ...]) -> str:
 class HealthImport(Base):
     """One import of one export file of a user's. The token of its upload is stored as its
     SHA-256 alone, and only while the import has not ended. The row is exported with the user's
-    data, without the hash, and goes with the account. No route writes it yet (P9.3, part 0): the
-    open, the pieces, the read and the sweep that deletes a row 30 days after it ended come in
-    parts 2 and 3."""
+    data, without the hash, and goes with the account. The routes open it, count its pieces,
+    cancel it and give it a new token (P9.3, part 2); the read and the sweep that deletes a row
+    30 days after it ended come in part 3."""
 
     __tablename__ = "health_imports"
     __table_args__ = (

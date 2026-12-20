@@ -25,6 +25,7 @@ from tests.support.apple_health import (
     rows_of,
     send,
 )
+from tests.support.health_imports import open_through_api
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.api.app import create_app
 from trainsync.modules.auth.models import User
@@ -127,6 +128,7 @@ CASES = {
     "an API key": "no_credential",
     "an API key after Bearer": "unknown_credential",
     "a session token": "unknown_credential",
+    "an import's token": "unknown_credential",  # P9.3: it opens its upload and nothing else
     "unknown": "unknown_credential",
     "replaced": "unknown_credential",
     "removed": "unknown_credential",
@@ -160,6 +162,8 @@ async def test_the_ingest_refuses_every_other_credential_with_one_answer(
         "a session token": {"Authorization": f"Bearer {(await login(app, alice))['token']}"},
         "unknown": {"Authorization": UNKNOWN},
     }
+    if case == "an import's token":
+        headers[case] = {"Authorization": (await open_through_api(app, alice, 1024))[1]}
     if case == "replaced":
         await new_token(app, alice)
     if case == "removed":

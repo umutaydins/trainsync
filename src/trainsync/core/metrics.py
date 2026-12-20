@@ -106,3 +106,7 @@ NOTIFICATIONS = Counter(
     "New-activity notification attempts by channel and outcome",
     ["channel", "outcome"],
 )
+# Apple Health import (P9.3, ADR 0050), in the API: what the pieces of uploads stored.
+HEALTH_IMPORT_BYTES_RECEIVED = Counter(
+    "health_import_bytes_received_total", "Bytes of Apple Health exports stored by their pieces"
+)

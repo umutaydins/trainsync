@@ -160,6 +160,8 @@ class ImportUploadCors:
                 allow_methods=["GET", "PUT"],
                 allow_headers=["Authorization", "Content-Type"],
                 allow_credentials=False,
+                # The page reads how long to wait after a `503 no_room` (contract check, B2).
+                expose_headers=["Retry-After"],
                 max_age=600,
             )
 

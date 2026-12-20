@@ -7,7 +7,10 @@ from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 
+from trainsync.core.logging import get_logger
 from trainsync.modules.apple_health.import_schemas import ImportRefusalOut
+
+log = get_logger(__name__)
 
 
 class ImportRefusedError(Exception):
@@ -24,7 +27,8 @@ class ImportRefusedError(Exception):
 
 class ImportRoute(APIRoute):
     """Answers an `ImportRefusedError`, also of a dependency, with its body; the fields that do
-    not belong to its code are left out, not sent as null."""
+    not belong to its code are left out, not sent as null. Each refusal is a line of its own: a
+    caller's mistake, not a fault (`info`)."""
 
     def get_route_handler(self) -> Callable[[Request], Coroutine[object, object, Response]]:
         handler = super().get_route_handler()
@@ -33,6 +37,11 @@ class ImportRoute(APIRoute):
             try:
                 return await handler(request)
             except ImportRefusedError as refused:
+                log.info(
+                    "health_import_refused",
+                    status=refused.status,
+                    code=refused.refusal.code.value,
+                )
                 return JSONResponse(
                     refused.refusal.model_dump(mode="json", exclude_none=True),
                     status_code=refused.status,

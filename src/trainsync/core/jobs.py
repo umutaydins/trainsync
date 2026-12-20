@@ -42,6 +42,8 @@ class JobQueue(Protocol):
 
     async def enqueue_nutrition_review(self, user_id: int, review_date: date) -> bool: ...
 
+    async def enqueue_health_import_read(self, import_id: int) -> bool: ...
+
 
 class CoachEvents(Protocol):
     """Workout events the worker's coach reacts to (P6.11, ADR 0030)."""
@@ -107,6 +109,12 @@ def hevy_summary_job_id(workout_id: int) -> str:
 
 def program_review_job_id(user_id: int) -> str:
     return f"proposals-review:{user_id}"
+
+
+def health_import_job_id(import_id: int) -> str:
+    """The read of an import's file (P9.3): queued again by a piece sent again, and by the sweep;
+    its result is not kept, so the id is free again once a run ended."""
+    return f"health_import:{import_id}"
 
 
 def nutrition_review_job_id(user_id: int) -> str:
@@ -245,6 +253,13 @@ class ArqJobQueue:
         ADR 0046). `False` while one is queued, waiting or running."""
         job = await self.pool.enqueue_job(
             "review_nutrition", user_id, review_date, _job_id=nutrition_review_job_id(user_id)
+        )
+        return job is not None
+
+    async def enqueue_health_import_read(self, import_id: int) -> bool:
+        """The read of an import whose whole file is there (P9.3, ADR 0050)."""
+        job = await self.pool.enqueue_job(
+            "health_import_read", import_id, _job_id=health_import_job_id(import_id)
         )
         return job is not None
 

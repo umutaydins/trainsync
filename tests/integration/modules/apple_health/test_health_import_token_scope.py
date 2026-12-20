@@ -2,8 +2,7 @@
 no other route, and nothing else opens those two. Every refused credential gets one and the same
 answer, before the body of a piece is read.
 
-Part 0 (the contract): the refusals are real, and what passes them answers `501 not built yet`
-until part 2 builds the routes.
+What passes the refusals is the route's own answer (part 2).
 """
 
 import json
@@ -34,7 +33,6 @@ from trainsync.modules.auth.models import User
 REFUSED = json.dumps(
     {"code": "credential_refused", "detail": CREDENTIAL_REFUSED}, separators=(",", ":")
 ).encode()
-NOT_BUILT = (501, {"detail": "not built yet"})
 
 
 class Body:
@@ -152,7 +150,7 @@ async def test_the_upload_refuses_every_other_credential_with_one_answer(
     assert response.headers["www-authenticate"] == "Bearer"
     assert read is False
     async with client(app, Authorization=bobs) as his:
-        assert (await his.get(upload_path(bobs_id))).status_code == NOT_BUILT[0]
+        assert (await his.get(upload_path(bobs_id))).status_code == 200
 
 
 async def test_a_refusal_comes_before_the_offset_is_read(
@@ -176,13 +174,15 @@ async def test_the_token_opens_both_routes_of_its_import_while_it_has_not_ended(
     alice: Account,
     state: ImportState,
 ) -> None:
-    """Up to the last moment of its upload; part 0 answers what passes with `501`."""
+    """Up to the last moment of its upload: what it gets is the route's answer, here the state and
+    a piece sent as a stream without its length."""
     import_id, token = await add_import(sessionmaker, alice.id, NOW, state)
     clock.advance(hours=24, microseconds=-1)
     async with client(app, Authorization=token) as browser:
         seen = await browser.get(upload_path(import_id))
     sent, _ = await _put(app, piece_path(import_id, 8 * 1024 * 1024), {"Authorization": token})
-    assert [(r.status_code, r.json()) for r in (seen, sent)] == [NOT_BUILT, NOT_BUILT]
+    assert (seen.status_code, seen.json()["id"], seen.json()["state"]) == (200, import_id, state)
+    assert (sent.status_code, sent.json()["code"]) == (411, "length_required")
 
 
 # ---------------------------------------------------------------- the token opens no other route
@@ -240,6 +240,10 @@ MINE = [
 ]
 
 
+# Signed in, with Alice's import uploading: another open waits for it, the rest is done.
+SIGNED_IN = dict(zip(MINE, [409, 200, 200, 204, 201], strict=True))
+
+
 @pytest.mark.parametrize(("method", "template"), MINE, ids=[f"{m} {p}" for m, p in MINE])
 async def test_a_user_s_routes_refuse_a_caller_who_is_not_signed_in(
     app: FastAPI,
@@ -262,7 +266,7 @@ async def test_a_user_s_routes_refuse_a_caller_who_is_not_signed_in(
         assert (response.status_code, response.json()) == (401, {"detail": detail})
     async with signed_in(app, alice) as api:  # it is the credential that was missing
         response = await api.request(method, path, json=body)
-    assert (response.status_code, response.json()) == NOT_BUILT
+    assert response.status_code == SIGNED_IN[(method, template)], response.text
 
 
 @pytest.mark.parametrize("size", [0, -1, 1.5, "1024", True, None])
@@ -272,4 +276,4 @@ async def test_an_open_refuses_a_size_that_is_no_whole_number_above_0(
     async with signed_in(app, alice) as api:
         response = await api.post(IMPORTS_PATH, json={"size": size})
         assert response.status_code == 422
-        assert (await api.post(IMPORTS_PATH, json={"size": 1})).status_code == NOT_BUILT[0]
+        assert (await api.post(IMPORTS_PATH, json={"size": 1})).status_code == 201

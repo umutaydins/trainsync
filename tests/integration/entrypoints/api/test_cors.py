@@ -130,6 +130,24 @@ async def test_the_preflight_allows_the_token_and_no_cookie(
     assert (foreign.status_code, ALLOW_ORIGIN in foreign.headers) == (400, False)
 
 
+async def test_retry_after_is_readable_by_the_web_s_page_on_the_upload_routes_alone(
+    app: FastAPI,
+) -> None:
+    """B2: a `503 no_room` says how long to wait, and the page may read it; no other route
+    exposes a header to it."""
+    exposed = set()
+    async with client(app) as api:
+        for method, template, path in _routes(app):
+            plain = await api.request(method, path, headers={"Origin": WEB})
+            if "access-control-expose-headers" in plain.headers:
+                assert plain.headers["access-control-expose-headers"] == "Retry-After"
+                exposed.add((method, template))
+        foreign = await api.get("/v1/health/imports/1", headers={"Origin": OTHERS[0]})
+    assert exposed == UPLOADS
+    # Starlette names it to every origin there; without an allowed origin it opens nothing.
+    assert ALLOW_ORIGIN not in foreign.headers
+
+
 async def test_a_refusal_of_the_upload_reaches_the_web_s_page(app: FastAPI) -> None:
     """The answer to a request from the web is readable by its page, a `401` too."""
     async with client(app, Origin=WEB) as api:

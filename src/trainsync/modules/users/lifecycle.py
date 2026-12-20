@@ -14,6 +14,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from trainsync.core.logging import get_logger
+from trainsync.modules.apple_health.import_repository import ImportRepository
 from trainsync.modules.apple_health.repository import HealthTokenRepository
 from trainsync.modules.auth.models import User
 from trainsync.modules.auth.repository import SessionRepository, UserRepository
@@ -26,11 +27,16 @@ from trainsync.modules.sync.disconnect import Deauthorizer, revoke_at_strava
 log = get_logger(__name__)
 
 
-async def delete_account(session: AsyncSession, user_id: int, now: datetime) -> None:
+async def delete_account(session: AsyncSession, user_id: int, now: datetime) -> list[int]:
+    """Marks the account deleted for the purge to remove. The user's imports of an Apple Health
+    export that had not ended are cancelled: their ids, whose directories the caller removes once
+    this has been committed (P9.3)."""
     # First: a phone's request that is being stored holds this row, and is waited for with nothing
     # held that it needs. From the commit on none comes in.
     await HealthTokenRepository(session, user_id).remove()
     await UserRepository(session).mark_deleted(user_id, now)
+    # After the user's row, as an import's batch takes them (P9.3, Plan, Q7).
+    cancelled = await ImportRepository(session, user_id).cancel_open(now)
     await SessionRepository(session).revoke_all(user_id, now)
     await session.execute(delete(TelegramChat).where(TelegramChat.user_id == user_id))
     athletes = AthleteRepository(session)
@@ -39,6 +45,7 @@ async def delete_account(session: AsyncSession, user_id: int, now: datetime) -> 
         await athletes.set_active(athlete.id, active=False)
     # No call to Hevy can be made any more; the purge's cascade removes the rows.
     await HevyConnectionRepository(session, user_id).start_disconnect()
+    return cancelled
 
 
 async def purge(
