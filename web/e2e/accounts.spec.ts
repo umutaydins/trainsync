@@ -18,12 +18,14 @@ const ZONE = "Europe/Istanbul";
 const KG = 40;
 const REPS = 10;
 
-test("invite → register → onboarding → Today → a workout → sign out → sign in → the workout in history", async ({ page, request }) => {
+test("invite → register → onboarding → Today → a workout → sign out → sign in → the workout in history", async ({ page, request, baseURL }) => {
   await page.setViewportSize(PHONE);
   const email = uniqueEmail("accounts");
   const invite = await createInvite(request, "e2e accounts");
-  // The API builds the link the owner shares: /register?invite=<code>.
-  expect(invite.url).toBe(`/register?invite=${invite.code}`);
+  // The API builds the link the owner shares on the web's own address, its DASHBOARD_PUBLIC_URL
+  // (set for the api since P9.3): /register?invite=<code> on the origin this browser opens.
+  const web = new URL(String(baseURL)).origin;
+  expect(invite.url).toBe(`${web}/register?invite=${invite.code}`);
 
   await test.step("the invite link opens the register form with the code filled in", async () => {
     await gotoReady(page, invite.url);
