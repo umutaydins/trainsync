@@ -85,9 +85,9 @@ src/trainsync/
     apple_health/  #   Apple Health by an iOS Shortcut: one token per user, stored as its SHA-256,
                    #   which opens the ingest and no other route (/v1/me/apple-health,
                    #   /v1/health/ingest, ADR 0049); samples and totals are written by body/;
-                   #   the import of the Health app's export (P9.3, ADR 0050; being built): an upload
-                   #   in pieces under a token of its own, straight from the browser
-                   #   (/v1/me/apple-health/imports, /v1/health/imports), read by a worker job
+                   #   the import of the Health app's export (P9.3, ADR 0050): an upload in pieces
+                   #   under a token of its own, straight from the browser (/v1/me/apple-health/
+                   #   imports, /v1/health/imports), read as a stream by a worker job, swept
     training/      #   exercises, programs and their versions (snapshot, diff, revert), workouts,
                    #   sets, progression, plates (/v1/training)
     body/          #   body measurements (sample, day and Hevy keys), the value per local day, trend
