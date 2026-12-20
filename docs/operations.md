@@ -158,12 +158,13 @@ SHA/tag, the revision to return to and the pre-deploy backup label. `scripts/mac
 so the LaunchAgent at login) starts the current tag from it when `.env.prod` leaves
 `TRAINSYNC_TAG` empty.
 
-### Before the first Phase 9 deploy (migrations 0020 to 0031)
+### Before the first Phase 9 deploy (migrations 0020 to 0032)
 
-The first deploy of Phase 9 runs migrations 0020 to 0031 at once: Hevy (P9.12 to P9.17), body
+The first deploy of Phase 9 runs migrations 0020 to 0032 at once: Hevy (P9.12 to P9.17), body
 measurements and goals (P9.1), program versions (P9.4), proposals (P9.5, P9.6), the kind of their
-messages in the chat (P9.9) and the health tokens with the totals of a day (P9.2). **A deploy that has
-P9.2 in it waits for two things**, which owner check 55 names. Migration 0024
+messages in the chat (P9.9), the health tokens with the totals of a day (P9.2) and the imports of an
+Apple Health export (P9.3). **A deploy that has P9.2 in it waits for two things**, which owner check 55
+names, and one that has P9.3 in it for a third, the privacy page of owner check 68. Migration 0024
 moves every `body_metrics` row into `body_measurements`, at 12:00 of its date in its user's time
 zone (`users.timezone`). A zone that PostgreSQL does not know stops it. The whole upgrade runs in one
 transaction, so the database stays at the revision it had before the deploy, and the deploy stops
@@ -205,8 +206,8 @@ tried on a throwaway `postgres:16.16-alpine3.24` with one unknown zone and with 
    5. `scripts/deploy.sh rollback --restored` — starts the previous images without touching
       the database.
 
-What a rollback of each Phase 9 migration loses, read from its `downgrade()`. All twelve declare
-`reversible = True`, so `make rollback` after the first Phase 9 deploy downgrades all twelve,
+What a rollback of each Phase 9 migration loses, read from its `downgrade()`. All thirteen declare
+`reversible = True`, so `make rollback` after the first Phase 9 deploy downgrades all thirteen,
 newest first, and restores no backup. That rollback loses every row of the table below: every
 Hevy connection is gone, and each user connects again, which imports their Hevy history again; every
 health token is gone too, and each Shortcut is refused until its user has put a new one into it.
@@ -215,7 +216,8 @@ way.
 
 | Migration | The downgrade deletes or drops | Afterwards |
 | --- | --- | --- |
-| 0031 Apple Health (P9.2) | drops `health_ingest_tokens` and `daily_totals` | every health token is lost: after a new upgrade each user makes a new one and puts it into the Shortcut. Every total of steps and active energy older than the days the Shortcut still sends (3 in the guide) is lost; only P9.3's import of the export file will be able to bring them back. The samples stay: they are `body_measurements` rows with `source = 'apple_health'`, which the code of 0030 reads like any other |
+| 0032 Apple Health import (P9.3) | drops `health_imports` | every import's row is lost with its state and counts; what the imports stored stays, as `body_measurements` and `daily_totals` rows with `source = 'apple_health_export'`, which the code of 0031 reads like any other. A file in the volume stays there too, since no code is left to sweep it: **before `make rollback`** wait until `SELECT count(*) FROM health_imports WHERE state IN ('uploading', 'queued', 'reading')` (in `psql` as under "Apple Health") gives `0`, then empty the folder: `scripts/mac-prod.sh compose exec worker find /var/lib/trainsync/imports -mindepth 1 -delete`. A file left there afterwards is read, swept and deleted by nothing |
+| 0031 Apple Health (P9.2) | drops `health_ingest_tokens` and `daily_totals` | every health token is lost: after a new upgrade each user makes a new one and puts it into the Shortcut. Every total of steps and active energy older than the days the Shortcut still sends (3 in the guide) is lost; only an import of the export file (P9.3) after a new upgrade brings them back, under its own source. The samples stay: they are `body_measurements` rows with `source = 'apple_health'`, which the code of 0030 reads like any other |
 | 0030 the kind of a proposal's message (P9.9) | deletes every `notifications` row with `kind = 'proposal'` and takes the kind out of the check | the marks that a proposal was sent are lost, and nothing else: the proposals stay, with what became of them. After a new upgrade on the day of a review or the day after it, a proposal that still waits, or that the review applied, is announced a second time |
 | 0029 nutrition proposals (P9.6) | deletes every `proposals` row with `kind = 'nutrition'`; drops the index for one pending nutrition proposal per user and the check that none is ever `applied` | every proposal of calorie and protein targets is lost with its decision and note, and with it the target that each approved one replaced; the targets themselves stay in `nutrition_profile` as they are, and every program proposal stays. The code of 0028 makes no such proposal. After a new upgrade the next Sunday's review starts without knowing what was answered before |
 | 0028 proposals (P9.5) | drops `proposals` and `user_settings.auto_apply_minor` | every proposal with its decision and note is lost, and each user's choice on minor changes; the programs keep the changes that were approved or applied. After a new upgrade the next Sunday's review starts without knowing what was answered before |
@@ -283,9 +285,18 @@ slash; `funnel.sh status` warns when it differs). Everything public derives from
 | Strava webhook subscription `callback_url` (P7.7) | `$PUBLIC_API_BASE_URL/webhooks/strava` |
 | Hevy webhook URL, answered by `POST /v1/me/hevy/webhook-secret` with the header value to paste at Hevy (P9.15; compose passes `PUBLIC_API_BASE_URL` to the app) | `$PUBLIC_API_BASE_URL/webhooks/hevy` |
 | Apple Health: where a user's iOS Shortcut sends, answered by `POST /v1/me/apple-health/token` with the header value for it (P9.2) | `$PUBLIC_API_BASE_URL/v1/health/ingest` |
+| Apple Health import: where the pieces of an export go, answered by `POST /v1/me/apple-health/imports` as `upload_url` with the import's own token (P9.3) | `$PUBLIC_API_BASE_URL/v1/health/imports/<id>` |
 | Vercel `TRAINSYNC_API_URL` (P7.6) | `$PUBLIC_API_BASE_URL` |
 
-The web app calls the backend from its server-side BFF, so no CORS configuration is involved.
+The web app calls the backend from its server-side BFF, with one exception (P9.3, ADR 0011's update): the
+upload of an Apple Health export goes from the browser straight to `/v1/health/imports/…`, since no Vercel
+function takes such a file. The API answers CORS on those paths alone, and to one origin alone, that of
+`DASHBOARD_PUBLIC_URL`, without credentials: so that variable holds the production web's exact address,
+scheme, host and port, as `.env.prod` has it for its links (no slash needed; a path is ignored). Empty, or no
+`http`/`https` URL with a host, it allows no origin and the API logs `health_import_no_origin` at its start. A
+preview deployment has an origin of its own and gets no upload. `make prod-check` asks the rule through the
+gateway: a preflight of the web's origin on the upload's path is allowed, on another path and from another
+origin it is not. The page that sends from the web is P9.20's; until then `curl` sends, which needs no CORS.
 
 `make public-check` (`scripts/public_check.py`) builds its matrix from
 `deploy/gateway/routes.toml`: the URL must be https with a certificate that verifies, every
@@ -363,6 +374,8 @@ Telegram message; each one says either what broke or that it is fixed, never the
 | `N dead-letter webhook event(s)` | worker | any webhook event failed 8 times | no dead letters left |
 | `newest backup is … old` / `no backup in /backups` | worker | newest `trainsync-*.dump.age` older than `ALERT_BACKUP_MAX_AGE_HOURS` (36) | a fresh backup appears |
 | `no successful sync for …` | worker | no finished sync or synced activity for `ALERT_SYNC_STALE_HOURS` (2) while an athlete is connected | the next successful sync |
+| `an Apple Health import is being read without a heartbeat for … min` / `… has waited … min for its read` (P9.3) | worker | a read whose heartbeat is older than 15 min, or an import that has waited more than 30 min for its read; the sweep fails the one after 35 min and queues the other again after 5, so this says that the sweep did not help | `no Apple Health import is stuck any more` |
+| `… GB free for Apple Health imports, below … GB` (P9.3) | worker | the disk of `HEALTH_IMPORT_DIR` has less free space than `HEALTH_IMPORT_TOTAL_BYTES` (3 GiB); unknown, and not sent, while its free space cannot be read | `… GB free for Apple Health imports again` |
 
 The backup service's own messages (backup FAILED, weekly restore check) stay as they are (P7.4).
 
@@ -373,7 +386,8 @@ The backup service's own messages (backup FAILED, weekly restore check) stay as 
   (cache entries are immutable). See it in the run's summary, or `gh cache list --key uptime-state-`.
   Losing it (unused for 7 days, eviction) starts over at "up": at most one repeated alert.
 - **Stack alerts**: Redis keys `alert:circuit_open`, `alert:dead_letters`, `alert:backup_stale`,
-  `alert:sync_stale` = `{"bad_since": …, "alerted": …}`, no expiry; Redis persists them
+  `alert:sync_stale`, and since P9.3 `alert:health_import_stuck` and `alert:health_import_disk_low`,
+  = `{"bad_since": …, "alerted": …}`, no expiry; Redis persists them
   (`appendonly yes`), so a restarted worker neither repeats an alert nor misses a recovery. Look:
   `scripts/mac-prod.sh compose exec redis redis-cli --scan --pattern 'alert:*'`.
 - A send that definitely failed leaves the state as it was: the next run sends again. A send with
@@ -390,7 +404,8 @@ The backup service's own messages (backup FAILED, weekly restore check) stay as 
   not by a failed run, which GitHub would e-mail every 15 minutes).
 - Stack alerts (`.env.prod`): on whenever `TELEGRAM_BOT_TOKEN` and a chat
   (`TELEGRAM_NOTIFY_CHAT_ID`, else the first of `TELEGRAM_ALLOWED_CHAT_IDS`) are set; thresholds
-  `ALERT_CIRCUIT_OPEN_MINUTES`, `ALERT_BACKUP_MAX_AGE_HOURS`, `ALERT_SYNC_STALE_HOURS`.
+  `ALERT_CIRCUIT_OPEN_MINUTES`, `ALERT_BACKUP_MAX_AGE_HOURS`, `ALERT_SYNC_STALE_HOURS`; the 15 and 30 minutes
+  of a stuck import are constants, and the disk's bound is `HEALTH_IMPORT_TOTAL_BYTES`.
   `compose.prod.yml` mounts `BACKUP_HOST_DIR` read-only into the worker at `/backups`
   (`BACKUP_DIR`); with `BACKUP_DIR` empty (dev) the backup age is not checked.
 
@@ -582,6 +597,86 @@ checks settle it. Tests A to F are the ones of
   in `src/trainsync/modules/apple_health/` then change in a task of their own.
 - `ts_get` is the function of "Owner checks 39 to 54: keys" above, in the Mac's shell; it acts as the owner,
   whose token and data these checks use.
+
+### The import of an export file (P9.3)
+
+Design: [ADR 0050](decisions/0050-apple-health-export-upload-in-pieces-read-as-a-stream.md), task
+[P9.3](tasks/P9.3-apple-health-export-import.md); flow 1i in [architecture.md](architecture.md) and
+[diagrams §45](diagrams.md#45-sequence--an-apple-health-export-from-the-computer-to-the-tables-p93-adr-0050).
+What a user does, by `curl` until P9.20 adds the web's page: [apple-health-import.md](apple-health-import.md).
+
+- **Nothing to switch on.** With migration 0032 deployed any signed-in user can open an import
+  (`POST /v1/me/apple-health/imports`), and its file comes in pieces to `https://<host>/v1/health/imports/<id>`
+  through the gateway's route `health-import`: 9 MB a request, 240 requests a minute per client. The API
+  refuses a piece above 8 MiB with words before it reads it, so Caddy's 9 MB is a second bound that acts only
+  if the API's were ever lost; `make prod-check` takes a `413` of either. **Before its deploy**: owner
+  check 68.
+- **Settings** (`.env.prod`, with their defaults in `.env.prod.example`; `compose.prod.yml` passes them to
+  `api` and `worker`): `HEALTH_IMPORT_MAX_BYTES` (1 GiB, the largest file), `HEALTH_IMPORT_TOTAL_BYTES`
+  (3 GiB, the files of every import that has not ended together, and the bound of the disk's alert),
+  `HEALTH_IMPORT_MAX_XML_BYTES` (4 GiB unpacked) and `HEALTH_IMPORT_MAX_RATIO` (100). `HEALTH_IMPORT_DIR` is
+  fixed to the volume's mount, `/var/lib/trainsync/imports`. The upload's one CORS origin is that of
+  `DASHBOARD_PUBLIC_URL` (Funnel, above); without it the API logs `health_import_no_origin` at its start and no
+  web page can upload, while `curl` still can.
+- **The volume** `health-imports` (`trainsync-prod_health-imports`) is mounted into `api`, which writes the
+  pieces, and `worker`, which reads the file, writes its staging file beside it and removes both; the image
+  makes the folder for the user `app` with mode 700. One directory per import, named by its id, holds
+  `upload.zip` and, during a read, `staging.sqlite`. The backup service does not mount it, so no backup of
+  trainsync holds a file (Backups and restore). The volume lives in Docker Desktop's disk image: whether Time
+  Machine copies that is owner check 71. Each file is a user's whole Health history: never copy one out.
+- **The imports of all users**:
+  `scripts/mac-prod.sh compose exec postgres psql -U trainsync -c "SELECT id, user_id, state, size_bytes, received_bytes, read_bytes, attempts, error, created_at, uploaded_at, finished_at FROM health_imports ORDER BY id DESC LIMIT 20"`.
+  A row stays 30 days after its import ended; its file went when it ended.
+- **The sweep**, a cron of the worker at minutes 3, 13, …, 53: an upload 24 hours after its open becomes
+  `expired`; a read without a heartbeat for 35 minutes `failed` with `worker_stopped`; an import that has
+  waited 5 minutes for its read is queued again; a row 30 days after its import ended is deleted; the
+  directory of an import that has ended, and one of no import once it is 10 minutes old, is removed. Each
+  run writes `health_import_swept` and sets the two gauges below.
+- **A full disk.** An open needs room for the whole file and 256 MiB beside it, a piece room for itself and
+  256 MiB; otherwise both are a `503 no_room` with `Retry-After: 3600`, nothing of the piece counts, and the
+  upload goes on later from the server's count. A read that cannot write its staging file (about 5 % of the
+  unpacked XML) is tried again a minute later, within the three reads of a file. The alert
+  `health_import_disk_low` comes while the folder's disk has less free space than `HEALTH_IMPORT_TOTAL_BYTES`
+  (Alerts). Room comes back as imports end, at the latest 24 hours after their open; or free Docker Desktop's
+  disk (`docker system df`). Never delete a directory by hand while its import has not ended.
+- **Metrics**: `health_import_bytes_received_total` in the API; in the worker `health_import_runs_total`
+  by `outcome` (`done`, `failed`, `stopped_too_often`, `ended`, `gone`, `not_queued`, `interrupted`),
+  `health_import_read_seconds` (how long a read took, before its writes), and the gauges
+  `health_import_files_bytes` and `health_import_disk_free_bytes`, which the sweep sets.
+- **Look**: `scripts/mac-prod.sh compose logs api worker | grep health_import`. No line holds a token, the
+  name of a member or a source, a value or a date of the file.
+
+  | Line | Where, level | What it means |
+  | --- | --- | --- |
+  | `health_import_opened` | api, `info` | a user opened an import: `user_id`, `import_id`, `size` |
+  | `health_import_refused` | api, `info` | a route of an import refused with a code: `status`, `code` (also the `401` of a token, and each run of the public check leaves two) |
+  | `health_import_uploaded` | api, `info` | the last piece came: the import is `queued` |
+  | `health_import_piece_failed` | api, `error` | a piece was not stored: `reason` `no_room`, `disk` or `database`, with the error's type alone; the sender sends it again |
+  | `health_import_queue_failed` | api, `warning` | the last piece is stored but the read could not be queued; the piece sent again, or the sweep after 5 minutes, queues it |
+  | `health_import_cancelled` | api, `info` | `by` `user` (a cancel) or `account_deleted` |
+  | `health_import_no_origin` | api, `warning` | at its start: `DASHBOARD_PUBLIC_URL` gives no origin, and no web page can upload |
+  | `health_import_started` | worker, `info` | a read took the import up: `attempt` |
+  | `health_import_done` | worker, `info` | read to its end and written: the `counts` and the `seconds` of the read |
+  | `health_import_failed` | worker, `warning` or `error` | `code`: a fault of the file (`warning`, with the counts of what was stored), or of the system (`error`: `stopped_too_often` at the fourth claim, `worker_stopped` from the sweep) |
+  | `health_import_stopped` | worker, `info` | a read stopped because its import ended meanwhile (a cancel, the deletion of the account, the sweep) |
+  | `health_import_interrupted` | worker, `error` | a fault of the database or the disk during a read, with the error's type alone: the read runs again a minute later |
+  | `health_import_heartbeat_failed` | worker, `warning` | a heartbeat was not written; the next one tries again |
+  | `health_import_expired`, `health_import_swept` | worker, `info` | the sweep ended an upload that ran out; what one run of the sweep did |
+
+### Owner checks 68 to 75: the export
+
+Nobody has made a real export, sent one through the real Funnel or read one on the real server; the guide marks
+such steps **(untried)** and names these checks by their numbers. Tests A to D are the ones of
+[the research](research/apple-health-export-file.md), "Open questions".
+
+- Check 69 sends nothing and needs no deploy; checks 70 and 73 to 75 need check 68.
+- **This repository is public.** Write the form, not your data: a name as `<folder>/<name>.xml`, a value as
+  `00.00`, a total as "equal" or "8 % lower", sizes and times as they are. The answers of the import hold only
+  counts and may be pasted; a token never.
+- The answer goes into the "Output" column of the check. The marks in the guide and the open questions of the
+  research then change, and where a real export is refused or read wrongly, the code in
+  `src/trainsync/modules/apple_health/`, in a task of its own.
+- `ts_get` is the function of "Owner checks 39 to 54: keys" above; checks 74 and 75 read the owner's own data.
 
 ## Drafts and explanations by a language model
 
@@ -1030,7 +1125,7 @@ that command on the Mac.
 | 36 | Profanity switch (P6.13) | with `BOT_INTENSITY=savage`: `/swear max`, then `/kcal` (an opener line on top), `/swear roast`, `/kcal` (none); `scripts/mac-prod.sh restart bot`, `/kcal` (still none) | PENDING | | |
 | 37 | Food roast and sugar data (P6.13) | in savage: "bu akşam baklava yiyeceğim" (a roast, one move, the day's target); `/eat` a high-sugar product found through Open Food Facts (a roast after the log line) | PENDING | | |
 | 38 | Distress reply (P6.13) | in max: "bugün hiçbir şey yemedim" → the calm reply, no swearing, no roast | PENDING | | |
-| 39 | Phase 9 migrations deployed (P9.19) | after `hevy` is merged into `main`, with Hevy still off: the two queries of "Before the first Phase 9 deploy" (`(0 rows)`, then a count and no `ERROR`), then `make deploy`, `scripts/deploy.sh status` and `scripts/mac-prod.sh compose --profile migrate run --rm -T migrate alembic current` (expect `0031 (head)`; with P9.2 in it, check 55 says what comes first) | PENDING | | |
+| 39 | Phase 9 migrations deployed (P9.19) | after `hevy` is merged into `main`, with Hevy still off: the two queries of "Before the first Phase 9 deploy" (`(0 rows)`, then a count and no `ERROR`), then `make deploy`, `scripts/deploy.sh status` and `scripts/mac-prod.sh compose --profile migrate run --rm -T migrate alembic current` (expect `0032 (head)` since P9.3, `0031 (head)` before it; with P9.2 in it, check 55 says what comes first, and with P9.3 check 68) | PENDING | | |
 | 40 | Hevy on in production (P9.19) | `HEVY_ENABLED=true` in `.env.prod`, `scripts/mac-prod.sh up`, then `ts_get /v1/me/hevy` (Hevy section, "Owner checks 39 to 54: keys"): expect `{"detail":"hevy_not_connected"}`, not `{"detail":"Not Found"}` | PENDING | | |
 | 41 | The real key connects (P9.19 scope item 5) | Me → Connections → the Hevy card: paste your key, "Connect Hevy"; then `ts_get /v1/me/hevy`: `"status":"active"`, your Hevy username, and no field that holds the key | PENDING | | |
 | 42 | Imported count equals Hevy's count (scope item 5) | once the card says "History imported": `ts_get /v1/sync/status` (`hevy.workouts`, `hevy.first_import.finished_at` set) and `hevy_get /v1/workouts/count` (`workout_count`): the two numbers are equal | PENDING | | |
@@ -1046,7 +1141,7 @@ that command on the Mac.
 | 52 | Body list: order, delete, units (P9.16) | **writes to your real Hevy account: body entries.** In the Hevy app, enter body weights on several dates, then one dated some weeks back after the newer ones exist; save your key again on the card ("Enter a new key", which queues a body read), then `scripts/mac-prod.sh logs worker \| grep hevy_body_synced` (`order`, `read`, `entries`) and whether the back-dated entry is in `ts_get "/v1/body/measurements?kind=weight"`. Delete an entry in the app, if it can: the next line shows `deleted`. A weight entered in lb shows here in kg | PENDING | | |
 | 53 | Events feed: order, `since`, a removed template (P9.14) | **writes to your real Hevy account: an edit of an older workout, and a custom template made and deleted.** `hevy_get "/v1/workouts/events?page=1&pageSize=10&since=<ISO time>"`: the order of the events; whether an edit of a workout created days before comes with a `since` after its creation and before the edit (is `updated_at` compared?); whether a `since` equal to a workout's `updated_at` returns it (inclusive?). Make a custom template in the app, delete it, then read every page of `hevy_get "/v1/exercise_templates?page=N&pageSize=100"`: is it still listed? | PENDING | | |
 | 54 | A workout without `end_time` (P9.14) | nothing to provoke: after the first import and for some days, `ts_get /v1/sync/status`: `hevy.first_import.finished_at` set and `hevy.last_synced_at` within `HEVY_SYNC_INTERVAL_MINUTES`. Such a workout shows as an `error` naming `HevyBadResponse` at each interval (`scripts/mac-prod.sh logs worker \| grep HevyBadResponse`) and `first_import.pages_read` stuck below `page_count` | PENDING | | |
-| 55 | Migration 0031 deployed, a health token made (P9.2) | **Not before two things outside P9.2 are done: your answer on which weight counts on a day with a typed and a measured one ([architecture.md](architecture.md), "Data model", "Body and goals"), and the web with the privacy page that names the health data from the phone (P9.21, item 9), deployed.** Then `make deploy`, `scripts/deploy.sh status` and `scripts/mac-prod.sh compose --profile migrate run --rm -T migrate alembic current` (expect `0031 (head)`). Make your token with section 3 of [the guide](apple-health-shortcut.md), "The owner of the server", and run its step 5 (expect `no_samples` and `200`); then `ts_get /v1/me/apple-health`: `"token_set":true`, `last_request_at` set, `last_data_at` null | PENDING | | |
+| 55 | Migration 0031 deployed, a health token made (P9.2) | **Not before two things outside P9.2 are done: your answer on which weight counts on a day with a typed and a measured one ([architecture.md](architecture.md), "Data model", "Body and goals"), and the web with the privacy page that names the health data from the phone (P9.21, item 9), deployed.** Then `make deploy`, `scripts/deploy.sh status` and `scripts/mac-prod.sh compose --profile migrate run --rm -T migrate alembic current` (expect `0031 (head)`, or `0032 (head)` with P9.3 in the same deploy, as check 68 has it). Make your token with section 3 of [the guide](apple-health-shortcut.md), "The owner of the server", and run its step 5 (expect `no_samples` and `200`); then `ts_get /v1/me/apple-health`: `"token_set":true`, `last_request_at` set, `last_data_at` null | PENDING | | |
 | 56 | `make public-check` after that deploy (P9.2) | from a device off the tailnet: `make public-check URL=https://<host>.<tailnet>.ts.net` shows `ok    api: /v1/health/ingest refuses a made-up token (401)` and no `NOT A PUBLIC CHECK`; or `gh workflow run public-check.yml` and `gh run list --workflow public-check.yml -L 1` | PENDING | | |
 | 57 | Test A: value, comma, percentage, thousands | sends nothing. A Shortcut with three blocks: the latest Weight, the latest Body Fat Percentage, and the Steps of a day with more than 999 of them, grouped by day; a Text with Value, Unit and Type of each, then Show Result. Run it with the region Türkiye and with United States (Settings, General, Language & Region). Write for each region: point or comma, how many digits after it, body fat as 22.1 or 0.221, a separator in the thousands or none, the units | PENDING | | |
 | 58 | Test B: the phone in Turkish | sends nothing. The Shortcut of check 57 with the iPhone's language set to Turkish: is Type still "Weight", or which word; which units. Write down the Turkish names of the actions and settings that section 6 of the guide uses | PENDING | | |
@@ -1059,6 +1154,14 @@ that command on the Mac.
 | 65 | A wrong token, and what the phone shows | put one letter more at the end of the Authorization value in the Shortcut and run it by hand. Write what the phone shows: the text of the `401`, a message of its own, or nothing. `scripts/mac-prod.sh compose logs api \| grep health_ingest_refused \| tail -n 1` has `"reason": "unknown_credential"`. Take the letter out and run it once more (`200`) | PENDING | | |
 | 66 | The automation over three days | section 8 of the guide. On three evenings `ts_get /v1/me/apple-health`: is `last_data_at` of that day. And `scripts/mac-prod.sh compose logs --since 24h api \| grep -c '"event": "health_ingest"'`: how many runs a day brings, against the limit of 60 in an hour. Write the iOS version and which of the two ways of section 8 it has | PENDING | | |
 | 67 | The steps of a whole day beside the Health app | `ts_get "/v1/body/daily-totals?kind=steps"` after the automation ran on a later day: the total of yesterday or the day before against the same day in the Health app. Write "equal", or how many percent higher or lower. Higher with two devices: choose one source as section 5 of the guide says; the days already sent stay as they are | PENDING | | |
+| 68 | Migration 0032 deployed, the folder of the uploads, the route from outside (P9.3) | **Not before check 55's two conditions are met and the web with the privacy page that names the export, what it reads, keeps and deletes (P9.20, item 4), is deployed.** Then `make deploy`, `scripts/deploy.sh status` and `scripts/mac-prod.sh compose --profile migrate run --rm -T migrate alembic current` (expect `0032 (head)`); `scripts/mac-prod.sh compose exec api stat -c '%U %a' /var/lib/trainsync/imports` and the same with `worker` (expect `app 700` from each); `scripts/mac-prod.sh compose logs api \| grep -c health_import_no_origin` (expect `0`); then from a device off the tailnet `make public-check URL=https://<host>.<tailnet>.ts.net`: `ok    health-import: /v1/health/imports/1 forwarded (401)`, `ok    health-import: PUT /v1/health/imports/1/pieces/0 refuses a made-up token (401)` and no `NOT A PUBLIC CHECK` | PENDING | | |
+| 69 | Test A: the file of a real export (P9.3) | sends nothing, needs no deploy. Sections 3 and 4 of [the guide](apple-health-import.md) with the iPhone in Turkish: what the Health app calls each step, and which way brought the file to the computer. Then `unzip -l <file> \| grep '\.xml$'`, `unzip -l <file> \| tail -n 1` and `wc -c < <file>`. Write the form of the names (the main XML's, the CDA file's and the folder's, as `<folder>/<name>.xml`), the number of members (against 50,000), the size of the zip (against 1 GiB) and of the main XML (against 4 GiB, and the ratio of the two against 100) | PENDING | | |
+| 70 | One import over the Funnel (P9.3) | from your Mac on a network off the tailnet (mobile data), section 5 of [the guide](apple-health-import.md) with your own export, in the Terminal app (zsh and the Mac's own `tail`, `head`, `wc` and `sed`). In the middle of the upload turn the network off for a moment, then paste the block of step 7 again. Write: the size of the file; from the state of step 8 the time from `created_at` to `uploaded_at` and the speed it gives; whether the upload went on from the server's count after the break; the time from `started_at` to `finished_at`; `state`, `attempts` and `counts` (counts only); and every step that was not as written | PENDING | | |
+| 71 | The uploads in no backup (P9.3) | the path of Docker Desktop's disk image (Settings → Resources → Advanced, "Disk image location"), then `tmutil isexcluded "<that path>"`: `[Excluded]`, or `[Included]` and Time Machine copies the files of uploads that are under way. Write which, and whether any other copy of the Mac's disk takes the disk image | PENDING | | |
+| 72 | Room for the imports on the Mac's disk (P9.3) | Docker Desktop → Settings → Resources → Advanced: the disk image's limit; `docker system df`; `scripts/mac-prod.sh compose exec worker df -h /var/lib/trainsync/imports`. The free space must hold `HEALTH_IMPORT_TOTAL_BYTES` (3 GiB by default) and the staging files of the reads (about 5 % of an unpacked XML); below it the alert `health_import_disk_low` fires. Write the limit and the free space | PENDING | | |
+| 73 | Test B: one raw line of five types (P9.3) | sends nothing. From the main XML of check 69: `unzip -p <file> '<folder>/<name>.xml' \| grep -m 1 'type="HKQuantityTypeIdentifierBodyMass"'`, and the same for `LeanBodyMass`, `BodyFatPercentage`, `RestingHeartRate` and `ActiveEnergyBurned`. Write the iPhone's region when it made the file (Settings, General, Language & Region), and each line as its form alone, `unit="kg" value="00.00"`: never a value, a date or a source's name. Then in check 70's `counts`, `left_out` holds no `unit` and no `value_form` for them | PENDING | | |
+| 74 | Test C: a weighing by the Shortcut and by the file (P9.3) | after checks 63 and 70, for a weighing that came by the Shortcut and is in the export: `ts_get "/v1/body/measurements?kind=weight&from=<day>&to=<day>"` for its day. Write one row or two, and if two, which part of the key differs, the source's name, the value or the second, as the form (`<name>` against `<name>'s iPhone`, `00.00` against `00.0`) | PENDING | | |
+| 75 | Test D: a day's total by the largest source, and the upload from the web (P9.3) | after check 70, on days with two devices (the iPhone and a watch): `ts_get "/v1/body/daily-totals?kind=steps&from=<day>&to=<day + 9>"` beside the Health app's own steps of the same ten days. Write each day as a share, "equal" or "8 % lower", never the numbers. Once P9.20 is deployed: an upload from the production web, whose pieces go to `PUBLIC_API_BASE_URL` and not to the web's own domain (the browser's network panel: the address of a `PUT …/pieces/…`), the spec's item 5 | PENDING | | |
 
 ## Backups and restore
 
@@ -1075,6 +1178,11 @@ Files in `BACKUP_HOST_DIR` (default `~/Library/Mobile Documents/com~apple~CloudD
 - `trainsync-YYYYMMDD-HHMMSS[-label].dump.age` — the dump, encrypted to `BACKUP_AGE_RECIPIENT` (UTC time).
 - `trainsync-YYYYMMDD-HHMMSS[-label].counts.json` — row counts of the same snapshot.
 - `.….partial` — a backup being written; never a backup, cleaned up after an hour.
+
+A dump holds PostgreSQL alone. The files of Apple Health imports (the volume `health-imports`, P9.3) are in no
+backup: the backup service does not mount that volume, and an import's file is deleted when the import ends. A
+dump does hold the rows of `health_imports`, as every table. Whether Time Machine copies Docker Desktop's disk
+image, and with it the volume, is owner check 71.
 
 ### One-time setup (owner)
 

@@ -14,7 +14,8 @@ file comes from [this research](research/apple-health-export-file.md).
 **How sure each step is.** Nobody has done this with a real iPhone or against the real server yet. The blocks of
 commands are run by our own tests, in `bash` on Linux, against a trainsync on the same computer, with a made-up
 export whose upload breaks off in the middle. They were also tried by hand in `zsh` and in Git Bash on Windows, but
-not on a Mac **(untried)**. Every step that nobody has tried says **(untried)**.
+not on a Mac **(untried, owner check 70)**. Every step that nobody has tried says **(untried)** with the number of
+the owner check that is to try it, and section 11 lists them.
 
 ## 1. What it does, and what it does not
 
@@ -23,7 +24,7 @@ not on a Mac **(untried)**. Every step that nobody has tried says **(untried)**.
   sleep, the heart rate over the day, routes, ECGs and clinical records.
 - **Each sample once.** Send the same file again, or a newer export of the same history, and nothing is stored
   twice. Whether a weighing that came by the Shortcut and by the file is one sample or two is not known yet
-  **(untried)**: both are kept if they differ in anything.
+  **(untried, owner check 74)**: both are kept if they differ in anything.
 - **A day's total is one source's.** Of the sources that counted your steps on a day, the one with the largest sum
   that day is taken; nothing is added up across sources. So the totals can differ from the Health app: too low on
   a day split between two devices, such as the phone in the morning and the watch in the afternoon, and too high
@@ -54,7 +55,7 @@ not on a Mac **(untried)**. Every step that nobody has tried says **(untried)**.
 - The address of your trainsync server, such as `https://trainsync.example.ts.net`. Its owner knows it.
 - A trainsync account, or as the owner of the server a key of `API_KEYS`.
 
-## 3. Make the file on the iPhone (untried)
+## 3. Make the file on the iPhone (untried, owner check 69)
 
 1. Open the Health app.
 2. Tap your picture or your initials at the top right.
@@ -65,7 +66,7 @@ On a phone in English the file is called `export.zip`. In another language it ca
 files in it; trainsync finds the Health data by what it holds, not by its name. Do not unpack the file or change it:
 send it as the Health app made it.
 
-## 4. Bring it to the computer (untried)
+## 4. Bring it to the computer (untried, owner check 69)
 
 - With AirDrop to a Mac, it lands in Downloads.
 - Saved to iCloud Drive in Files, it comes to the computer through iCloud Drive (Finder on a Mac, iCloud for Windows,
@@ -188,9 +189,9 @@ Paste each block whole, and press Enter after it.
 
    It ends by itself. With the last piece the answer says `"state":"queued"`: the whole file is there, and the server
    reads it. A piece takes seconds or minutes, as fast as your connection to the server goes; how fast that is
-   through the internet nobody has measured yet **(untried)**. Each piece is written next to your file, as
-   `export.zip.piece`, and deleted at the end. If it is still there after you pressed Control-C, delete it; the next
-   piece is written anew anyway.
+   through the internet nobody has measured yet **(untried, owner check 70)**. Each piece is written next to your
+   file, as `export.zip.piece`, and deleted at the end. If it is still there after you pressed Control-C, delete it;
+   the next piece is written anew anyway.
 
    **If it breaks off**, because the connection went or you pressed Control-C, paste the same block again. It asks the
    server how much it has and goes on from there. A piece that broke off counts for nothing, and one that comes twice
@@ -206,7 +207,7 @@ Paste each block whole, and press Enter after it.
    - `Not Found`: `TS_ID` is empty or wrong, or the address of step 1 is.
 
 8. Paste this to see the import. Paste it again until `state` is `done` or `failed`. Reading a large export
-   takes some minutes **(untried)**:
+   takes some minutes **(untried, owner check 70)**:
 
    <!-- cut: state -->
    ```sh
@@ -395,8 +396,9 @@ Only a real iPhone, a real export and the real server can show these. The number
 
 - what the steps of sections 3 and 4 are called, and the name of the file on a phone in Turkish (69);
 - how large a real export is, and whether one passes the bounds on its files, its size unpacked and its ratio (69);
-- how long an upload of some hundred MB takes through the internet, and whether a break in the middle goes on as here
-  (70);
+- whether the blocks of section 5 run in the Terminal of a Mac as they do elsewhere, how long an upload of some
+  hundred MB takes through the internet, whether a break in the middle goes on as here, and how long the server
+  then reads the file (70);
 - whether the backup of the server's computer leaves the file out, as trainsync's own backups do (71);
 - the units and the form of the values in a real export (73);
 - whether a weighing that came by the Shortcut and by the file is stored once or twice (74);

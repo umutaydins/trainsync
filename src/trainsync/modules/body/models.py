@@ -120,8 +120,11 @@ class BodyMeasurement(Base):
 
 
 class DailyTotal(Base):
-    """One value per user, kind, day and source, worked out by the phone (ADR 0049): nothing is
-    added up here. `date` is the day the phone wrote, whatever the account's time zone."""
+    """One value per user, kind, day and source: nothing is added up here. Under `apple_health`
+    the phone worked it out and sent it (ADR 0049), and `date` is the day the phone wrote, whatever
+    the account's time zone. Under `apple_health_export` the import worked it out from the export
+    file (ADR 0050): the largest sum of one source that day, and `date` is the day on which its
+    records start, in the time zone the account had when the file was read."""
 
     __tablename__ = "daily_totals"
     __table_args__ = (

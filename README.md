@@ -53,6 +53,10 @@ log the gym and the food next to it in one place.
 - Apple Health by an iOS Shortcut that you build yourself (Phase 9): your weight, body fat, steps and so
   on arrive whenever you open an app you chose, without a native app. No one has tried the guide on a real
   iPhone yet ([Apple Health](#apple-health-phase-9))
+- Your Apple Health history from the Health app's export file (Phase 9): sent once from a terminal, in
+  pieces that go on after a break, read by the worker and deleted from the server when the import ends.
+  No one has tried it with a real iPhone or against the real server yet
+  ([Apple Health](#apple-health-phase-9))
 
 ## Screenshots
 From the Playwright run (`make web-e2e`) against the compose stack with fake Strava data.
@@ -448,7 +452,29 @@ Health and posts them each time you open an app you chose (P9.2,
   through on a real iPhone yet; it marks every step that nobody is known to have tried, and the owner
   checks that settle them are in [docs/operations.md](docs/operations.md#owner-checks).
 
-There is nothing to configure. Running it: [docs/operations.md](docs/operations.md#apple-health).
+**The history from the export file** (P9.3, [ADR 0050](docs/decisions/0050-apple-health-export-upload-in-pieces-read-as-a-stream.md), guide
+[docs/apple-health-import.md](docs/apple-health-import.md)). The Health app's "Export All Health Data" writes
+everything it holds into one zip, and trainsync reads it once, beside the last days that the Shortcut sends.
+Until the web's page for it (P9.20) the guide sends it with `curl`.
+
+- **The upload**: a signed-in user opens an import and gets, once, a token of that import alone. The file goes
+  in pieces of up to 8 MiB straight to the API, never through the web's server, and after a break the sender
+  asks how much is there and goes on from it; a piece sent twice changes nothing. A file of up to 1 GB, one
+  import at a time and at most three opened in 24 hours.
+- **What comes in**: the same seven kinds, under a source of their own (`apple_health_export`). Each sample
+  once: the same file again, or a newer export of the same history, stores nothing twice. A day's total is
+  the source with the largest sum that day, never a sum over sources, so it can differ from the Health app;
+  its day is the local day in the account's time zone, and of two totals of a day the larger stays.
+- **The file** is read by the worker as a stream, with a bound on everything it reads, and is deleted from
+  the server as soon as the import ends, however it ends; no backup holds it. A damaged file fails with a
+  code and words that say what to do; after a fault in the Health data the samples before it stay.
+- **Not tried yet**: the export of a real iPhone, and an upload through the real server. The guide marks each
+  such step with the owner check that settles it (68 to 75). Before its deploy the web's privacy page has to
+  name the export, what it reads, keeps and deletes, which is P9.20's (its spec, item 4): owner check 68.
+
+The Shortcut needs no setting; the import's bounds are settings with defaults
+([below](#configuration-added-for-the-apple-health-import-phase-9)). Running both:
+[docs/operations.md](docs/operations.md#apple-health).
 
 ## Telegram bot
 A separate process (`python -m trainsync.entrypoints.bot`, compose service `bot`) that long-polls Telegram
@@ -567,7 +593,7 @@ optional for the API and the worker. The web app's variables (one required,
 | `BOT_API_BASE_URL` | bot | `http://localhost:8000` | The read API the bot calls |
 | `BOT_API_KEY` | bot | first of `SERVICE_API_KEYS` | The key the bot sends; must be a service key to act as linked users |
 | `BOT_METRICS_PORT` | bot | `9101` | Bot `/metrics` port |
-| `DASHBOARD_PUBLIC_URL` | API, bot, worker | empty | The web's public address: new-activity messages link to `<url>/activities/<id>` (empty = no link), a proposal's message to `<url>/proposals`, only with an address that begins with `https://`; the hint in a chat that is not linked names it, and invite and reset links are built on it |
+| `DASHBOARD_PUBLIC_URL` | API, bot, worker | empty | The web's public address: new-activity messages link to `<url>/activities/<id>` (empty = no link), a proposal's message to `<url>/proposals`, only with an address that begins with `https://`; the hint in a chat that is not linked names it, and invite and reset links are built on it. Since P9.3 the API lets pages of its origin (scheme, host and port) alone send an Apple Health export straight to it, the only CORS rule of the API ([ADR 0011](docs/decisions/0011-server-side-bff.md)); empty, or no `http` or `https` URL with a host, no web page can, and the API logs `health_import_no_origin` at its start |
 | `ANTHROPIC_API_KEY` | bot, API | empty | Enables natural-language questions in the bot; empty = off. The API uses it for drafts and explanations only with `PROPOSALS_LLM_ENABLED` ([below](#configuration-added-for-drafts-by-a-language-model-phase-9)) |
 | `ASSISTANT_MODEL` | bot, API | `claude-sonnet-5-5` | Claude model for questions, drafts and explanations |
 | `ASSISTANT_RATE_LIMIT_PER_HOUR` | bot | `20` | Questions per chat per hour (counted in Redis) |
@@ -583,7 +609,8 @@ optional for the API and the worker. The web app's variables (one required,
 In compose, the `bot` service takes `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_CHAT_IDS`,
 `ANTHROPIC_API_KEY`, `ASSISTANT_MODEL` and, since P9.9, `ASSISTANT_DAILY_LIMIT` from your shell or
 `.env` (the key and the model go to the `api` service too, since P9.7), and the `worker` takes the Telegram variables and
-`DASHBOARD_PUBLIC_URL`; add any other variable to that service's `environment` in
+`DASHBOARD_PUBLIC_URL`, which the `api` takes too since P9.3, for the origin of the upload; add any other
+variable to that service's `environment` in
 `docker-compose.yml`.
 
 ## Configuration added in Phase 6
@@ -747,6 +774,23 @@ and what its log lines say:
 | `PROPOSALS_LLM_ENABLED` | API, worker | `false` | Drafts and explanations of proposals on or off. With an empty `ANTHROPIC_API_KEY` they stay off, and the key alone does not turn them on. The worker puts the button for an explanation under a program's proposal in the chat while it is on (P9.9) |
 | `PROPOSALS_LLM_DAILY_LIMIT` | API | `10` | Drafts and explanations together, per user per local day (0–1000); the owner is exempt |
 
+## Configuration added for the Apple Health import (Phase 9)
+P9.3 ([ADR 0050](docs/decisions/0050-apple-health-export-upload-in-pieces-read-as-a-stream.md)); what the import does is in
+[Apple Health](#apple-health-phase-9). Defaults in [.env.example](.env.example) and
+[.env.prod.example](.env.prod.example). `docker-compose.yml` and `compose.prod.yml` pass the four bounds to the
+API and the worker and set `HEALTH_IMPORT_DIR` to the mount of the volume `health-imports`, which both
+mount and the backup service does not; the demo has neither, since it refuses every import. The import's
+lines, metrics, sweep and a full disk:
+[docs/operations.md](docs/operations.md#the-import-of-an-export-file-p93).
+
+| Variable | Used by | Default | Purpose |
+|---|---|---|---|
+| `HEALTH_IMPORT_DIR` | API, worker | `/var/lib/trainsync/imports` | The folder the API writes an upload into and the worker reads it from, one directory per import; the compose files set it to the volume's mount, and `.env.example` gives `.health-imports` for a run on the host |
+| `HEALTH_IMPORT_MAX_BYTES` | API | `1073741824` (1 GiB) | The largest file an import takes (1 MiB to 8 GiB); an open of a larger one is refused |
+| `HEALTH_IMPORT_TOTAL_BYTES` | API, worker | `3221225472` (3 GiB) | The files of every import that has not ended, together (at least `HEALTH_IMPORT_MAX_BYTES`, at most 64 GiB): an open that would pass it is refused with `503 no_room`, to be tried again in an hour. The worker's stack alert fires while the folder's disk has less free space than this |
+| `HEALTH_IMPORT_MAX_XML_BYTES` | worker, API | `4294967296` (4 GiB) | What the worker reads of one file's XML unpacked (1 MiB to 16 GiB); past it the import fails with `xml_too_large`, whose text in the API's answer names this bound |
+| `HEALTH_IMPORT_MAX_RATIO` | worker | `100` | The bytes of the XML for each byte of the zip read (10 to 1000); past it the import fails with `ratio` |
+
 ## API
 Interactive docs at http://localhost:8000/docs; the OpenAPI document is committed as
 [docs/openapi.json](docs/openapi.json). `/v1` needs one of:
@@ -756,8 +800,10 @@ Interactive docs at http://localhost:8000/docs; the OpenAPI document is committe
   compose);
 - a `SERVICE_API_KEYS` key plus `X-Acting-User: <user id>` (only the Telegram bot).
 
-The exception is `POST /v1/health/ingest`, which takes a user's health token and nothing else
-([Apple Health](#apple-health-phase-9)).
+The exceptions each take a token of their own and nothing else: `POST /v1/health/ingest` a user's health
+token, and `GET /v1/health/imports/{import_id}` and `PUT /v1/health/imports/{import_id}/pieces/{offset}` the
+token of one import of an Apple Health export. Those two are the only paths that answer CORS, for the
+origin of `DASHBOARD_PUBLIC_URL` alone ([Apple Health](#apple-health-phase-9)).
 
 Accounts: `/v1/auth/{registration,register,login,logout,reset}`, `/v1/me` (profile, password,
 sessions, settings, export, delete, `strava`, `telegram`, `hevy`, `apple-health`), owner-only
@@ -870,7 +916,7 @@ curl -s http://localhost:8000/metrics | grep strava_
 | `make verify` | ruff (lint + format), mypy `--strict` on `src/`, `fake_strava/` and `fake_hevy/`, unit and integration tests (testcontainers Postgres + Redis + fake_strava), branch coverage ≥ 85% (currently 97%) |
 | `make test-fault` | one fault-injection test per row of the [failure-modes table](docs/architecture.md#failure-modes-this-design-handles) |
 | `make audit` | `pip-audit` over every locked dependency (hash-pinned) |
-| `make compose-smoke` | builds the images, starts the whole stack (including `web` and `bot`) with healthchecks, runs the OAuth flow, checks the web login gate, the BFF and that no response carries the API key, runs the commands of the Apple Health guide as it prints them, tears down |
+| `make compose-smoke` | builds the images, starts the whole stack (including `web` and `bot`) with healthchecks, runs the OAuth flow, checks the web login gate, the BFF and that no response carries the API key, runs the commands of both Apple Health guides as they print them (the import's with a made-up export whose upload breaks off and goes on), tears down |
 | `make web-verify` | web: locked install, eslint (incl. the layer boundaries), `tsc`, Vitest (BFF, access gate, every UI primitive with role, keyboard and axe, pages, tr/en message key parity, no raw colours outside the tokens), `next build` with canary secrets, then a scan that fails if any secret is in a browser-served file |
 | `make web-e2e` | compose stack + Playwright ([specs](#web-app)): invite → register → onboarding → a workout → sign out and in, Connect Strava and backfill, Today and Progress equal the API, period switching, settings, tenant isolation, Admin hidden for users, axe on every page in both themes, no API key in BFF responses or HTML; writes the screenshots in `docs/img/` (and every page into `SCREENSHOTS_DIR` when set) |
 
@@ -937,7 +983,7 @@ workflow (manual dispatch) runs the same on a GitHub-hosted runner and uploads t
 | [0008](docs/decisions/0008-webhook-retry-and-dead-letters.md) | Webhook retry cron with backoff; dead letters kept in place |
 | [0009](docs/decisions/0009-keyset-pagination.md) | Keyset pagination over offset |
 | [0010](docs/decisions/0010-metrics-per-process.md) | Prometheus metrics: one registry per process |
-| [0011](docs/decisions/0011-server-side-bff.md) | Server-side BFF instead of calling the API from the browser |
+| [0011](docs/decisions/0011-server-side-bff.md) | Server-side BFF instead of calling the API from the browser; one exception since P9.3, the upload of an Apple Health export under its import's own token |
 | [0012](docs/decisions/0012-telegram-first-behind-a-notifier.md) | Telegram first, behind a `Notifier` interface |
 | [0013](docs/decisions/0013-plain-httpx-for-the-telegram-bot.md) | Plain httpx for the Telegram bot, not aiogram |
 | [0014](docs/decisions/0014-llm-as-a-planner-over-the-read-api.md) | LLM as a planner over the read API, never as a data source |
@@ -976,6 +1022,7 @@ workflow (manual dispatch) runs the same on a GitHub-hosted runner and uploads t
 | [0047](docs/decisions/0047-llm-drafts-judged-by-the-rules.md) | LLM drafts: one request when the user asks, four kinds of change, judged by the rules; body and food data never leave |
 | [0048](docs/decisions/0048-proposals-in-the-chat-one-weekly-message.md) | Proposals in the Telegram chat: one message each, decided by a press; the week stays Monday's message |
 | [0049](docs/decisions/0049-apple-health-by-shortcut-a-token-per-user.md) | Apple Health by an iOS Shortcut: lines of text under a token per user that opens one route; of two totals of a day the larger stays |
+| [0050](docs/decisions/0050-apple-health-export-upload-in-pieces-read-as-a-stream.md) | Apple Health export: an upload in pieces straight to the API under a token of one import, read as a stream in the worker; a day's total from the source with the largest sum, the file deleted when the import ends |
 
 ## Status
 - [x] Phase 1 — Foundation, OAuth, Strava client
@@ -986,4 +1033,4 @@ workflow (manual dispatch) runs the same on a GitHub-hosted runner and uploads t
 - [x] Phase 6 — Strength training, programs and nutrition
 - [ ] Phase 7 — Deploy (Mac backend + Vercel web) — built and tested; waiting for the owner checks in [docs/operations.md](docs/operations.md#owner-checks) ([evidence](docs/phases/phase-7-deploy.md#evidence))
 - [x] Phase 8 — Multi-user (invite-only accounts, per-user data, Strava and Telegram) and progress statistics (P8.10 API, P8.11 bot `/stats` and weekly / monthly digests), and the new web UI (P8.12–P8.17: design tokens and primitives, tr/en, sign-up, onboarding, settings, admin, Today, Progress, Workout, Food, e2e + axe + Lighthouse gate, [ADR 0039](docs/decisions/0039-web-ui-stack.md)) — deployed together with Phase 7 once its owner checks pass
-- [ ] Phase 9 — Body composition, Apple Health and adaptive programs, and Hevy sync (workouts in, routines out; P9.11–P9.19, [ADR 0040](docs/decisions/0040-hevy-per-user-keys-event-sync-and-routine-push.md)) — Hevy (P9.11–P9.19) built and tested; waiting for the owner checks 39–54 in [docs/operations.md](docs/operations.md#owner-checks) ([evidence](docs/phases/phase-9-body-and-adaptive-programs.md#evidence)). Body measurements and goals (P9.1) and program versions (P9.4) done, the adaptive training engine (P9.5, [ADR 0045](docs/decisions/0045-weekly-proposals-from-fixed-rules.md)) built and tested, the adaptive nutrition targets (P9.6, [ADR 0046](docs/decisions/0046-calorie-targets-with-hard-limits.md)) built and tested, drafts and explanations by a language model (P9.7, [ADR 0047](docs/decisions/0047-llm-drafts-judged-by-the-rules.md)) built and tested against a fake model and off by default, the proposals with their buttons and the week's summary in the Telegram chat (P9.9, [ADR 0048](docs/decisions/0048-proposals-in-the-chat-one-weekly-message.md)) built and tested against a fake Telegram; Apple Health by an iOS Shortcut (P9.2, [ADR 0049](docs/decisions/0049-apple-health-by-shortcut-a-token-per-user.md), [guide](docs/apple-health-shortcut.md)) built and tested without an iPhone, its owner checks 55–67 open; the progress hub on the web (P9.8: body and strength charts, goals and program versions) built and tested; the web's proposals inbox, calorie and protein targets, Apple Health page and privacy page (P9.21) built and tested; the import of an Apple Health export, its upload and the phase's gate (P9.3, P9.20, P9.10) not started
+- [ ] Phase 9 — Body composition, Apple Health and adaptive programs, and Hevy sync (workouts in, routines out; P9.11–P9.19, [ADR 0040](docs/decisions/0040-hevy-per-user-keys-event-sync-and-routine-push.md)) — Hevy (P9.11–P9.19) built and tested; waiting for the owner checks 39–54 in [docs/operations.md](docs/operations.md#owner-checks) ([evidence](docs/phases/phase-9-body-and-adaptive-programs.md#evidence)). Body measurements and goals (P9.1) and program versions (P9.4) done, the adaptive training engine (P9.5, [ADR 0045](docs/decisions/0045-weekly-proposals-from-fixed-rules.md)) built and tested, the adaptive nutrition targets (P9.6, [ADR 0046](docs/decisions/0046-calorie-targets-with-hard-limits.md)) built and tested, drafts and explanations by a language model (P9.7, [ADR 0047](docs/decisions/0047-llm-drafts-judged-by-the-rules.md)) built and tested against a fake model and off by default, the proposals with their buttons and the week's summary in the Telegram chat (P9.9, [ADR 0048](docs/decisions/0048-proposals-in-the-chat-one-weekly-message.md)) built and tested against a fake Telegram; Apple Health by an iOS Shortcut (P9.2, [ADR 0049](docs/decisions/0049-apple-health-by-shortcut-a-token-per-user.md), [guide](docs/apple-health-shortcut.md)) built and tested without an iPhone, its owner checks 55–67 open; the progress hub on the web (P9.8: body and strength charts, goals and program versions) built and tested; the web's proposals inbox, calorie and protein targets, Apple Health page and privacy page (P9.21) built and tested; the import of an Apple Health export (P9.3, [ADR 0050](docs/decisions/0050-apple-health-export-upload-in-pieces-read-as-a-stream.md), [guide](docs/apple-health-import.md)) built and tested without an iPhone or the real server, its owner checks 68–75 open; its upload on the web and the phase's gate (P9.20, P9.10) not started

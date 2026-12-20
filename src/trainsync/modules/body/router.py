@@ -1,8 +1,9 @@
 """`/v1/body`: the caller's body measurements and trend weight (P9.1, ADR 0042), and the totals of
-a day (P9.2, ADR 0049).
+a day (P9.2, ADR 0049; from an imported export P9.3, ADR 0050).
 
 Dates (`from`, `to`) are local days in the caller's time zone (`users.timezone`), both inclusive.
-The day of a total is the one the phone wrote.
+The day of a total is the one the phone wrote (`apple_health`), or for an imported export the local
+day of its records in the time zone the account had when the file was read (`apple_health_export`).
 """
 
 from datetime import date, datetime, timedelta
@@ -187,9 +188,13 @@ async def get_trend(
     "/daily-totals",
     summary="My steps or active energy per day",
     description=(
-        "One total per day, as your phone worked it out and your iOS Shortcut sent it: trainsync "
-        "adds nothing up. Of the totals of a day that came in separate requests the highest is "
-        "kept. The day is the one your phone wrote. A day without a total is left out. `to` "
+        "One total per day, from your iOS Shortcut or from an import of your Apple Health export; "
+        "trainsync never adds up two sources. A Shortcut's total is the one your phone worked out, "
+        "on the day your phone wrote; of the totals of a day that came in separate requests the "
+        "highest is kept. An import's total is the sum of the one source, a device or an app, that "
+        "counted most on that day, of the records that start on it in the time zone your account "
+        "had when the file was read; of two imports the higher total of a day is kept. Where both "
+        "have a total for a day, the higher one is shown. A day without a total is left out. `to` "
         "defaults to today in your time zone, `from` to 89 days before `to`."
     ),
     response_model=DailyTotalsOut,

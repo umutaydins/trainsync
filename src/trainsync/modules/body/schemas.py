@@ -175,8 +175,8 @@ class DailyTotalOut(BaseModel):
     date: date
     value: Number = Field(
         description=(
-            "The day's total as your phone worked it out: the highest that trainsync could use for "
-            "that day"
+            "The day's total, the highest that trainsync could use for that day: the one your "
+            "phone worked out, or an import's sum of the source that counted most that day"
         )
     )
 

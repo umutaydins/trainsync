@@ -48,6 +48,7 @@ All diagrams are Mermaid, so GitHub renders them inline. They describe the desig
 - [42. State — proposal](#42-state--proposal-p95-to-p97-adr-0045-to-adr-0047)
 - [43. Sequence — a proposal in the chat](#43-sequence--a-proposal-in-the-chat-p99-adr-0048)
 - [44. Sequence — from the scale to the table, Apple Health](#44-sequence--from-the-scale-to-the-table-apple-health-p92-adr-0049)
+- [45. Sequence — an Apple Health export from the computer to the tables](#45-sequence--an-apple-health-export-from-the-computer-to-the-tables-p93-adr-0050)
 
 ---
 
@@ -223,7 +224,8 @@ a question and, while `PROPOSALS_LLM_ENABLED` is on, by the API process for a dr
 of a proposal that the user asks for (P9.7, ADR 0047, diagram 41).
 
 Apple Health (P9.2, ADR 0049) has a picture of its own, since it comes in by a way of its own: a health
-token that opens one route, beside the three ways of `CurrentUser`. No job and no other service takes part.
+token that opens one route, beside the three ways of `CurrentUser`. No job and no other service takes part in
+what the Shortcut sends.
 
 ```mermaid
 flowchart TB
@@ -248,6 +250,44 @@ flowchart TB
     ingest -- "token by its SHA-256,<br/>samples, totals of a day,<br/>the two times" --> pg
     token -- "SHA-256 of the token" --> pg
     totals -- "SELECT" --> pg
+```
+
+The import of the Health app's export file (P9.3, ADR 0050) comes by a third way: a signed-in user opens an
+import, and its file arrives in pieces under a token of that import alone, which opens the two routes of its
+upload and no other. The file lies in a volume that the API and the worker share until the import ends
+(diagram 45). Those two routes are the only ones of the API that answer CORS, for the web's origin alone
+(ADR 0011's update).
+
+```mermaid
+flowchart TB
+    user(["The user<br/>(curl today; the web's page with P9.20)"])
+
+    subgraph api["API process (FastAPI)"]
+        principal["CurrentUser"]
+        imports["modules/apple_health<br/>/v1/me/apple-health/imports<br/>open · list · cancel · new token"]
+        upload["modules/apple_health<br/>/v1/health/imports/{id}<br/>and its /pieces/{offset}"]
+    end
+
+    files[("volume health-imports<br/>a directory per import,<br/>in no backup")]
+
+    subgraph worker["Worker process (arq)"]
+        read["health_import_read<br/>reads the file in a thread"]
+        sweep["health_import_sweep<br/>(cron every 10 min)"]
+    end
+
+    pg[("PostgreSQL")]
+
+    user -- "Bearer session token<br/>or X-API-Key" --> principal
+    principal --> imports
+    user -- "pieces of up to 8 MiB,<br/>Bearer import token" --> upload
+    upload -- "a piece at its offset" --> files
+    upload -. "the last piece queues<br/>the read (Redis)" .-> read
+    files -- "the file" --> read
+    sweep -- "removes what is left" --> files
+    imports -- "health_imports" --> pg
+    upload -- "the count" --> pg
+    read -- "samples, totals of a day,<br/>behind the user's row" --> pg
+    sweep -- "ends, queues again,<br/>deletes old rows" --> pg
 ```
 
 ## 2. Deployment diagram (docker compose)
@@ -326,6 +366,7 @@ erDiagram
     users ||--o| athletes : "connects"
     users ||--|| user_data_versions : "versions (trigger)"
     users ||--o| health_ingest_tokens : "sends samples with (P9.2)"
+    users ||--o{ health_imports : "imports an export (P9.3)"
 
     users {
         bigint id PK
@@ -399,6 +440,24 @@ erDiagram
         timestamptz last_request_at "nullable, null again with a new token"
         timestamptz last_data_at "nullable, null again with a new token"
     }
+    health_imports {
+        bigint id PK
+        bigint user_id FK "one import that has not ended per user"
+        varchar state "uploading | queued | reading | done | failed | cancelled | expired"
+        bytea token_hash UK "SHA-256, only while it has not ended"
+        bigint size_bytes
+        bigint received_bytes
+        bigint read_bytes
+        smallint attempts "claims of the read, 0 to 4"
+        jsonb counts "per kind and code, no name, value or date"
+        varchar error "nullable, the code of a failed import"
+        timestamptz created_at
+        timestamptz expires_at "end of the upload, 24 h after the open"
+        timestamptz uploaded_at "nullable"
+        timestamptz started_at "nullable"
+        timestamptz heartbeat_at "nullable"
+        timestamptz finished_at "nullable"
+    }
     athletes {
         bigint id PK
         bigint user_id FK, UK
@@ -408,6 +467,9 @@ erDiagram
 `user_settings` replaced `chat_settings` (migration 0017); a NULL column means the environment
 default. The `/link` code lives in Redis, not in a table. `health_ingest_tokens` (P9.2, ADR 0049,
 migration 0031) holds the one token that opens `POST /v1/health/ingest` and no other route (diagram 44).
+`health_imports` (P9.3, ADR 0050, migration 0032) holds one row per import of an Apple Health export, its state
+and its counts; the file itself is in the volume `health-imports`, never in a table, and the row goes 30 days
+after the import ended (diagram 45).
 `user_data_versions` (migration 0018,
 ADR 0038) gets its row from a trigger on `users`; `bump_user_data_version` increments it on every
 insert, update and delete in the tables of `stats/models.py` `VERSIONED_TABLES` (activities,
@@ -712,9 +774,11 @@ value and source name, a day entry (the web's and the bot's weight of a date, th
 its kind and local date, and Hevy's value of a date (P9.16, source `hevy`, migration 0025) by its
 kind and date with a key of its own; every key is unique per user. `hevy` ranks last in a day's
 value. A goal's start value and progress are computed, never stored. A sample of Apple Health (P9.2,
-source `apple_health`) has the sample key too. Steps and active energy are no samples but one total per
-day and source, worked out by the phone (`daily_totals`, migration 0031, ADR 0049): of two totals of a day
-the higher one stays, so one that was too high does too.
+source `apple_health`) has the sample key too, and so has one of its export file (P9.3, source
+`apple_health_export`). Steps and active energy are no samples but one total per day and source
+(`daily_totals`, migration 0031, ADR 0049), worked out by the phone, or by the import from the export file
+as the source with the largest sum of the local day (ADR 0050): of two totals of a day the higher one stays,
+so one that was too high does too.
 
 ```mermaid
 erDiagram
@@ -755,7 +819,7 @@ erDiagram
     daily_totals {
         bigint user_id PK, FK
         varchar kind PK "steps | active_kcal"
-        date date PK "the day the phone wrote"
+        date date PK "the phone's day, or the local day of the export's records"
         varchar source PK "apple_health | apple_health_export"
         numeric value "the highest that came"
         timestamptz updated_at "when the value last changed"
@@ -1744,6 +1808,7 @@ flowchart TB
     hevy[("Hevy<br/>webhooks, only<br/>with HEVY_ENABLED")]
     vercel["Vercel<br/>web/ BFF (server-side)"]
     iphone["iPhone, a user's<br/>iOS Shortcut (P9.2)"]
+    computer["A user's computer<br/>export.zip in pieces (P9.3)"]
     gha["GitHub Actions<br/>public-check (every 6 h)"]
 
     funnel["Tailscale Funnel · TLS for<br/>&lt;mac&gt;.&lt;tailnet&gt;.ts.net<br/>:443 real · :8443 demo"]
@@ -1755,6 +1820,7 @@ flowchart TB
         bot["bot"]
         api["api"]
         worker["worker"]
+        files[("volume health-imports<br/>in no backup (P9.3)")]
         pg[("postgres<br/>internal network")]
         rd[("redis<br/>internal network")]
     end
@@ -1763,15 +1829,18 @@ flowchart TB
     hevy -- "/webhooks/hevy<br/>+ Bearer secret" --> funnel
     vercel -- "/v1/*<br/>+ Bearer session token" --> funnel
     iphone -- "/v1/health/ingest<br/>+ Bearer health token" --> funnel
+    computer -- "/v1/health/imports/*<br/>+ Bearer import token" --> funnel
     gha -- "allowlisted → forwarded<br/>everything else → 404" --> funnel
     funnel -- "http 127.0.0.1:8080" --> gw
     funnel -- "http 127.0.0.1:8081" --> demo
-    gw --> api
     bot --> api
+    gw --> api
     api --> pg
     api --> rd
     worker --> pg
     worker --> rd
+    api -- "writes the pieces" --> files
+    worker -- "reads, removes" --> files
 ```
 
 What starts the stack, ships it, saves its data and watches it, and which of its services call out to
@@ -2977,6 +3046,7 @@ sequenceDiagram
             else
                 API->>DB: BEGIN, the token's row again,<br/>FOR NO KEY UPDATE
                 Note over API,DB: replaced or removed meanwhile → 401,<br/>nothing stored
+                API->>DB: the user's row, FOR NO KEY UPDATE (P9.3)
                 API->>DB: body_measurements: insert, or nothing<br/>(sample key, source apple_health)
                 API->>DB: daily_totals: the higher total of a day stays
                 API->>DB: last_request_at, last_data_at, COMMIT
@@ -2987,5 +3057,79 @@ sequenceDiagram
 ```
 
 Two requests of one user take turns on the token's row; a new token, its removal and the deletion of the
-account wait for the one that is being stored. An error of the database is a `503` with nothing stored:
-the next run sends the same days again.
+account wait for the one that is being stored. Since P9.3 a request then takes the user's row, which every
+batch of an import of the export file takes first, so the two take turns as well (diagram 45). An error of
+the database is a `503` with nothing stored: the next run sends the same days again.
+
+## 45. Sequence — an Apple Health export from the computer to the tables (P9.3, ADR 0050)
+
+An export of the Health app on its way into `body_measurements` and `daily_totals`, as flow 1i of
+[architecture.md](architecture.md) has it. Until P9.20 builds the web's page the sender is `curl`, by the
+guide [apple-health-import.md](apple-health-import.md); nobody has sent a real export through the real
+server yet (owner checks 68 to 75 in [operations.md](operations.md#owner-checks)). First the upload:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as User (curl, or the web's page)
+    participant API as trainsync API
+    participant F as volume health-imports
+    participant DB as PostgreSQL
+    participant R as Redis (arq)
+
+    U->>API: POST /v1/me/apple-health/imports {"size"},<br/>signed in
+    API->>DB: one import that has not ended, three opens in 24 h,<br/>the files of every user's open imports
+    API->>F: room for the file and 256 MiB beside it?
+    API->>DB: health_imports: uploading,<br/>the SHA-256 of a new token
+    API->>F: the import's directory, an empty upload.zip
+    API-->>U: 201 once: upload_url, Bearer token,<br/>piece_bytes, expires_at
+    loop each piece of up to 8 MiB
+        U->>API: PUT /v1/health/imports/{id}/pieces/{received},<br/>Bearer import token
+        API->>DB: whose import has this token and this id?<br/>(no transaction kept open)
+        alt sent before, or at another byte
+            API-->>U: 200 with the state, or 409 with received
+        else
+            API->>F: cut back to the offset,<br/>write as it comes, fsync
+            API->>DB: BEGIN, the import's row by the same token,<br/>received + the piece's bytes, COMMIT
+            API-->>U: 200 with the new received
+        end
+    end
+    Note over U,API: after a break: GET /v1/health/imports/{id}<br/>answers received, and the sender goes on from there
+    API->>DB: with the last piece: queued, uploaded_at
+    API->>R: enqueue health_import_read,<br/>job id health_import:{id}
+```
+
+Then the read, in the worker:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant R as Redis (arq)
+    participant W as worker
+    participant T as reading thread
+    participant F as volume health-imports
+    participant DB as PostgreSQL
+
+    R->>W: health_import_read(id)
+    W->>DB: claim, under the import's row:<br/>reading, one more attempt (the fourth fails it)
+    W->>T: read the file (asyncio.to_thread)
+    par the read
+        T->>F: upload.zip: the main XML by its start,<br/>pyexpat, every bound counted on what was read
+        T->>F: staging.sqlite: samples, records of totals<br/>without their repeats
+    and every 2 s
+        W->>DB: read_bytes, heartbeat_at<br/>(an import that ended meanwhile stops the read)
+    end
+    T-->>W: what was read, or the file's fault
+    loop batches of 1,000 rows: the samples, then the totals of a file read to its end
+        W->>DB: BEGIN, the user's row, the import's row,<br/>insert or nothing / the larger total stays,<br/>the counts, COMMIT
+    end
+    W->>DB: done, or failed with its code, the token gone
+    W->>F: remove the import's directory
+```
+
+The Shortcut's ingest takes the user's row after its token's (diagram 44), so a request and a batch take turns.
+A worker stopped or killed during the read claims the import again and reads the file from its start; every
+write can be repeated. The sweep, every ten minutes, ends an upload 24 hours after its open, fails a read
+whose heartbeat stopped 35 minutes before, queues again an import that has waited 5 minutes for its read,
+deletes a row 30 days after its import ended, and removes the directory of an import that has ended, and
+one of no import at all once it is 10 minutes old.

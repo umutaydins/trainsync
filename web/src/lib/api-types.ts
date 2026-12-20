@@ -293,7 +293,7 @@ export interface paths {
         };
         /**
          * My steps or active energy per day
-         * @description One total per day, as your phone worked it out and your iOS Shortcut sent it: trainsync adds nothing up. Of the totals of a day that came in separate requests the highest is kept. The day is the one your phone wrote. A day without a total is left out. `to` defaults to today in your time zone, `from` to 89 days before `to`.
+         * @description One total per day, from your iOS Shortcut or from an import of your Apple Health export; trainsync never adds up two sources. A Shortcut's total is the one your phone worked out, on the day your phone wrote; of the totals of a day that came in separate requests the highest is kept. An import's total is the sum of the one source, a device or an app, that counted most on that day, of the records that start on it in the time zone your account had when the file was read; of two imports the higher total of a day is kept. Where both have a total for a day, the higher one is shown. A day without a total is left out. `to` defaults to today in your time zone, `from` to 89 days before `to`.
          */
         get: operations["get_daily_totals_v1_body_daily_totals_get"];
         put?: never;
@@ -2818,7 +2818,7 @@ export interface components {
             date: string;
             /**
              * Value
-             * @description The day's total as your phone worked it out: the highest that trainsync could use for that day
+             * @description The day's total, the highest that trainsync could use for that day: the one your phone worked out, or an import's sum of the source that counted most that day
              */
             value: number;
         };
