@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
 import type { ReactElement } from "react";
@@ -205,6 +205,60 @@ describe("legal pages", () => {
     // The old sentence on Telegram ("so it can message you") is gone: it named the chat's id alone.
     expect(text).not.toMatch(/so it can message you|böylece bot sana yazabilir/);
   });
+
+  it.each<["en" | "tr", string, string, string, string, string[]]>([
+    [
+      "en",
+      "December 20, 2026",
+      "What is stored",
+      "If you import the export of the Health app: of the whole file trainsync takes only your weight, body fat, lean body mass, height and resting heart rate, each with the name of the device or app that recorded it (where the file names one), and your steps and active energy as one total a day; nothing else the file holds is kept.",
+      "Your Apple Health export",
+      [
+        "You can import the export of the Health app in Me → Apple Health.",
+        "The file itself is kept on the server only while it is uploaded, waits to be read and is read.",
+        "It is in none of trainsync's backups.",
+        "It is deleted when the import ends, however it ends: read to its end, stopped by a fault, or cancelled by you.",
+        "An upload left unfinished stops 24 hours after its start; a job that runs every ten minutes then ends the import and deletes its file.",
+        "Deleting your account cancels an import that has not ended and deletes its file at once.",
+        "Of each import a record is kept for 30 days after it ended: its size, its times, its state and the counts of what it stored and left out, never a value, a date or a name from the file.",
+        "The export of your data holds it for as long.",
+        "Of the upload's token only a fingerprint is kept, and only until the import ends.",
+        "Deleting your account deletes these records too.",
+      ],
+    ],
+    [
+      "tr",
+      "20 Aralık 2026",
+      "Neler saklanıyor",
+      "Sağlık uygulamasının dışa aktarımını içe aktarırsan: dosyanın tamamından trainsync yalnızca kilonu, yağ oranını, yağsız kütleni, boyunu ve dinlenik nabzını, her biri onu kaydeden cihazın ya da uygulamanın adıyla (dosya bu adı verdiğinde), ve adımlarını ile aktif enerjini günde birer toplam olarak alır; dosyanın içerdiği başka hiçbir şey saklanmaz.",
+      "Apple Health dışa aktarımın",
+      [
+        "Sağlık uygulamasının dışa aktarımını Ben → Apple Health bölümünden içe aktarabilirsin.",
+        "Dosyanın kendisi sunucuda yalnızca yüklenirken, okunmayı beklerken ve okunurken tutulur.",
+        "trainsync'in hiçbir yedeğinde yer almaz.",
+        "Dosya, içe aktarma nasıl biterse bitsin, bitince silinir: sonuna kadar okunduğunda, bir hatayla durduğunda ya da sen iptal ettiğinde.",
+        "Yarım bırakılan bir yükleme, başlangıcından 24 saat sonra durur; ardından on dakikada bir çalışan bir iş içe aktarmayı sona erdirir ve dosyasını siler.",
+        "Hesabını silmek, bitmemiş bir içe aktarmayı iptal eder ve dosyasını hemen siler.",
+        "Her içe aktarmanın bir kaydı, bittikten sonra 30 gün tutulur: boyutu, zamanları, durumu ve neyi saklayıp neyi dışarıda bıraktığının sayıları; dosyadan hiçbir değer, tarih ya da ad değil.",
+        "Verilerinin dışa aktarımı da onu bu süre boyunca içerir.",
+        "Yükleme anahtarından yalnızca bir parmak izi saklanır, o da yalnızca içe aktarma bitene kadar.",
+        "Hesabını silmek bu kayıtları da siler.",
+      ],
+    ],
+  ])(
+    "privacy in %s names the import of a Health export: what it takes, keeps and deletes (P9.20, Fixed 7)",
+    async (lang, updated, storedHeading, item, heading, sentences) => {
+      locale.current = lang;
+      renderWithIntl(await PrivacyPage(), lang);
+      expect(document.body.textContent, "the date of the last change").toContain(updated);
+      // What the import takes is an item of its own in the list of what is stored, whole.
+      const stored = within(screen.getByRole("region", { name: storedHeading }));
+      expect(stored.getAllByRole("listitem").map((li) => li.textContent)).toContain(item);
+      // What it keeps and deletes is in its own section, each sentence whole.
+      const text = screen.getByRole("region", { name: heading }).textContent ?? "";
+      for (const sentence of sentences) expect(text, sentence).toContain(sentence);
+    },
+  );
 
   it.each<[string, () => Promise<ReactElement>]>([
     ["privacy", () => PrivacyPage()],
