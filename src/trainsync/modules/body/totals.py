@@ -1,5 +1,8 @@
-"""One value per day of steps and of active energy (P9.2, ADR 0049): worked out by the phone,
-written under the source it came by, and read as the highest of the day. Nothing is added up."""
+"""One value per day of steps and of active energy, written under the source it came by and read
+as the highest of the day; nothing is added up here. Under `apple_health` the phone worked it out
+and sent it (P9.2, ADR 0049), on the day the phone wrote. Under `apple_health_export` the import
+worked it out from the export file (P9.3, ADR 0050): the largest sum of one source that day, on the
+day on which its records start, in the time zone the account had when the file was read."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -17,7 +20,10 @@ from trainsync.modules.body.repository import UPSERT_ROWS
 
 @dataclass(frozen=True, slots=True)
 class DayTotal:
-    """The value of `kind` on `day`, the date the phone wrote, as the phone worked it out."""
+    """The value of `kind` on `day`. Under `apple_health` the phone worked it out and `day` is the
+    date the phone wrote; under `apple_health_export` the import worked it out and `day` is the
+    local day on which the records it summed start (`DailyTotal`). Read back, it is the highest of
+    the day's sources (`between`)."""
 
     kind: TotalKind
     day: date

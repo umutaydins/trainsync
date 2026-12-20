@@ -188,8 +188,10 @@ def test_a_zip64_export_is_read(tmp_path: Path) -> None:
     assert found.samples
 
 
-def test_a_member_whose_crc_does_not_match_is_damaged_and_keeps_nothing(tmp_path: Path) -> None:
-    """Known at the member's end alone: what was read before cannot be trusted."""
+def test_a_member_whose_crc_does_not_match_is_damaged(tmp_path: Path) -> None:
+    """Known at the member's end alone. This member is one read long, so nothing was read before
+    the fault; that nothing read before it is kept is held on a member of several reads
+    (`test_export_read.py`)."""
     path = write_export(tmp_path / "e.zip", XML, compression=zipfile.ZIP_STORED)
     data = path.read_bytes()
     path.write_bytes(data.replace(b'value="78.4"', b'value="79.4"', 1))

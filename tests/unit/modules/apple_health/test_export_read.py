@@ -7,6 +7,7 @@ import random
 import zipfile
 from collections import Counter
 from datetime import UTC, datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -43,7 +44,7 @@ from trainsync.modules.apple_health.export_zip import (
 from trainsync.modules.apple_health.import_schemas import LeftOutCode
 from trainsync.modules.apple_health.models import ImportFault
 from trainsync.modules.apple_health.staging import STAGED_ROWS, Staging
-from trainsync.modules.body.models import TotalKind
+from trainsync.modules.body.models import MeasurementKind, TotalKind
 
 NOW = datetime(2026, 12, 20, 12, tzinfo=UTC)
 ISTANBUL = ZoneInfo("Europe/Istanbul")
@@ -181,6 +182,79 @@ def test_a_fault_that_keeps_no_sample_returns_nothing_but_itself(tmp_path: Path)
         xml_bytes = archive.getinfo(MAIN).file_size
     samples = sum(read(path).samples.values())
     assert samples * 25 * MIB > 1.2 * STAGED_ROWS * xml_bytes
+
+
+class Counting(Staging):
+    """A staging file that counts the samples a read puts into it."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(path)
+        self.added = 0
+
+    def add_sample(
+        self, kind: MeasurementKind, at: datetime, value: Decimal, source: str | None
+    ) -> None:
+        self.added += 1
+        super().add_sample(kind, at, value, source)
+
+
+def weighings_and_steps(pairs: int) -> list[str]:
+    """A weighing and a record of steps every six hours from 2018 on: about 610 bytes a pair."""
+    start = datetime(2018, 1, 1, 8, tzinfo=timezone(timedelta(hours=3)))
+    lines: list[str] = []
+    for n in range(pairs):
+        moment = start + timedelta(hours=6 * n)
+        lines.append(record(BODY_MASS, f"{70 + n % 100 / 10:.1f}", "kg", moment))
+        lines.append(
+            record(STEPS, str(100 + n % 900), "count", moment, moment + timedelta(minutes=5))
+        )
+    return lines
+
+
+def to_its_fault(path: Path, bounds: ExportBounds) -> tuple[ExportRead, int, list[object]]:
+    """A read that ends in a fault: what it returned, the samples it put into the staging file
+    before the fault, and everything the file holds to be written afterwards, held rows too."""
+    with Counting(path.with_suffix(".sqlite")) as staging:
+        found = read_export(path, staging, ISTANBUL, NOW, bounds)
+        staging.flush()
+        kept = [row for batch in staging.samples(1000) for row in batch]
+        kept += [row for batch in staging.totals(1000) for row in batch]
+    return found, staging.added, kept
+
+
+def test_a_crc_that_fails_at_the_member_s_end_keeps_none_of_the_samples_read_before(
+    tmp_path: Path,
+) -> None:
+    """C1: a member's CRC-32 is known at its end alone, so what was read before cannot be trusted.
+    The member is several reads long: thousands of samples went into the staging file before the
+    fault, more than are held before a write, and none of them is kept."""
+    xml = health_xml(weighings_and_steps(10_000))
+    path = write_export(tmp_path / "e.zip", xml, compression=zipfile.ZIP_STORED)
+    data = path.read_bytes()
+    last = data.rindex(b'sourceVersion="17.1"')
+    path.write_bytes(data[:last] + b'sourceVersion="17.2"' + data[last + 20 :])
+    assert len(xml) > 5 * MIB
+    found, added, kept = to_its_fault(path, BOUNDS)
+    assert found.fault is ImportFault.DAMAGED_ZIP
+    assert added > 2 * STAGED_ROWS
+    assert found == ExportRead(ImportFault.DAMAGED_ZIP)
+    assert kept == []
+
+
+def test_a_member_refused_for_its_ratio_keeps_none_of_the_samples_read_before(
+    tmp_path: Path,
+) -> None:
+    """C1: the history is whole and read, then blanks follow that deflate to almost nothing; at a
+    ratio of 10 the member is refused once more than 10 MiB were read, and none of the samples
+    read before is kept."""
+    xml = health_xml([*weighings_and_steps(5_000), " " * (12 * MIB)])
+    path = write_export(tmp_path / "e.zip", xml)
+    assert path.stat().st_size < MIB
+    found, added, kept = to_its_fault(path, ExportBounds(4 << 30, 10))
+    assert found.fault is ImportFault.RATIO
+    assert added == 5_000
+    assert found == ExportRead(ImportFault.RATIO)
+    assert kept == []
 
 
 def test_a_day_whose_total_is_out_of_range_is_left_out_by_its_records(tmp_path: Path) -> None:
