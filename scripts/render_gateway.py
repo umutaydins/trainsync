@@ -3,11 +3,13 @@
     uv run python scripts/render_gateway.py           # write the Caddyfile
     uv run python scripts/render_gateway.py --check   # exit 1 if the committed one is stale
 
-`is_routed` is the same allowlist in Python; the tests and `make prod-check` use it.
+`is_routed` is the same allowlist in Python; the tests and `make prod-check` use it, and
+`refusal` reads an entry of a route's `refuses` for `make prod-check` and `make public-check`.
 """
 
 import argparse
 import fnmatch
+import re
 import sys
 import tomllib
 from dataclasses import dataclass, field
@@ -20,6 +22,17 @@ UPSTREAM = "api:8000"
 ACTING_USER_HEADER = "X-Acting-User"
 # The webhook path with a query string; the access log keeps only the path ($1).
 WEBHOOK_QUERY_RE = "^(/webhooks/strava[^?]*)[?].*$"
+# An entry of `refuses`: `/path`, asked with a POST, or `PUT /path` (P9.3).
+REFUSAL_RE = re.compile(r"(?:(POST|PUT) )?(/\S*)")
+REFUSAL_METHOD = "POST"
+
+
+def refusal(entry: str) -> tuple[str, str]:
+    """The method and the path of an entry of `refuses`."""
+    match = REFUSAL_RE.fullmatch(entry)
+    if match is None:
+        raise ValueError(f"refuses: {entry!r} is not `/path`, `POST /path` or `PUT /path`")
+    return match[1] or REFUSAL_METHOD, match[2]
 
 
 @dataclass(frozen=True)
@@ -31,6 +44,13 @@ class Route:
     rate_limit: str | None = None
     when_env: str | None = None
     refuses: list[str] = field(default_factory=list)  # for the checks; nothing is rendered from it
+
+    def __post_init__(self) -> None:
+        self.refusals()  # an entry the checks cannot read fails when the file is loaded
+
+    def refusals(self) -> list[tuple[str, str]]:
+        """The method and the path of each entry of `refuses`."""
+        return [refusal(entry) for entry in self.refuses]
 
     def matches(self, path: str) -> bool:
         # Caddy's `path` matcher: exact, or a `*` wildcard (fnmatch's `*` also crosses `/`, as

@@ -10,6 +10,9 @@ fat, steps and so on to your trainsync account whenever you open an app you choo
 The design is [ADR 0049](decisions/0049-apple-health-by-shortcut-a-token-per-user.md). What a Shortcut can
 read and send comes from [this research](research/ios-shortcuts-health-samples.md).
 
+The Shortcut sends your last days. For the years before, import the file that the Health app exports: see
+[Importing your Apple Health history](apple-health-import.md).
+
 **How sure each step is.** We have not walked through this guide on a real iPhone yet. So each step says
 where it stands:
 
