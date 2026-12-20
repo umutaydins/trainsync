@@ -31,6 +31,15 @@ DETAILS: Mapping[BotLang, Mapping[Detail, str]] = {
         Detail.NO_BACKUP: "no backup in {directory}",
         Detail.BACKUP_STALE: "newest backup is {hours:.1f} h old ({name})",
         Detail.BACKUP_OK: "a fresh backup exists ({name})",
+        Detail.IMPORT_READING_STUCK: "an Apple Health import is being read without a heartbeat "
+        "for {minutes} min",
+        Detail.IMPORT_QUEUED_STUCK: "an Apple Health import has waited {minutes} min for its read",
+        Detail.IMPORTS_MOVING: "no Apple Health import is stuck any more",
+        Detail.IMPORT_DISK_UNKNOWN: "the free space of the Apple Health imports' folder cannot "
+        "be read",
+        Detail.IMPORT_DISK_LOW: "{free_gb:.1f} GB free for Apple Health imports, below "
+        "{bound_gb:.1f} GB",
+        Detail.IMPORT_DISK_OK: "{free_gb:.1f} GB free for Apple Health imports again",
     },
     "tr": {
         Detail.CIRCUIT_UNKNOWN: "devre kesici durumu bildirilmedi",
@@ -46,6 +55,16 @@ DETAILS: Mapping[BotLang, Mapping[Detail, str]] = {
         Detail.NO_BACKUP: "{directory} içinde yedek yok",
         Detail.BACKUP_STALE: "en yeni yedek {hours:.1f} sa önce alınmış ({name})",
         Detail.BACKUP_OK: "yeni bir yedek var ({name})",
+        Detail.IMPORT_READING_STUCK: "bir Apple Health içe aktarımı {minutes} dk'dır sinyal "
+        "vermeden okunuyor",
+        Detail.IMPORT_QUEUED_STUCK: "bir Apple Health içe aktarımı {minutes} dk'dır okunmayı "
+        "bekliyor",
+        Detail.IMPORTS_MOVING: "takılı kalmış Apple Health içe aktarımı kalmadı",
+        Detail.IMPORT_DISK_UNKNOWN: "Apple Health içe aktarım klasörünün boş yeri okunamıyor",
+        Detail.IMPORT_DISK_LOW: "Apple Health içe aktarımları için {free_gb:.1f} GB boş yer var, "
+        "{bound_gb:.1f} GB sınırının altında",
+        Detail.IMPORT_DISK_OK: "Apple Health içe aktarımları için yeniden {free_gb:.1f} GB boş yer "
+        "var",
     },
 }
 HEADLINES: Mapping[BotLang, Mapping[Action, str]] = {

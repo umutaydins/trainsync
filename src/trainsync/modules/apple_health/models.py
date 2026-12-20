@@ -87,8 +87,8 @@ class HealthImport(Base):
     """One import of one export file of a user's. The token of its upload is stored as its
     SHA-256 alone, and only while the import has not ended. The row is exported with the user's
     data, without the hash, and goes with the account. The routes open it, count its pieces,
-    cancel it and give it a new token (P9.3, part 2); the read and the sweep that deletes a row
-    30 days after it ended come in part 3."""
+    cancel it and give it a new token; the worker reads its file (`import_job.py`), and the sweep
+    ends what ran out or stopped and deletes a row 30 days after it ended (`import_sweep.py`)."""
 
     __tablename__ = "health_imports"
     __table_args__ = (

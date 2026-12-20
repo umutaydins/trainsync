@@ -1,12 +1,14 @@
 """P9.3, ADR 0050, and the lead's added criterion: the file of an import is gone when the user
-cancels it and when the account is deleted, and the files of other imports stay. (After success,
-failure, expiry and the purge: part 3, with the job and the sweep.)
+cancels it, when the account is deleted, after the read's success and its failure, when the upload
+runs out and at the purge, and the files of other imports stay. Each with the sweep's removal of
+directories that belong to no import held off, so that the step itself is what removes it.
 
 The routes of a signed-in user (`/v1/me/apple-health/imports`): the list, one import, a cancel and
 a new token, each a user's own. Two users wherever something is read or changed.
 """
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 import structlog
@@ -16,20 +18,34 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.integration.modules.apple_health.conftest import NOW, Clock
 from tests.support.accounts import PASSWORD, Account, signed_in
-from tests.support.health_imports import add_import, files_of, open_through_api, put_piece
+from tests.support.health_export import BODY_MASS, health_xml, record, write_export
+from tests.support.health_imports import (
+    add_import,
+    add_queued,
+    files_of,
+    import_deps,
+    open_through_api,
+    put_piece,
+)
+from trainsync.modules.apple_health import import_sweep
+from trainsync.modules.apple_health.import_job import run_read
 from trainsync.modules.apple_health.import_schemas import (
     COUNTS_EXAMPLE,
     FAULT_TEXTS,
     IMPORT_ENDED,
     IMPORTS_PATH,
     NOT_UPLOADING,
+    UPLOAD_HOURS,
 )
+from trainsync.modules.apple_health.import_sweep import sweep
 from trainsync.modules.apple_health.models import (
     ENDED_STATES,
     HealthImport,
     ImportFault,
     ImportState,
 )
+from trainsync.modules.apple_health.upload import make_upload
+from trainsync.modules.users.lifecycle import purge
 
 
 def dirs(app: FastAPI) -> list[str]:
@@ -136,6 +152,90 @@ async def test_the_deletion_of_the_account_ends_its_imports_and_their_files(
             "by": "account_deleted",
         }
     ]
+
+
+@pytest.fixture
+def no_strays(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The sweep's removal of stray directories held off."""
+
+    async def kept(*args: object) -> int:
+        return 0
+
+    monkeypatch.setattr(import_sweep, "_remove_strays", kept)
+
+
+@pytest.mark.parametrize(("data", "outcome"), [(None, "done"), (b"no zip", "failed")])
+async def test_the_read_removes_the_file_when_it_ends(
+    app: FastAPI,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    clock: Clock,
+    alice: Account,
+    bob: Account,
+    tmp_path: Path,
+    no_strays: None,
+    data: bytes | None,
+    outcome: str,
+) -> None:
+    moment = datetime(2026, 10, 1, 8, 0, tzinfo=UTC)
+    data = (
+        data
+        or write_export(
+            tmp_path / "e.zip", health_xml([record(BODY_MASS, "70.5", "kg", moment)])
+        ).read_bytes()
+    )
+    alices = await add_queued(sessionmaker, files_of(app), alice.id, data, clock())
+    bobs = await add_queued(sessionmaker, files_of(app), bob.id, data, clock())
+    assert dirs(app) == sorted([str(alices), str(bobs)])
+    deps = import_deps(sessionmaker, app.state.settings, clock)
+    assert await run_read(deps, alices) == outcome
+    assert dirs(app) == [str(bobs)]
+
+
+async def test_the_sweep_removes_the_file_of_an_upload_that_ran_out(
+    app: FastAPI,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    clock: Clock,
+    alice: Account,
+    bob: Account,
+    no_strays: None,
+) -> None:
+    alices, _ = await open_through_api(app, alice, 1024)
+    clock.advance(hours=1)
+    bobs, _ = await open_through_api(app, bob, 1024)
+    clock.advance(hours=UPLOAD_HOURS - 1)
+    assert dirs(app) == sorted([str(alices), str(bobs)])
+    await sweep(import_deps(sessionmaker, app.state.settings, clock, app.state.job_queue))
+    assert dirs(app) == [str(bobs)]
+    assert await state_of(sessionmaker, alices) == "expired"
+
+
+async def test_the_purge_removes_the_files_of_every_import_of_the_user(
+    app: FastAPI,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    alice: Account,
+    bob: Account,
+    no_strays: None,
+) -> None:
+    """Also one that the deletion of the account left (its removal failed, or the API stopped
+    before it), and one of an import that had ended."""
+    alices, _ = await open_through_api(app, alice, 1024)
+    ended, _ = await add_import(sessionmaker, alice.id, NOW - timedelta(days=2), ImportState.DONE)
+    bobs, _ = await open_through_api(app, bob, 1024)
+    async with signed_in(app, alice) as api:
+        deleted = await api.request("DELETE", "/v1/me", json={"password": PASSWORD})
+    assert deleted.status_code == 204
+    for left in (alices, ended):
+        make_upload(files_of(app), left)
+    assert dirs(app) == sorted([str(alices), str(ended), str(bobs)])
+
+    class Strava:
+        async def deauthorize(self, athlete_id: int) -> None:
+            raise AssertionError("Alice has no athlete")
+
+    purged = await purge(sessionmaker, Strava(), alice.id, imports_dir=files_of(app))
+    assert purged == "purged"
+    assert dirs(app) == [str(bobs)]
+    assert await state_of(sessionmaker, bobs) == "uploading"
 
 
 # ---------------------------------------------------------------- the routes of a signed-in user

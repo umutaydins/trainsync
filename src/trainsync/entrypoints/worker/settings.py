@@ -4,7 +4,8 @@ Shared resources (DB engine, Redis, the one httpx client, TokenManager, StravaCl
 in `startup` and closed in `shutdown`; jobs reach them through the typed `WorkerContext`. The Hevy
 jobs reach theirs through `HevyDeps` (ADR 0040), and so does the Hevy webhook handler, which
 `process_webhook_event` finds in `WorkerContext.webhook_handlers` (P9.15); the two weekly reviews
-reach theirs through `ProposalDeps` (ADR 0045, ADR 0046).
+reach theirs through `ProposalDeps` (ADR 0045, ADR 0046); the read of an Apple Health export and
+its sweep through `HealthImportDeps` (ADR 0050).
 """
 
 import os
@@ -27,6 +28,12 @@ from trainsync.integrations.hevy.client import build_hevy_client
 from trainsync.integrations.strava.breaker_status import RedisBreakerPublisher, process_name
 from trainsync.integrations.strava.budget import RateBudget
 from trainsync.integrations.strava.client import StravaClient
+from trainsync.modules.apple_health.import_job import HealthImportDeps
+from trainsync.modules.apple_health.tasks import (
+    HEALTH_IMPORT_CTX_KEY,
+    health_import_read_job,
+    health_import_sweep_cron,
+)
 from trainsync.modules.coach.packs import NEUTRAL_TEXTS, NeutralKey, messages_for
 from trainsync.modules.coach.voice import build_voice
 from trainsync.modules.hevy.access import HevyAccess
@@ -157,6 +164,9 @@ async def startup(ctx: dict[str, Any]) -> None:
     )
     ctx[HEVY_CTX_KEY] = hevy_deps
     ctx[PROPOSALS_CTX_KEY] = ProposalDeps(sessionmaker, settings, clock, ArqJobQueue(redis))
+    ctx[HEALTH_IMPORT_CTX_KEY] = HealthImportDeps(
+        sessionmaker, settings, clock, ArqJobQueue(redis), sleep
+    )
     ctx[CTX_KEY] = WorkerContext(
         settings=settings,
         engine=engine,
@@ -239,6 +249,7 @@ class WorkerSettings:
         hevy_push_routines_job,
         review_program_job,
         review_nutrition_job,
+        health_import_read_job,
         *COACH_JOBS,
     ]
     cron_jobs: ClassVar[list[Any]] = [
@@ -254,6 +265,7 @@ class WorkerSettings:
         hevy_body_cron,
         hevy_routines_cron,
         program_reviews_cron,
+        health_import_sweep_cron,
     ]
     on_startup = startup
     on_shutdown = shutdown

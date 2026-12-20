@@ -7,7 +7,12 @@ Conditions (thresholds in Settings, `ALERT_*`):
 - `dead_letters`: at least one webhook event failed `MAX_ATTEMPTS` times and is no longer retried;
 - `backup_stale`: the newest backup in `BACKUP_DIR` is older than `ALERT_BACKUP_MAX_AGE_HOURS`
   (not checked while `BACKUP_DIR` is empty);
-- `sync_stale`: no successful sync for `ALERT_SYNC_STALE_HOURS` while an athlete is connected.
+- `sync_stale`: no successful sync for `ALERT_SYNC_STALE_HOURS` while an athlete is connected;
+- `health_import_stuck`: an import of an Apple Health export is being read with no heartbeat for
+  15 minutes, or has waited 30 minutes for its read (P9.3; the sweep fails the one after 35 minutes
+  and queues the other again after 5);
+- `health_import_disk_low`: the disk of `HEALTH_IMPORT_DIR` has less free space than
+  `HEALTH_IMPORT_TOTAL_BYTES` (P9.3).
 
 State: one Redis key per condition, `alert:{condition}` = `{"bad_since": …, "alerted": …}`, no
 expiry (Redis runs with appendonly in production), so a restarted worker neither repeats an
@@ -17,6 +22,7 @@ Off, without touching the state, while no Telegram target is configured.
 """
 
 import asyncio
+import shutil
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -33,6 +39,7 @@ from trainsync.core.metrics import NOTIFICATIONS
 from trainsync.core.settings import BotLang, Settings
 from trainsync.integrations.notifier import DeliveryUnknownError, Notifier, NotifyFailedError
 from trainsync.integrations.strava.breaker_status import overall_state, read_breakers
+from trainsync.modules.apple_health.import_repository import waiting_since
 from trainsync.modules.notifications.alert_conditions import (
     Action,
     AlertState,
@@ -93,26 +100,33 @@ class AlertStore(Protocol):
 
 
 class StackFacts:
-    """Facts from Postgres, the breaker keys in Redis and the mounted backup folder."""
+    """Facts from Postgres, the breaker keys in Redis, the mounted backup folder and the folder of
+    the imports' files."""
 
     def __init__(
         self,
         sessionmaker: async_sessionmaker[AsyncSession],
         redis: Redis,
         backup_dir: Path | None,
+        imports_dir: Path | None = None,
     ) -> None:
         self._sessionmaker = sessionmaker
         self._redis = redis
         self._backup_dir = backup_dir
+        self._imports_dir = imports_dir
 
     async def collect(self, now: datetime) -> Facts:
         async with self._sessionmaker() as session:
             dead = await WebhookEventRepository(session).count_dead()
             athletes_active, last = await system_freshness(session)
+            heartbeat, queued_at = await waiting_since(session)
         reports = await read_breakers(self._redis)
         backup = None
         if self._backup_dir is not None:
             backup = await asyncio.to_thread(newest_backup, self._backup_dir)
+        free = None
+        if self._imports_dir is not None:
+            free = await asyncio.to_thread(free_bytes, self._imports_dir)
         return Facts(
             circuit=overall_state(reports, now) if reports else None,
             dead_letters=dead,
@@ -120,7 +134,19 @@ class StackFacts:
             last_synced_at=last,
             backup_dir=str(self._backup_dir) if self._backup_dir is not None else None,
             newest_backup=backup,
+            import_heartbeat=heartbeat,
+            import_queued_at=queued_at,
+            imports_dir=str(self._imports_dir) if self._imports_dir is not None else None,
+            imports_free=free,
         )
+
+
+def free_bytes(directory: Path) -> int | None:
+    """The free bytes of the disk `directory` lies on; None when it cannot be read."""
+    try:
+        return shutil.disk_usage(directory).free
+    except OSError:
+        return None
 
 
 class RedisAlertStore:
@@ -157,7 +183,7 @@ def build_alert_deps(
 ) -> AlertDeps:
     backup_dir = Path(settings.backup_dir) if settings.backup_dir.strip() else None
     return AlertDeps(
-        facts=StackFacts(sessionmaker, redis, backup_dir),
+        facts=StackFacts(sessionmaker, redis, backup_dir, Path(settings.health_import_dir)),
         store=RedisAlertStore(redis),
         notifier=notifier,
         chat_ref=chat_ref,

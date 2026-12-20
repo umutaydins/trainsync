@@ -26,7 +26,11 @@ from trainsync.core.logging import get_logger
 from trainsync.core.security import token_hash
 from trainsync.modules.apple_health.limits import seconds_to_wait
 from trainsync.modules.apple_health.lines import LinesRead, lines_of, read_lines
-from trainsync.modules.apple_health.repository import HealthTokenRepository, user_for_health_token
+from trainsync.modules.apple_health.repository import (
+    HealthTokenRepository,
+    hold_user,
+    user_for_health_token,
+)
 from trainsync.modules.apple_health.schemas import (
     CREDENTIAL_REFUSED,
     DICTIONARIES,
@@ -294,8 +298,11 @@ async def _store(
     inserted = updated = 0
     try:
         async with sessionmaker.begin() as session:
-            # First, and held to the end: see `repository.py`.
+            # First, and held to the end: see `repository.py`. Then the user's row, which an
+            # import of an export holds while it writes the same samples (P9.3).
             if await user_for_health_token(session, credential, lock=True) is None:
+                raise _unauthorized("unknown_credential")
+            if not await hold_user(session, user_id):
                 raise _unauthorized("unknown_credential")
             if read is not None:
                 samples = BodyMeasurementRepository(session, user_id)

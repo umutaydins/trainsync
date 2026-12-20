@@ -36,7 +36,7 @@ class MeasurementSource(StrEnum):
 
     MANUAL = "manual"  # entered by the user; also every row moved from `body_metrics` (0024)
     APPLE_HEALTH = "apple_health"  # the Shortcut, by `POST /v1/health/ingest` (P9.2)
-    APPLE_HEALTH_EXPORT = "apple_health_export"  # the export file (P9.3, not built yet)
+    APPLE_HEALTH_EXPORT = "apple_health_export"  # the export file, read by the worker (P9.3)
     CHECKIN = "checkin"  # the check-in's `body_weight_kg`
     HEVY = "hevy"  # Hevy's body measurements, one per kind and date (P9.16)
 
@@ -73,7 +73,7 @@ class TotalSource(StrEnum):
     """Who worked out a day's total."""
 
     APPLE_HEALTH = "apple_health"  # the phone, for the Shortcut (P9.2)
-    APPLE_HEALTH_EXPORT = "apple_health_export"  # the export file (P9.3, not built yet)
+    APPLE_HEALTH_EXPORT = "apple_health_export"  # the export file, read by the worker (P9.3)
 
 
 # Exclusive upper bounds of a day's total, in steps and in kcal; every total is above 0.

@@ -1,6 +1,9 @@
 """Imports of an Apple Health export for tests (P9.3): a row written straight into the table, with
-the token of its upload, and an import opened and sent through the API."""
+the token of its upload, an import opened and sent through the API, and one queued for the
+worker's read with what the read needs."""
 
+import asyncio
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -11,6 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.support.accounts import Account, client, signed_in
 from trainsync.core.security import new_token, token_hash
+from trainsync.core.settings import Settings
+from trainsync.modules.apple_health.import_job import HealthImportDeps
 from trainsync.modules.apple_health.import_schemas import IMPORTS_PATH, UPLOAD_HOURS, UPLOAD_PATH
 from trainsync.modules.apple_health.models import (
     ENDED_STATES,
@@ -19,6 +24,7 @@ from trainsync.modules.apple_health.models import (
     ImportFault,
     ImportState,
 )
+from trainsync.modules.apple_health.upload import make_upload, upload_file
 
 SIZE = 3 * 1024 * 1024
 
@@ -135,6 +141,61 @@ def files_of(app: FastAPI) -> Path:
 
 
 async def queued_reads(app: FastAPI) -> set[str]:
-    """The ids of the reads in the queue (P9.3, part 3 runs them)."""
+    """The ids of the reads in the queue."""
     jobs = await app.state.job_queue.pool.queued_jobs()
     return {job.job_id for job in jobs if job.function == "health_import_read"}
+
+
+# ---------------------------------------------------------------- the worker's read (P9.3, part 3)
+
+
+async def add_queued(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    root: Path,
+    user_id: int,
+    data: bytes,
+    uploaded_at: datetime,
+) -> int:
+    """An import of `user_id`'s whose whole file `data` lies in `root`, queued for its read at
+    `uploaded_at`, as its last piece leaves it: its id."""
+    row = HealthImport(
+        user_id=user_id,
+        state=ImportState.QUEUED.value,
+        token_hash=token_hash(new_token()),
+        size_bytes=len(data),
+        received_bytes=len(data),
+        created_at=uploaded_at - timedelta(minutes=10),
+        expires_at=uploaded_at - timedelta(minutes=10) + timedelta(hours=UPLOAD_HOURS),
+        uploaded_at=uploaded_at,
+    )
+    async with sessionmaker.begin() as session:
+        session.add(row)
+        await session.flush()
+        import_id = row.id
+    make_upload(root, import_id)
+    upload_file(root, import_id).write_bytes(data)
+    return import_id
+
+
+async def import_row(
+    sessionmaker: async_sessionmaker[AsyncSession], import_id: int
+) -> HealthImport:
+    async with sessionmaker() as session:
+        row = await session.get(HealthImport, import_id)
+    assert row is not None
+    return row
+
+
+async def idle(seconds: float) -> None:
+    """A sleep that never ends: no heartbeat beats while the read runs."""
+    await asyncio.Event().wait()
+
+
+def import_deps(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    clock: Callable[[], datetime],
+    queue: Any = None,
+    sleep: Callable[[float], Awaitable[None]] = idle,
+) -> HealthImportDeps:
+    return HealthImportDeps(sessionmaker, settings, clock, queue, sleep)

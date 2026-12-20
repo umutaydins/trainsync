@@ -9,7 +9,7 @@ as it comes, and no answer of the framework can repeat it.
 
 A piece is written to the import's file as it comes and counted afterwards, under the import's
 row: a crash in between leaves bytes beyond the count, which the next piece cuts away. With the last
-piece the import is `queued` and its read is queued (P9.3, part 3 runs it).
+piece the import is `queued` and its read is queued (`tasks.py`).
 """
 
 from dataclasses import dataclass
@@ -170,7 +170,7 @@ def _length_of(request: Request) -> int | None:
 
 async def _queue_read(queue: JobQueue, import_id: int) -> None:
     """The read of a whole file. A queue that cannot be reached is no fault of the piece: the same
-    piece sent again queues it again (and the sweep is to, in P9.3's part 3)."""
+    piece sent again queues it again, and so does the sweep once it has waited five minutes."""
     try:
         await queue.enqueue_health_import_read(import_id)
     except Exception as error:  # the piece is stored: the queue is told again later

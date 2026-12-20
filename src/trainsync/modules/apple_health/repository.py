@@ -1,9 +1,15 @@
-"""A user's health token (P9.2, ADR 0049; ADR 0035: every write is the user's).
+"""A user's health token (P9.2, ADR 0049; ADR 0035: every write is the user's), and the user's row
+that every writer of Apple Health's samples and totals holds (P9.3, ADR 0050).
 
 Every transaction that writes a user's samples or totals from the phone, or changes their token,
 takes the token's row first and holds it to its end: one user's writers take turns. Two that write
 the same rows in another order would deadlock without it, and a new token would be handed out while
 a request under the old one is still writing.
+
+The import of an export writes the same samples, and its user may have no token: so the ingest then
+takes the user's row as well, and every batch of an import takes it first (`hold_user`). The order
+is token, user, import: the ingest's and the import's, and the deletion of the account's
+(`docs/log/P9.3-brief.md`, Plan, 3.8).
 """
 
 from datetime import datetime
@@ -84,3 +90,15 @@ async def user_for_health_token(
         stmt = stmt.with_for_update(of=HealthIngestToken, key_share=True)
     found: int | None = await session.scalar(stmt)
     return found
+
+
+async def hold_user(session: AsyncSession, user_id: int) -> bool:
+    """Holds the user's row until the transaction ends, unless the account is marked deleted:
+    whether it is held. The weakest lock that keeps out a second one of its kind: `FOR SHARE`
+    would let two writers hold it side by side, and the purge's `DELETE` waits for it."""
+    held = await session.scalar(
+        select(User.id)
+        .where(User.id == user_id, User.deleted_at.is_(None))
+        .with_for_update(key_share=True)
+    )
+    return held is not None

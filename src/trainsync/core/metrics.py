@@ -110,3 +110,20 @@ NOTIFICATIONS = Counter(
 HEALTH_IMPORT_BYTES_RECEIVED = Counter(
     "health_import_bytes_received_total", "Bytes of Apple Health exports stored by their pieces"
 )
+# In the worker (P9.3, part 3): how each run of a read ended (done, failed, stopped_too_often,
+# ended, gone, interrupted), how long a read of the file took, and what the sweep found on the
+# disk of the imports' files.
+HEALTH_IMPORT_RUNS = Counter(
+    "health_import_runs_total", "Runs of the read of an Apple Health export by outcome", ["outcome"]
+)
+HEALTH_IMPORT_READ_SECONDS = Histogram(
+    "health_import_read_seconds",
+    "Duration of one read of an Apple Health export, before its writes",
+    buckets=(1.0, 5.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1800.0),
+)
+HEALTH_IMPORT_FILES_BYTES = Gauge(
+    "health_import_files_bytes", "Bytes of the files in the folder of imports, at the last sweep"
+)
+HEALTH_IMPORT_DISK_FREE_BYTES = Gauge(
+    "health_import_disk_free_bytes", "Free bytes of the disk of the imports' folder, at the sweep"
+)

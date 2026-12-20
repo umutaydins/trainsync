@@ -109,7 +109,8 @@ async def test_the_same_lines_in_opposite_order_neither_deadlock_nor_double(
 
 async def test_the_token_s_row_is_taken_before_any_other(app: FastAPI, alice: Account) -> None:
     """By the request that writes and by the deletion of the account, so that neither holds a row
-    the other waits for."""
+    the other waits for. The request then holds the user's row, which an import of an export
+    holds before its batches write the same samples (P9.3, Plan, Q7)."""
     authorization = await new_token(app, alice)
     statements: list[str] = []
 
@@ -126,11 +127,13 @@ async def test_the_token_s_row_is_taken_before_any_other(app: FastAPI, alice: Ac
             assert (await change(api, "the account deleted")).status_code == 204
         finally:
             event.remove(engine, "before_cursor_execute", record)
-    found, locked, *written = sent
+    found, locked, user, *written = sent
     assert found.startswith("SELECT health_ingest_tokens.user_id")
     assert " FOR " not in found
     assert locked.startswith("SELECT health_ingest_tokens.user_id")
     assert locked.endswith(" FOR NO KEY UPDATE OF health_ingest_tokens")
+    assert user.startswith("SELECT users.id FROM users WHERE users.id = ")
+    assert user.endswith(" FOR NO KEY UPDATE")
     assert [" ".join(s.split()[:3]) for s in written] == [
         "INSERT INTO body_measurements",
         "INSERT INTO daily_totals",

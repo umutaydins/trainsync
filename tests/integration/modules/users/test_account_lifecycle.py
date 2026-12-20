@@ -414,7 +414,7 @@ async def test_delete_ends_access_at_once_and_the_purge_removes_everything(
     assert late.status_code == 401
 
     strava = Strava()
-    assert await purge(sessionmaker, strava, alice.id) == "purged"
+    assert await purge(sessionmaker, strava, alice.id, imports_dir=files_of(app)) == "purged"
     assert strava.deauthorized  # Strava was told while the tokens still existed
     assert await _rows_of(sessionmaker, alice.id) == {}
     assert await _rows_of(sessionmaker, bob.id) == bob_rows  # nobody else lost anything
@@ -422,7 +422,7 @@ async def test_delete_ends_access_at_once_and_the_purge_removes_everything(
     # `hevy_api_keys` is a secret table, which `_rows_of` leaves out.
     assert await hevy_rows(sessionmaker, alice.id) == (0, 0)
     assert await hevy_rows(sessionmaker, bob.id) == (1, 1)
-    assert await purge(sessionmaker, strava, bob.id) == "not_deleted"
+    assert await purge(sessionmaker, strava, bob.id, imports_dir=files_of(app)) == "not_deleted"
     # The email is free again.
     async with client(app, **{"X-API-Key": API_KEY}) as owner:
         code = (await owner.post("/v1/admin/invites", json={})).json()["code"]
@@ -495,7 +495,8 @@ async def test_the_purge_passes_whichever_key_was_created_first(
             in_outer = async_sessionmaker(
                 bind=conn, expire_on_commit=False, join_transaction_mode="create_savepoint"
             )
-            assert await purge(in_outer, Strava(), alice.id) == "purged"
+            purged = await purge(in_outer, Strava(), alice.id, imports_dir=files_of(app))
+            assert purged == "purged"
             assert await _counts(conn, alice.id) == {"goals": 0, "body_measurements": 0}
             assert await _counts(conn, bob.id) == {"goals": 2, "body_measurements": 2}
             assert await conn.scalar(COUNT_USERS, {"user": alice.id}) == 0
