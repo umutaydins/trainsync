@@ -584,8 +584,9 @@ owner's key. Off by default, and switching it on is the owner's: it costs money 
 a third party.
 
 - **Before it goes on**:
-  1. The privacy page of the web says what is sent and how long Anthropic keeps it. That text comes with
-     P9.8 and is not there yet: until it is, the switch stays off.
+  1. The privacy page of the web says what is sent and how long Anthropic keeps it ("Other services",
+     since P9.21), and the web's Vercel project lets a function run 60 s: check that setting first, as
+     [deploy-vercel.md](deploy-vercel.md) says, or a draft or an explanation can end in a platform error.
   2. Recommended: better word lists (M6, [the task](tasks/M6-words-for-pain-and-illness.md)). A wish that
      speaks of pain, illness or distress is not sent, as far as the lists know the words, and they know
      few: 3 of 20 made-up sentences on one's health. "I am pregnant" and "I have a heart condition" would
@@ -916,7 +917,7 @@ Design: [ADR 0038](decisions/0038-progress-stats-aggregation.md), task
   proposals (next section): nobody can have the one without the other.
 - **Before the first deploy with P9.9**: Monday's message and `/progress` carry the trend weight and the
   goals through Telegram, whose servers can read a bot's messages. The privacy page of the web says so
-  with P9.8 and not yet.
+  since P9.21: deploy the web with it.
 - **Look**: `scripts/mac-prod.sh logs worker | grep digest_` (`digest_sent`,
   `digest_send_failed`, `digest_delivery_unknown`; `digest_goal_failed`, an `error`: one goal could not
   be worked out, the message went out without it, and the line has `user_id`, `goal_id` and the type of
@@ -946,8 +947,8 @@ and [diagrams §43](diagrams.md#43-sequence--a-proposal-in-the-chat-p99-adr-0048
 - **Off**: the digests' switches (above).
 - **A press** of a button goes from the bot to the API as the user the chat is linked to at that moment.
   The bot decides nothing; the API's own lines are `proposal_decided` and `proposal_refused`.
-- **The link to the web** stands in a message only while `DASHBOARD_PUBLIC_URL` begins with `https://`. Its
-  page comes with P9.8.
+- **The link to the web** stands in a message only while `DASHBOARD_PUBLIC_URL` begins with `https://`. It
+  opens the web's inbox, `/proposals` (P9.21).
 - **An explanation** (only with the switch of "Drafts and explanations by a language model" above) comes
   up to half a minute after its press, beside the bot's loop. The Redis key
   `bot:explained:<user id>:<proposal id>` keeps a second press from paying for a second one: 60 seconds
@@ -1037,7 +1038,7 @@ that command on the Mac.
 | 52 | Body list: order, delete, units (P9.16) | **writes to your real Hevy account: body entries.** In the Hevy app, enter body weights on several dates, then one dated some weeks back after the newer ones exist; save your key again on the card ("Enter a new key", which queues a body read), then `scripts/mac-prod.sh logs worker \| grep hevy_body_synced` (`order`, `read`, `entries`) and whether the back-dated entry is in `ts_get "/v1/body/measurements?kind=weight"`. Delete an entry in the app, if it can: the next line shows `deleted`. A weight entered in lb shows here in kg | PENDING | | |
 | 53 | Events feed: order, `since`, a removed template (P9.14) | **writes to your real Hevy account: an edit of an older workout, and a custom template made and deleted.** `hevy_get "/v1/workouts/events?page=1&pageSize=10&since=<ISO time>"`: the order of the events; whether an edit of a workout created days before comes with a `since` after its creation and before the edit (is `updated_at` compared?); whether a `since` equal to a workout's `updated_at` returns it (inclusive?). Make a custom template in the app, delete it, then read every page of `hevy_get "/v1/exercise_templates?page=N&pageSize=100"`: is it still listed? | PENDING | | |
 | 54 | A workout without `end_time` (P9.14) | nothing to provoke: after the first import and for some days, `ts_get /v1/sync/status`: `hevy.first_import.finished_at` set and `hevy.last_synced_at` within `HEVY_SYNC_INTERVAL_MINUTES`. Such a workout shows as an `error` naming `HevyBadResponse` at each interval (`scripts/mac-prod.sh logs worker \| grep HevyBadResponse`) and `first_import.pages_read` stuck below `page_count` | PENDING | | |
-| 55 | Migration 0031 deployed, a health token made (P9.2) | **Not before two things outside P9.2 are done: your answer on which weight counts on a day with a typed and a measured one ([architecture.md](architecture.md), "Data model", "Body and goals"), and the privacy page that names the health data from the phone (P9.8, item 9).** Then `make deploy`, `scripts/deploy.sh status` and `scripts/mac-prod.sh compose --profile migrate run --rm -T migrate alembic current` (expect `0031 (head)`). Make your token with section 3 of [the guide](apple-health-shortcut.md), "The owner of the server", and run its step 5 (expect `no_samples` and `200`); then `ts_get /v1/me/apple-health`: `"token_set":true`, `last_request_at` set, `last_data_at` null | PENDING | | |
+| 55 | Migration 0031 deployed, a health token made (P9.2) | **Not before two things outside P9.2 are done: your answer on which weight counts on a day with a typed and a measured one ([architecture.md](architecture.md), "Data model", "Body and goals"), and the web with the privacy page that names the health data from the phone (P9.21, item 9), deployed.** Then `make deploy`, `scripts/deploy.sh status` and `scripts/mac-prod.sh compose --profile migrate run --rm -T migrate alembic current` (expect `0031 (head)`). Make your token with section 3 of [the guide](apple-health-shortcut.md), "The owner of the server", and run its step 5 (expect `no_samples` and `200`); then `ts_get /v1/me/apple-health`: `"token_set":true`, `last_request_at` set, `last_data_at` null | PENDING | | |
 | 56 | `make public-check` after that deploy (P9.2) | from a device off the tailnet: `make public-check URL=https://<host>.<tailnet>.ts.net` shows `ok    api: /v1/health/ingest refuses a made-up token (401)` and no `NOT A PUBLIC CHECK`; or `gh workflow run public-check.yml` and `gh run list --workflow public-check.yml -L 1` | PENDING | | |
 | 57 | Test A: value, comma, percentage, thousands | sends nothing. A Shortcut with three blocks: the latest Weight, the latest Body Fat Percentage, and the Steps of a day with more than 999 of them, grouped by day; a Text with Value, Unit and Type of each, then Show Result. Run it with the region Türkiye and with United States (Settings, General, Language & Region). Write for each region: point or comma, how many digits after it, body fat as 22.1 or 0.221, a separator in the thousands or none, the units | PENDING | | |
 | 58 | Test B: the phone in Turkish | sends nothing. The Shortcut of check 57 with the iPhone's language set to Turkish: is Type still "Weight", or which word; which units. Write down the Turkish names of the actions and settings that section 6 of the guide uses | PENDING | | |

@@ -50,6 +50,8 @@ describe("BFF /api/ts/[...path]", () => {
     "v1/body/trend",
     "v1/goals",
     "v1/goals/10000000123/progress",
+    "v1/proposals",
+    "v1/me/apple-health",
   ])("allows %s", async (path) => {
     fetchMock.mockResolvedValue(jsonResponse({}));
     expect((await call(path)).status).toBe(200);
@@ -65,6 +67,8 @@ describe("BFF /api/ts/[...path]", () => {
     "v1/activities/..",
     "v2/activities",
     "v1/stats",
+    "v1/proposals/7",
+    "v1/health/ingest",
   ])("rejects %s without calling the API", async (path) => {
     const response = await call(path);
     expect(response.status).toBe(404);

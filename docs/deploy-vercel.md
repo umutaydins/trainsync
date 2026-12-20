@@ -27,7 +27,7 @@ preview  ──> https://<project>-<hash>-<team>.vercel.app ──────�
 | `DASHBOARD_SESSION_SECRET` | 32+ random characters | a different 32+ random string |
 | `OWNER_CONTACT_EMAIL` | your contact address (shown on `/privacy` and `/terms`) | same; unset = the placeholder `owner@example.com` |
 | `DASHBOARD_COOKIE_SECURE` | leave unset (`true` in a production build) | leave unset |
-| `UPSTREAM_TIMEOUT_MS` | optional, default 8000 (read by `lib/upstream.ts`) | optional |
+| `UPSTREAM_TIMEOUT_MS` | optional, default 8000 (read by `lib/upstream.ts`; a draft or an explanation of the language model waits 30 s, or this value if it is longer) | optional |
 
 These are all the variables the web reads (`web/src/lib/env.ts`, `lib/session.ts`,
 `lib/upstream.ts`), all server-side. There is no `NEXT_PUBLIC_*` setting: the time zone and
@@ -79,6 +79,12 @@ Deploy `main`. Then (owner checks in operations.md):
 - Mutations work (log a set in /training) — that is the CSRF origin check passing on Vercel.
 - Mac asleep or offline: the pages show "Backend unreachable", not a crash; the timeout (8 s)
   stays under Vercel's function limit.
+- Before the language model's drafts and explanations are switched on (`PROPOSALS_LLM_ENABLED`, ADR
+  0047): such a call waits up to 30 s for the API (`LLM_TIMEOUT_MS` in `lib/upstream.ts`), and the BFF's
+  route asks Vercel for up to 60 s (`export const maxDuration = 60` in
+  `web/src/app/api/ts/[...path]/route.ts`). Check in the Vercel project's settings that its maximum
+  function duration allows 60 s; a project that stops a function earlier ends such a call with a
+  platform error in place of the answer. Not checked by anyone yet.
 
 ## Notes
 - The Vercel Hobby plan is for personal, non-commercial use, which this is.

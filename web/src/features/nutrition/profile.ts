@@ -68,3 +68,59 @@ export function toProfile(values: ProfileValues): { ok: true; body: ProfileIn } 
     },
   };
 }
+
+/** The two targets of a profile: what the weekly review proposes and an approval writes (ADR 0046). */
+export type Targets = Pick<Profile, "kcal_target" | "protein_target_g">;
+export type TargetKey = keyof Targets;
+export const TARGET_KEYS: readonly TargetKey[] = ["kcal_target", "protein_target_g"];
+export const NO_TARGETS: Targets = { kcal_target: null, protein_target_g: null };
+
+export function targetsOf(profile: Profile | null): Targets {
+  return profile ? { kcal_target: profile.kcal_target ?? null, protein_target_g: profile.protein_target_g ?? null } : NO_TARGETS;
+}
+
+/**
+ * A profile form's body against what the server holds now (P9.21, Q5): `PUT /v1/nutrition/profile`
+ * replaces the whole profile, so a form opened before an approval would write the old target back.
+ * Per target: left as opened, it takes the server's value; changed while the server's value stayed,
+ * the form's; changed while the server's value moved too (an approval in between), a conflict, and
+ * nothing is sent.
+ */
+export function mergeTargets(body: ProfileIn, opened: Targets, current: Targets): { ok: true; body: ProfileIn } | { ok: false; conflicts: TargetKey[] } {
+  const merged = { ...body };
+  const conflicts: TargetKey[] = [];
+  for (const key of TARGET_KEYS) {
+    const touched = (body[key] ?? null) !== opened[key];
+    const moved = current[key] !== opened[key];
+    if (!touched) merged[key] = current[key];
+    else if (moved) conflicts.push(key);
+  }
+  return conflicts.length > 0 ? { ok: false, conflicts } : { ok: true, body: merged };
+}
+
+/** The profile as `PUT` takes it back. */
+export function profileIn(profile: Profile): ProfileIn {
+  return {
+    sex: profile.sex,
+    birth_year: profile.birth_year,
+    height_cm: profile.height_cm,
+    activity_baseline: profile.activity_baseline,
+    kcal_target: profile.kcal_target,
+    protein_target_g: profile.protein_target_g,
+  };
+}
+
+const FIELD_OF: Record<TargetKey, "kcalTarget" | "proteinTarget"> = { kcal_target: "kcalTarget", protein_target_g: "proteinTarget" };
+
+/**
+ * After a conflict the form starts again from the server's targets: a target the user changed while
+ * the server's stayed keeps the user's value, every other one shows the server's.
+ */
+export function restartTargets(values: ProfileValues, body: ProfileIn, opened: Targets, current: Targets): ProfileValues {
+  const next = { ...values };
+  for (const key of TARGET_KEYS) {
+    const keep = (body[key] ?? null) !== opened[key] && current[key] === opened[key];
+    if (!keep) next[FIELD_OF[key]] = current[key] != null ? String(current[key]) : "";
+  }
+  return next;
+}

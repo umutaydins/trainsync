@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 
@@ -29,6 +30,7 @@ export function CoachSettings({ initial }: { initial: Settings }) {
         key={keyOf(settings, ["checkin_time", "checkin_reminder_minutes", "workout_reminder_time", "quiet_hours"])}
         {...props}
       />
+      <WeeklyReviewCard {...props} />
       <DigestsCard {...props} />
       <FoodCard key={keyOf(settings, ["sugar_limit_g"])} {...props} />
       <SafetyCard key={keyOf(settings, ["country"])} {...props} />
@@ -69,6 +71,23 @@ function VoiceCard({ settings, save, busy }: CardProps) {
   );
 }
 
+/**
+ * The switch that lets the weekly review apply minor program changes without asking (`auto_apply_minor`,
+ * ADR 0045; `proposals/minor.py`): off by default. `/proposals` links here.
+ */
+function WeeklyReviewCard({ settings, save, busy }: CardProps) {
+  const t = useTranslations("settings.coach");
+  return (
+    <SettingsCard id="coach-review" title={t("review")} body={t("reviewBody")}>
+      <SwitchRow label={t("reviewSwitch")} hint={t("reviewHint")} field="auto_apply_minor" settings={settings} save={save} busy={busy} />
+      <Link href="/proposals" className="self-start text-sm font-semibold text-accent-ink hover:underline">
+        {t("reviewLink")}
+      </Link>
+    </SettingsCard>
+  );
+}
+
+/** The digests' switch covers the bot's messages for proposals too (ADR 0048). */
 function DigestsCard({ settings, save, busy }: CardProps) {
   const t = useTranslations("settings.coach");
   return (

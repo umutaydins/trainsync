@@ -58,15 +58,19 @@ table, `RULES` in `lib/upstream.ts`, and are tested table-driven (`tests/bff-wri
 | `/v1/goals`                                                         | GET, POST                     |
 | `/v1/goals/{id}`                                                    | PATCH, DELETE                 |
 | `/v1/goals/{id}/progress`                                           | GET                           |
+| `/v1/proposals`                                                     | GET                           |
+| `/v1/proposals/draft`, `/v1/proposals/{id}/{approve,reject,explanation}` | POST                     |
+| `/v1/me/apple-health`                                               | GET                           |
+| `/v1/me/apple-health/token`                                         | POST, DELETE                  |
 | `/v1/admin/invites`, `/v1/admin/users`                              | GET, POST                     |
 | `/v1/admin/invites/{id}`                                            | DELETE                        |
 | `/v1/admin/users/{id}/reset-link`                                   | POST                          |
 | `/v1/nutrition/foods/{id}`, `/v1/training/exercises/{id}`           | GET, POST, PUT, DELETE, PATCH |
 | `/v1/training/**`, `/v1/nutrition/**`, `/v1/checkins/**`            | GET, POST, PUT, DELETE        |
 
-The table is `RULES` as it stands after P9.8: the account (`/v1/me`), Admin and further
+The table is `RULES` as it stands after P9.21: the account (`/v1/me`), Admin and further
 statistics rows came with Phase 8, the `/v1/me/hevy` rows with P9.18, the body and goal rows with
-P9.8. `{id}` is 1 to 20 digits;
+P9.8, the proposal and Apple Health rows with P9.21. `{id}` is 1 to 20 digits;
 `{template_id}` is Hevy's template id, 1 to 64 letters, digits and hyphens (8 characters for a
 built-in template, a UUID for the user's own). The first rule that matches a path decides.
 

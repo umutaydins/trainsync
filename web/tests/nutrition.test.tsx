@@ -199,7 +199,8 @@ describe("profile form", () => {
   it("shows the below-BMR note as information and keeps the target", async () => {
     const user = userEvent.setup();
     const note = "kcal_target (1500 kcal) is below the estimated basal metabolic rate (1755.5 kcal). It was saved as entered; the BMR is an estimate.";
-    fetchMock.mockResolvedValueOnce(jsonResponse(profile({ kcal_target: 1500, warning: note })));
+    // The profile is read right before it is written (P9.21): unchanged since the form opened.
+    fetchMock.mockResolvedValueOnce(jsonResponse(profile())).mockResolvedValueOnce(jsonResponse(profile({ kcal_target: 1500, warning: note })));
     render(<ProfileForm profile={profile()} date="2026-10-18" />);
     const target = screen.getByLabelText("Daily kcal target (optional)");
     await user.clear(target);
@@ -211,7 +212,8 @@ describe("profile form", () => {
     expect(screen.getByRole("note")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("Profile saved.");
-    expect(calls()[0]).toMatchObject({ url: "/api/ts/v1/nutrition/profile", method: "PUT", body: { kcal_target: 1500, birth_year: 1990, height_cm: 180 } });
+    expect(calls()[0]).toMatchObject({ url: "/api/ts/v1/nutrition/profile", method: "GET" });
+    expect(calls()[1]).toMatchObject({ url: "/api/ts/v1/nutrition/profile", method: "PUT", body: { kcal_target: 1500, birth_year: 1990, height_cm: 180 } });
   });
 
   it("saves the body weight for the day", async () => {

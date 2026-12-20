@@ -178,6 +178,32 @@
       "height": "{min} ile {max} cm arasında bir boy gir.",
       "kcalTarget": "{min} ile {max} arası ya da boş bırak.",
       "proteinTarget": "{min} ile {max} g arası ya da boş bırak."
+    },
+    "conflict": {
+      "kcal": "Bu formu açtığından beri kalori hedefin {value} olarak değişti. Kontrol edip yeniden kaydet.",
+      "kcalRemoved": "Bu formu açtığından beri kalori hedefin kaldırıldı. Kontrol edip yeniden kaydet.",
+      "protein": "Bu formu açtığından beri protein hedefin {value} olarak değişti. Kontrol edip yeniden kaydet.",
+      "proteinRemoved": "Bu formu açtığından beri protein hedefin kaldırıldı. Kontrol edip yeniden kaydet."
     }
+  },
+  "targets": {
+    "title": "Kalori ve protein hedefleri",
+    "estimate": "Yiyecek kaydına ve son haftalardaki tartılarına göre günde yaklaşık {tdee} yakıyorsun.",
+    "gaps": {
+      "no_profile": "Henüz tahmin yok: beslenme profilin gerekiyor.",
+      "no_body_weight": "Henüz tahmin yok: kilon gerekiyor.",
+      "not_enough_logged_days": "Henüz tahmin yok: yiyecek kaydı olan daha çok gün gerekiyor, iki üç haftanın her 10 gününden 8'i.",
+      "not_enough_weights": "Henüz tahmin yok: en az altı tartı gerekiyor, ilki ile sonuncusu arasında en az on iki gün.",
+      "out_of_range": "Tahmin yok: yiyecek kaydı ile tartılar henüz birbirini tutmuyor, bu yüzden onlardan hedef çıkarılmıyor."
+    },
+    "partly": "{count, plural, other {# gün dışarıda kaldı: kayıtları yaklaşık {value} altında kaldı.}}",
+    "lag": "Tahminin kalıcı bir değişikliği yakalaması yaklaşık dört hafta sürer. Eskisinden çok daha fazla antrenman yapıyorsan ya da her şeyi kaydetmeye yeni başladıysan, o zamana kadar hedeften daha çok yemen gerekebilir.",
+    "logGaps": "Kayıtta eksik yiyecek varsa tahmin olduğundan düşük çıkar, hedef de öyle.",
+    "logMore": "Kaydını daha eksiksiz tutmaya başladıysan bir hedefe uymadan önce birkaç hafta bekle.",
+    "stays": "Onayladığın hedef, tartılmayı ya da kayıt tutmayı bıraktığında veya hedefi sonlandırdığında olduğu gibi kalır. Ona uyduğun sürece ikisini de sürdür; bıraktığında ya da hedefe vardığında onu yeniden belirle.",
+    "notEverybody": "Uygulama herkese hedef önermez. Herkes profiline bir hedef yazabilir.",
+    "waits": "Hedeflerin için bekleyen bir öneri var.",
+    "proposals": "Önerilerin",
+    "failed": "Tahmin yüklenemedi."
   }
 }

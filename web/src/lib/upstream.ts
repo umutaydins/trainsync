@@ -58,6 +58,15 @@ export const RULES: readonly { pattern: RegExp; methods: readonly Method[] }[] =
   { pattern: /^\/v1\/goals$/, methods: ["GET", "POST"] },
   { pattern: /^\/v1\/goals\/\d{1,20}$/, methods: ["PATCH", "DELETE"] },
   { pattern: /^\/v1\/goals\/\d{1,20}\/progress$/, methods: READ },
+  // The weekly review's proposals (P9.21, ADR 0045 to 0047): the inbox reads them, approves all or
+  // some, rejects with a note, asks for a draft or an explanation. A proposal's own read is not used.
+  { pattern: /^\/v1\/proposals$/, methods: READ },
+  { pattern: /^\/v1\/proposals\/draft$/, methods: POST_ONLY },
+  { pattern: /^\/v1\/proposals\/\d{1,20}\/(?:approve|reject|explanation)$/, methods: POST_ONLY },
+  // Apple Health (P9.21, ADR 0049): when the Shortcut last sent, and its token made, replaced or
+  // removed. The token is in the answer of the POST alone; the ingest itself is never forwarded.
+  { pattern: /^\/v1\/me\/apple-health$/, methods: READ },
+  { pattern: /^\/v1\/me\/apple-health\/token$/, methods: ["POST", "DELETE"] },
   { pattern: /^\/v1\/me\/export$/, methods: READ },
   { pattern: /^\/v1\/me\/coach-preview$/, methods: READ },
   // Owner only; the API answers 403 to everyone else.
@@ -84,9 +93,21 @@ const MAX_SEGMENTS = 16;
  */
 export const DEFAULT_TIMEOUT_MS = 8_000;
 
-function timeoutMs(): number {
+/**
+ * The budget of the two calls that wait for a language model (P9.21, brief Fixed 6): a draft and an
+ * explanation. The API gives the model 25 s (flow 7i, step 4); 5 s more cover what the route does
+ * around the call (a read, the quota, the rules, a transaction that may wait on the program row), as
+ * the bot's 30 s for an explanation do. The function's own limit is `maxDuration` of the BFF route.
+ */
+export const LLM_TIMEOUT_MS = 30_000;
+const LLM_PATHS = /^\/v1\/proposals\/(?:draft|\d{1,20}\/explanation)$/;
+
+function timeoutMs(path: string): number {
   const value = Number(process.env.UPSTREAM_TIMEOUT_MS);
-  return Number.isFinite(value) && value > 0 ? value : DEFAULT_TIMEOUT_MS;
+  const general = Number.isFinite(value) && value > 0 ? value : DEFAULT_TIMEOUT_MS;
+  // The larger of the two, so that an operator's longer general timeout is not shortened. `RULES`
+  // let only a POST reach these two paths.
+  return LLM_PATHS.test(path) ? Math.max(general, LLM_TIMEOUT_MS) : general;
 }
 
 /** Largest mutation body the BFF forwards to the API. */
@@ -188,7 +209,7 @@ async function send(
       headers,
       body,
       cache: "no-store",
-      signal: AbortSignal.timeout(timeoutMs()),
+      signal: AbortSignal.timeout(timeoutMs(path)),
     });
   } catch {
     return { ok: false, status: 502, error: BACKEND_UNREACHABLE };

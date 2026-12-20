@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 
 import { Block, BlockEmpty, BlockFailure } from "@/features/progress/components/block";
@@ -280,7 +281,12 @@ export function HealthBlock({ steps, restingHr, period }: { steps: Loaded<DailyT
   return (
     <Block id="health" title={t("title")} period={period}>
       {noSteps && noHr ? (
-        <BlockEmpty testId="health-empty">{t("empty")}</BlockEmpty>
+        <BlockEmpty testId="health-empty">
+          {t("empty")}{" "}
+          <Link href="/me/health" className="font-semibold text-accent-ink hover:underline">
+            {t("setUp")}
+          </Link>
+        </BlockEmpty>
       ) : (
         <div className="flex flex-col gap-6 md:flex-row">
           {stepsPart}

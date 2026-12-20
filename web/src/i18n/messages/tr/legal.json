@@ -15,11 +15,12 @@
         "items": {
           "account": "Hesabın: e-posta adresin, görünen adın, saat dilimin, dilin ve şifrenin özeti (hash; şifrenin kendisi asla saklanmaz).",
           "sessions": "Oturumların: her birinin ne zaman başladığı, en son ne zaman kullanıldığı ve hangi tarayıcıdan açıldığı; böylece onları görüp kapatabilirsin.",
-          "training": "Girdiğin antrenman verileri: antrenmanlar, setler, programlar, günlük check-in'ler ve kişisel rekorlar.",
-          "nutrition": "Girdiğin beslenme ve vücut verileri: yemek günlüğün, beslenme profilin (cinsiyet, doğum yılı, boy, günlük hareket düzeyi, hedefler) ve kilon.",
+          "training": "Girdiğin antrenman verileri: antrenmanlar, setler, programlar ve önceki sürümleri, günlük check-in'ler ve kişisel rekorlar; haftalık değerlendirmenin programın ve hedeflerin için önerdiği değişiklikler, her birine ne olduğu ve birini reddederken yazdığın not.",
+          "nutrition": "Beslenme ve vücut verileri: yemek günlüğün ve beslenme profilin (cinsiyet, doğum yılı, boy, günlük hareket düzeyi, hedefler), kilon ve girdiğin ya da bağladığın diğer vücut ölçümlerin, ve hedeflerin.",
+          "health": "Apple Health'ten bir iOS kestirmesiyle veri gönderirsen: kilon, yağ oranın, yağsız kütlen, boyun ve dinlenik nabzın, her biri onu ölçen cihazın ya da uygulamanın adıyla (kestirme bu adı gönderdiğinde), ve adımların ile aktif enerjin günde birer toplam olarak. Sağlık anahtarından yalnızca bir parmak izi saklanır.",
           "strava": "Strava'yı bağlarsan: Strava aktivitelerin ve sporcu kimliğin, bir de şifrelenmiş olarak saklanan Strava erişim anahtarları.",
           "hevy": "Hevy'yi bağlarsan: Hevy antrenmanların Hevy'nin gönderdiği haliyle, Hevy egzersiz şablonların ve trainsync egzersizlerine nasıl bağlandıkları, tarihe göre vücut ağırlığın, yağ oranın ve yağsız kütlen, ve şifreli saklanan Hevy API anahtarın.",
-          "telegram": "Telegram'ı bağlarsan: trainsync botuyla olan sohbetinin kimliği, böylece bot sana yazabilir.",
+          "telegram": "Telegram'ı bağlarsan: botla olan sohbetinin kimliği. Bota yazdıkların ve botun sana gönderdikleri Telegram'dan geçer ve Telegram'ın sunucuları bir botun mesajlarını okuyabilir: aktivitelerin, antrenmanların, antrenman istatistiklerin ve önerilen ağırlıklarıyla programın, yemek günlüğün ve ortalamaları, gönderdiğin bir kilo, check-in cevapların, eğilim kilonla ve hedeflerinle haftalık mesaj, ve programın ile kalori ve protein hedeflerin için öneriler, ne kadar yaktığının tahminiyle birlikte.",
           "settings": "Ayarların: koç tonu, hatırlatmalar, sessiz saatler ve benzeri tercihler."
         }
       },
@@ -38,7 +39,7 @@
       },
       "services": {
         "title": "Diğer servisler",
-        "body": "Ada ya da barkoda göre yemek aramaları Open Food Facts'e sorulur (kişisel veri gönderilmez). Botta serbest metinle soru sorma açıksa, sorduğun soru ve cevap için gereken antrenman sayıları, Strava'dan ya da Hevy'den aktarılan antrenmanlar dahil, cevabı yazması için bir yapay zekâ sağlayıcısı olan Anthropic'in Claude API'sine gönderilir."
+        "body": "Ada ya da barkoda göre yemek aramaları Open Food Facts'e sorulur (kişisel veri gönderilmez). Botta serbest metinle soru sorma açıksa, sorduğun soru ve cevap için gereken antrenman sayıları, Strava'dan ya da Hevy'den aktarılan antrenmanlar dahil, cevabı yazması için bir yapay zekâ sağlayıcısı olan Anthropic'in Claude API'sine gönderilir. Bu sunucuda bir yapay zekâ modelinin taslakları ve açıklamaları açıksa, yalnızca sen istediğinde: bir taslak için yazdığın metin ve aktif programının planı (amacı, haftanın günleri ve her egzersiz kas grubu, ekipmanı, set sayısı, tekrar aralığı ve dinlenmesiyle) Anthropic'in Claude API'sine gider; programın için bir önerinin açıklamasında önerinin gerekçeleri ve sayıları, varsa bir kuvvet hedefi, adı geçen egzersizler ve kaldırdığın ağırlıklar. Kilon, verdiğin adlar ve beslenmenle ilgili hiçbir şey gönderilmez; kalori ve protein hedeflerinin açıklaması hiçbir şey göndermez. Anthropic aldığını 30 güne kadar, kullanım politikasına göre işaretlerse daha uzun süre saklar."
       },
       "export": {
         "title": "Dışa aktarma ve silme",

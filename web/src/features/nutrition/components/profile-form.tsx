@@ -12,7 +12,8 @@ import { Input } from "@/components/ui/input";
 import { Failure } from "@/components/ui/states";
 import { isBackendDown } from "@/features/shell/components/load-failed";
 import { ProfileFields } from "@/features/nutrition/components/profile-fields";
-import { type ProfileField, profileValues, toProfile } from "@/features/nutrition/profile";
+import { type ProfileField, type TargetKey, profileValues, restartTargets, targetsOf, toProfile } from "@/features/nutrition/profile";
+import { saveProfile } from "@/features/nutrition/profile-save";
 import type { Profile } from "@/features/nutrition/types";
 import { useNutritionFormat } from "@/features/nutrition/use-nutrition-format";
 import { put } from "@/lib/mutate";
@@ -22,10 +23,13 @@ const CENTS = 100;
 
 type Problem = "weightError" | { status: number };
 
+const CONFLICT_KEY = { kcal_target: "conflict.kcal", protein_target_g: "conflict.protein" } as const;
+
 /**
  * Profile and targets (`PUT /v1/nutrition/profile`, the same fields as the onboarding) and the
  * day's body weight. A target below the estimated basal rate is saved as entered; the page says so
- * as information, in the user's language.
+ * as information, in the user's language. A target an approval changed since the form was opened is
+ * never written back (`saveProfile`, P9.21).
  */
 export function ProfileForm({ profile, date }: { profile: Profile | null; date: string }) {
   const t = useTranslations("nutrition.profile");
@@ -33,6 +37,9 @@ export function ProfileForm({ profile, date }: { profile: Profile | null; date: 
   const fmt = useNutritionFormat();
   const router = useRouter();
   const [values, setValues] = useState(() => profileValues(profile));
+  // The targets as the form last knew them from the server: what "left as it was" is measured against.
+  const [opened, setOpened] = useState(() => targetsOf(profile));
+  const [conflicts, setConflicts] = useState<{ key: TargetKey; value: number | null }[]>([]);
   const [invalid, setInvalid] = useState<ProfileField | null>(null);
   const [weight, setWeight] = useState(profile?.weight_kg != null ? String(profile.weight_kg) : "");
   const [belowBmr, setBelowBmr] = useState<number | null>(profile?.warning ? (profile.bmr_kcal ?? null) : null);
@@ -50,12 +57,20 @@ export function ProfileForm({ profile, date }: { profile: Profile | null; date: 
     setBusy(true);
     setProblem(null);
     setSaved(null);
-    const result = await put<Profile>("/v1/nutrition/profile", checked.body);
+    setConflicts([]);
+    const result = await saveProfile(checked.body, opened);
     setBusy(false);
-    if (!result.ok || !result.data) return setProblem({ status: result.status });
-    setHasNote(Boolean(result.data.warning));
-    setBelowBmr(result.data.bmr_kcal);
-    setSaved(result.data.bmr_kcal === null ? t("saved") : t("savedWithBmr", { bmr: fmt.kcal(result.data.bmr_kcal) }));
+    if (result.kind === "conflict") {
+      setValues(restartTargets(values, checked.body, opened, result.current));
+      setOpened(result.current);
+      return setConflicts(result.conflicts.map((key) => ({ key, value: result.current[key] })));
+    }
+    if (result.kind === "failed") return setProblem({ status: result.status });
+    const data = result.profile;
+    setOpened(targetsOf(data));
+    setHasNote(Boolean(data.warning));
+    setBelowBmr(data.bmr_kcal);
+    setSaved(data.bmr_kcal === null ? t("saved") : t("savedWithBmr", { bmr: fmt.kcal(data.bmr_kcal) }));
     router.refresh();
   }
 
@@ -82,6 +97,13 @@ export function ProfileForm({ profile, date }: { profile: Profile | null; date: 
           <p className="mt-1 text-sm text-muted">{t("body")}</p>
         </div>
         <ProfileFields values={values} invalid={invalid} onChange={setValues} />
+        {conflicts.length > 0 ? (
+          <div role="alert" className="flex flex-col gap-1 rounded-control bg-surface-2 p-3 text-sm font-medium" data-testid="profile-conflict">
+            {conflicts.map(({ key, value }) => (
+              <p key={key}>{value === null ? t(`${CONFLICT_KEY[key]}Removed`) : t(CONFLICT_KEY[key], { value: key === "kcal_target" ? fmt.kcal(value) : fmt.grams(value) })}</p>
+            ))}
+          </div>
+        ) : null}
         <Button type="submit" className="self-start" disabled={busy}>
           {t("save")}
         </Button>

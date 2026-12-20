@@ -15,6 +15,16 @@ export const OWNER = {
   password: process.env.E2E_PASSWORD ?? "dev-e2e-owner-password",
 };
 
+/**
+ * P9.21: the two made-up users that `scripts/web_e2e.sh` seeds with a proposal of the weekly review
+ * each (the review runs from its cron on Sunday evenings alone): the proposals spec's and the
+ * screenshot test's. Each has one active program of three accessories at two sets; the proposal
+ * raises each by one set.
+ */
+const REVIEW_PASSWORD = process.env.E2E_REVIEW_PASSWORD ?? "dev-e2e-review-password";
+export const REVIEWER = { email: process.env.E2E_REVIEW_EMAIL ?? "e2e-review@example.com", password: REVIEW_PASSWORD };
+export const REVIEWER_SHOTS = { email: process.env.E2E_REVIEW_SHOTS_EMAIL ?? "e2e-review-shots@example.com", password: REVIEW_PASSWORD };
+
 export const PHONE = { width: 375, height: 812 } as const;
 export const DESKTOP = { width: 1280, height: 800 } as const;
 export const NARROW = { width: 360, height: 780 } as const;
@@ -31,6 +41,7 @@ export const APP_PAGES = [
   "/nutrition",
   "/progress",
   "/progress/goals",
+  "/proposals",
   "/activities",
   "/sync",
   "/me",
@@ -38,6 +49,7 @@ export const APP_PAGES = [
   "/me/coach",
   "/me/connections",
   "/me/connections/hevy/exercises",
+  "/me/health",
   "/me/data",
   "/me/security",
   "/admin",

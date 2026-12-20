@@ -38,6 +38,88 @@ export E2E_EMAIL=owner@example.com E2E_PASSWORD=dev-e2e-owner-password
 printf '%s\n' "$E2E_PASSWORD" \
   | compose exec -T api python -m trainsync.entrypoints.cli owner set-password --stdin >/dev/null
 
+echo "e2e: two made-up users, each with a proposal of the weekly review"
+# P9.21: the weekly review runs from its cron on Sunday evenings alone, so the e2e queues it. Each
+# user (the proposals spec's, the screenshot test's) gets, through the API, one active program of one
+# day with three accessories of three muscles at two sets each; the review of the last Sunday proposes
+# one set more for each muscle (`volume_rebalance`): three changes, none of them atomic.
+export E2E_REVIEW_EMAIL=e2e-review@example.com E2E_REVIEW_SHOTS_EMAIL=e2e-review-shots@example.com \
+  E2E_REVIEW_PASSWORD=dev-e2e-review-password
+compose exec -T -e "E2E_REVIEW_EMAIL=$E2E_REVIEW_EMAIL" -e "E2E_REVIEW_SHOTS_EMAIL=$E2E_REVIEW_SHOTS_EMAIL" \
+  -e "E2E_REVIEW_PASSWORD=$E2E_REVIEW_PASSWORD" worker python - <<'PY'
+# seed: weekly review
+import asyncio
+import os
+import time
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import httpx
+from arq import create_pool
+from arq.connections import RedisSettings
+
+from trainsync.core.jobs import ArqJobQueue
+
+ZONE = "Europe/Berlin"
+PASSWORD = os.environ["E2E_REVIEW_PASSWORD"]
+EMAILS = (os.environ["E2E_REVIEW_EMAIL"], os.environ["E2E_REVIEW_SHOTS_EMAIL"])
+OWNER_KEY = {"X-API-Key": os.environ.get("API_KEYS", "dev-key-1").split(",")[0]}
+# Shoulders, biceps, triceps: exercises without a compound movement pattern (`Role.ACCESSORY`).
+ACCESSORIES = ("lateral-raise", "dumbbell-curl", "triceps-pushdown")
+
+
+def ok(response: httpx.Response) -> dict:
+    if response.is_error:
+        raise SystemExit(f"{response.request.method} {response.request.url.path} -> {response.status_code}")
+    return response.json() if response.content else {}
+
+
+def seed(http: httpx.Client, email: str) -> tuple[int, str]:
+    invite = ok(http.post("/v1/admin/invites", json={"note": "e2e review"}, headers=OWNER_KEY))
+    registered = {"email": email, "password": PASSWORD, "invite_code": invite["code"], "timezone": ZONE}
+    ok(http.post("/v1/auth/register", json=registered))
+    session = ok(http.post("/v1/auth/login", json={"email": email, "password": PASSWORD}))
+    auth = {"Authorization": f"Bearer {session['token']}"}
+    library = {e["slug"]: e["id"] for e in ok(http.get("/v1/training/exercises", headers=auth))["items"]}
+    planned = [
+        {"exercise_id": library[slug], "sets": 2, "rep_min": 10, "rep_max": 15, "rest_seconds": 60,
+         "progression": "double", "start_weight_kg": None}
+        for slug in ACCESSORIES
+    ]
+    program = {"name": "Review Accessories", "goal": "hypertrophy", "weeks": 8,
+               "days": [{"name": "Arms and shoulders", "exercises": planned}]}
+    created = ok(http.post("/v1/training/programs", json=program, headers=auth))
+    ok(http.post(f"/v1/training/programs/{created['id']}/activate", headers=auth))
+    return session["user"]["id"], session["token"]
+
+
+async def queue(user_ids: list[int], sunday) -> None:
+    pool = await create_pool(RedisSettings.from_dsn(os.environ["REDIS_URL"]))
+    try:
+        for user_id in user_ids:
+            if not await ArqJobQueue(pool).enqueue_program_review(user_id, sunday):
+                raise SystemExit(f"the review of user {user_id} was not queued")
+    finally:
+        await pool.aclose()
+
+
+with httpx.Client(base_url="http://api:8000", timeout=30) as http:
+    users = [seed(http, email) for email in EMAILS]
+    today = datetime.now(ZoneInfo(ZONE)).date()
+    asyncio.run(queue([user_id for user_id, _ in users], today - timedelta(days=(today.weekday() + 1) % 7)))
+    deadline = time.monotonic() + 60
+    for _, token in users:
+        while True:
+            waiting = ok(http.get("/v1/proposals", params={"status": "pending"},
+                                  headers={"Authorization": f"Bearer {token}"}))["items"]
+            if len(waiting) == 1 and len(waiting[0]["changes"]) == 3:
+                break
+            if time.monotonic() > deadline:
+                raise SystemExit(f"no proposal with three changes after 60 s: {waiting}")
+            time.sleep(1)
+print("seeded")
+PY
+
 echo "e2e: running Playwright"
 (cd web && pnpm exec playwright test)
 echo "e2e: OK"

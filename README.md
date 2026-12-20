@@ -28,17 +28,17 @@ log the gym and the food next to it in one place.
 - Strength training next to the runs: an exercise library, rule-based program generator,
   double progression with suggested weights, a phone-first workout screen (rest timer, plate
   calculator, installable PWA), progress charts and personal records
-- A weekly review of your active program (Phase 9, in the API and the Telegram chat; the web's inbox
-  comes with P9.21): fixed rules, no LLM, propose changes with the numbers behind them, and nothing in
+- A weekly review of your active program (Phase 9, in the API, the Telegram chat and the web's inbox):
+  fixed rules, no LLM, propose changes with the numbers behind them, and nothing in
   the program changes until you approve, except minor changes if you turn that on
 - An estimate of what you burn, from your food log and your weight, and once a week a question
   whether your calorie or protein target should move toward your own weight goal (Phase 9: the estimate
-  in the API only, the question in the Telegram chat too; the web comes with P9.21). No target changes
-  without you, and it is no medical advice
+  in the API and on the web's Food page, the question in the Telegram chat and the web's inbox). No target
+  changes without you, and it is no medical advice
   ([what the limits do not see](#training-and-nutrition-phase-6))
 - Changes to your program in your own words, drafted by Claude and judged by the rules, and an
-  explanation of any proposal (Phase 9, off by default, in the API only; a program's proposal in
-  the Telegram chat has a button for its explanation). It can
+  explanation of any proposal (Phase 9, off by default, in the API and the web's inbox; a program's
+  proposal in the Telegram chat has a button for its explanation). It can
   change nothing without you ([what is sent, and what is not](#training-and-nutrition-phase-6))
 - Food logging (own foods plus an optional Open Food Facts lookup) with daily and weekly
   summaries and a clearly labelled energy-balance estimate
@@ -90,6 +90,22 @@ versions. Progress is shown over the last three months.
 |---|---|---|
 | ![Progress: the goal's bar, and in the Body block the weigh-ins as dots against the trend weight as a line, the dashed goal line, body fat](docs/img/hub-progress-375-light.png) | ![Goals: a weight goal with its bar, its projected date and Change, End, Delete](docs/img/hub-goals-375-light.png) | ![Version history: version 3 back to version 1, version 2, and the way back to a version](docs/img/hub-history-375-light.png) |
 | ![Progress in the dark theme](docs/img/hub-progress-375-dark.png) | ![Goals in the dark theme](docs/img/hub-goals-375-dark.png) | ![Version history in the dark theme](docs/img/hub-history-375-dark.png) |
+
+The weekly review, the targets and Apple Health on a phone (375 px), from the screenshot test "weekly review,
+targets and Apple Health screens" (`SCREENSHOTS_DIR` set; the files keep the names the test writes) for the
+made-up `e2e-review-shots@example.com` account that `scripts/web_e2e.sh` gives a proposal: three accessories
+at two sets, one set more proposed for each; the token made through the API, so none is on screen. In a
+full-page phone shot the fixed tab bar stands over the page where the screen ended.
+
+| Inbox, waiting | Inbox, two of three approved | Food: the targets card |
+|---|---|---|
+| ![Proposals: a weekly review's proposal with its reason, a checkbox per change, Approve all, Approve selected and Reject](docs/img/review-inbox-375-light.png) | ![Proposals: nothing waits; the decided proposal, Approved, with the change that was left out and the link to version 2](docs/img/review-decided-375-light.png) | ![Food: the calorie and protein targets card, no estimate yet and what it needs, what a target does not know, a link to the proposals](docs/img/review-targets-375-light.png) |
+| ![The inbox in the dark theme](docs/img/review-inbox-375-dark.png) | ![The decided proposal in the dark theme](docs/img/review-decided-375-dark.png) | ![The targets card in the dark theme](docs/img/review-targets-375-dark.png) |
+
+| Me → Apple Health | Me → Coach & reminders |
+|---|---|
+| ![Apple Health: the Shortcut with the guide's link, the health token with when it was made and when it last sent, Make a new token, Remove token](docs/img/review-health-375-light.png) | ![Coach & reminders: the Weekly review card with the switch for small program changes, and the digests' switch that covers proposals](docs/img/review-coach-375-light.png) |
+| ![Apple Health in the dark theme](docs/img/review-health-375-dark.png) | ![Coach & reminders in the dark theme](docs/img/review-coach-375-dark.png) |
 
 ## Live demo
 `https://<project>-git-…vercel.app` (placeholder until the owner fills in the Vercel preview
@@ -241,9 +257,16 @@ sidebar layout on the desktop.
   delete them, the weigh-ins as dots against the trend weight as a line, body fat and lean mass,
   relative strength, running and lifting week by week, steps and resting heart rate, each active
   goal as a dashed line on its chart), a program's version history (who changed what and why, and
-  the way back to a version), Me (profile, security and sessions, coach and reminders, Strava, Hevy and
-  Telegram connections, export and account deletion), Activities and Sync, plus the owner-only
-  Admin (invites, accounts, reset links), which is not-found for everyone else.
+  the way back to a version), the weekly review's inbox (`/proposals`, reached from the "Weekly review"
+  card on Progress and, on a desktop, the sidebar: each proposal's reasons in the bot's words with the
+  numbers the rule saw, and its changes, to approve all or some of them or to reject them with a note; the
+  version an approval made; for targets, why each is proposed with its limits, who should talk to a doctor
+  first, and the way back to the target before by one tap), the targets card on Food (the estimate of what
+  you burn or what it still needs, and what a target does not know), the workout screen's note on a
+  suggested weight that comes from a proposal, Me (profile, security and sessions, coach and reminders with the
+  switch for small program changes, Strava, Hevy and Telegram connections, Apple Health with its token,
+  export and account deletion), Activities and Sync, plus the owner-only Admin (invites, accounts, reset
+  links), which is not-found for everyone else.
 - **Hevy** (P9.18; the card, the links page and the Sync block only while the API has
   `HEVY_ENABLED`): a card on Me → Connections to connect with your Hevy API key (the field is
   emptied as soon as you press Connect), the first import's pages, the workouts and the sets that
@@ -293,7 +316,7 @@ the browser to `/login`.
 | `DASHBOARD_SESSION_SECRET` | required | Encrypts the session cookie that carries the API session token (AES-256-GCM); at least 32 characters |
 | `DASHBOARD_COOKIE_SECURE` | `true` in production | Cookie `Secure` flag; set `false` only for plain-HTTP setups other than localhost |
 | `OWNER_CONTACT_EMAIL` | `owner@example.com` (a placeholder) | Contact address on `/privacy` and `/terms` |
-| `UPSTREAM_TIMEOUT_MS` | `8000` | Timeout of the server-side calls to the API (`web/src/lib/upstream.ts`) |
+| `UPSTREAM_TIMEOUT_MS` | `8000` | Timeout of the server-side calls to the API (`web/src/lib/upstream.ts`); a draft or an explanation of the language model waits 30 s, or this value if it is longer |
 
 On the API side, `OAUTH_RETURN_TO_ALLOWLIST` must list `<WEB_PUBLIC_URL>/sync`,
 `<WEB_PUBLIC_URL>/onboarding` and `<WEB_PUBLIC_URL>/me/connections`, else "Connect with Strava"
@@ -315,7 +338,10 @@ theme, coach voice, signing out another device), `hevy` (connect with a `fake-he
 import finishes → read-only Hevy workouts → a re-link lowers the tonnage → disconnect removes
 them), `progress-hub` (a fresh user's weigh-ins and body fat on Progress, a weight goal set on the
 goals page reached from Progress and drawn on the weight chart, a program's history reached from
-Programs, its change and a revert), `isolation` (another user's ids give the not-found page; Admin only for the owner), `a11y` (axe and no sideways scroll on every page,
+Programs, its change and a revert), `proposals` (a seeded proposal of the weekly review reached from
+Progress, two of its three changes approved, the program's one new version with exactly those; a health
+token made on the Apple Health page reached from Me, accepted by the ingest and gone after Done and a
+reload), `isolation` (another user's ids give the not-found page; Admin only for the owner), `a11y` (axe and no sideways scroll on every page,
 dark and light) and `screenshots` (only with `SCREENSHOTS_DIR`). `dashboard` and `training` also
 write the README images in `docs/img/`. Lighthouse (mobile) on Today, Workout, Food and Progress
 measured 91–98 performance and 100 accessibility (ADR 0039).
@@ -347,8 +373,9 @@ Gym training and food logging next to the Strava data (per user since Phase 8), 
   is the next session's weight there, once, before the progression goes on. With `auto_apply_minor` in your
   settings (off by default) the review applies minor changes without asking: a rest, or a weight
   within 5 % of the working weight
-  ([ADR 0045](docs/decisions/0045-weekly-proposals-from-fixed-rules.md)). In the API and the chat: the
-  web's proposals inbox comes with P9.21.
+  ([ADR 0045](docs/decisions/0045-weekly-proposals-from-fixed-rules.md)). In the API, the chat and the
+  web's inbox (`/proposals`, linked from the "Weekly review" card on Progress); the switch for minor
+  changes is on Me → Coach & reminders.
 - **Calorie and protein targets** (P9.6): `GET /v1/nutrition/tdee` estimates what you burn in a day
   from what you ate on your logged days and the slope of your weight, over windows of two to three
   weeks; where the log or the weights do not suffice, it names what is missing instead of a number.
@@ -362,7 +389,9 @@ Gym training and food logging next to the Strava data (per user since Phase 8), 
   estimate, not for you**: food missing from the log makes the target too low, a lasting change in
   activity takes weeks to show, and the app does not know about a pregnancy, an eating disorder or
   an illness. If one of these is yours, ask a doctor or a dietitian first; the message in the chat says
-  so above its buttons. The estimate itself is in the API only.
+  so above its buttons. The estimate is in the API and on the web's Food page, with these limits beside
+  it; a target proposal waits in the web's inbox too, where an approved target goes back to the one
+  before with one tap.
 - **Drafts and explanations by a language model** (P9.7, off unless the owner switches it on): write
   what you want changed in your active program ("Thursday has to be shorter, and more for my back").
   Claude answers with changes to sets, rep ranges, rests or exercises, fixed rules judge each one, and
@@ -375,9 +404,9 @@ Gym training and food logging next to the Strava data (per user since Phase 8), 
   proposal's own reasons beside an explanation**: its numbers are checked, but about half of the wrong
   small counts in made-up texts passed. And write nothing about your health in the request: one that
   speaks of pain or illness is meant to stay here, but the app knows few of those words
-  ([ADR 0047](docs/decisions/0047-llm-drafts-judged-by-the-rules.md)). A draft is in the API only, and so
-  is an explanation but for the button under a program's proposal in the chat
-  ([Telegram bot](#telegram-bot)): no screen asks for either yet (P9.21).
+  ([ADR 0047](docs/decisions/0047-llm-drafts-judged-by-the-rules.md)). While it is on, the web's inbox has
+  a field for a draft and an Explain button under each proposal, and a program's proposal in the chat has
+  that button ([Telegram bot](#telegram-bot)).
 - **Workout screen** (`/training/workout/<id>`, phone-first): planned sets with last time's
   numbers and the suggested weight (double progression: +2.5 kg, +5 kg for lower body, −10 %
   after two missed sessions), ✓ to log, workout and rest timers that stay right when the screen
@@ -413,9 +442,9 @@ Health and posts them each time you open an app you chose (P9.2,
   and named in the answer, and the others are stored. Of two totals of a day the higher one stays, so a
   total that was too high, for example from a phone and a watch added up, stays too.
 - **A token of your own** opens that one route and no other, is shown once and is stored as a hash. You make,
-  replace and remove it with a command from the guide; the web gets a page for it with P9.21.
-- **What it cannot do**: a locked phone cannot read Health, and nobody tells you when a Shortcut has
-  stopped (`GET /v1/me/apple-health` says when your phone last sent). The guide has not been walked
+  replace and remove it in the web app (Me → Apple Health, `/me/health`) or with a command from the guide.
+- **What it cannot do**: a locked phone cannot read Health, and trainsync does not tell you when a Shortcut has
+  stopped (the web's Apple Health page shows when your phone last sent and last brought data). The guide has not been walked
   through on a real iPhone yet; it marks every step that nobody is known to have tried, and the owner
   checks that settle them are in [docs/operations.md](docs/operations.md#owner-checks).
 
@@ -485,7 +514,7 @@ it proposes for your calorie and protein targets, each comes as one message on S
 Monday once your quiet hours end, and never later: why, what would change, and buttons to approve all
 of it or reject it. Nothing changes until you press one, and a second press only tells you what is true by then. Minor
 changes that a review applied for you are told without those buttons. With a `DASHBOARD_PUBLIC_URL` that
-begins with `https://` there is also a link to the web's inbox, a page that comes with P9.21. In a group
+begins with `https://` there is also a link to the web's inbox (`/proposals`). In a group
 everybody can press, as everybody can `/log` there.
 Where `PROPOSALS_LLM_ENABLED` is on, a program's proposal also has a button that asks Claude for an
 explanation; the message says before the press what goes to Anthropic: the reasons and the numbers, with the
@@ -538,7 +567,7 @@ optional for the API and the worker. The web app's variables (one required,
 | `BOT_API_BASE_URL` | bot | `http://localhost:8000` | The read API the bot calls |
 | `BOT_API_KEY` | bot | first of `SERVICE_API_KEYS` | The key the bot sends; must be a service key to act as linked users |
 | `BOT_METRICS_PORT` | bot | `9101` | Bot `/metrics` port |
-| `DASHBOARD_PUBLIC_URL` | API, bot, worker | empty | The web's public address: new-activity messages link to `<url>/activities/<id>` (empty = no link), a proposal's message to `<url>/proposals`, only with an address that begins with `https://` (the page comes with P9.21); the hint in a chat that is not linked names it, and invite and reset links are built on it |
+| `DASHBOARD_PUBLIC_URL` | API, bot, worker | empty | The web's public address: new-activity messages link to `<url>/activities/<id>` (empty = no link), a proposal's message to `<url>/proposals`, only with an address that begins with `https://`; the hint in a chat that is not linked names it, and invite and reset links are built on it |
 | `ANTHROPIC_API_KEY` | bot, API | empty | Enables natural-language questions in the bot; empty = off. The API uses it for drafts and explanations only with `PROPOSALS_LLM_ENABLED` ([below](#configuration-added-for-drafts-by-a-language-model-phase-9)) |
 | `ASSISTANT_MODEL` | bot, API | `claude-sonnet-5-5` | Claude model for questions, drafts and explanations |
 | `ASSISTANT_RATE_LIMIT_PER_HOUR` | bot | `20` | Questions per chat per hour (counted in Redis) |
@@ -771,7 +800,7 @@ curl -s -H 'X-API-Key: dev-key-1' -H 'Content-Type: application/json' \
   -d '{"kind":"weight","target":78,"target_date":"2026-12-31"}' http://localhost:8000/v1/goals
 curl -s -H 'X-API-Key: dev-key-1' http://localhost:8000/v1/goals/<id>/progress
 
-# Apple Health (P9.2, ADR 0049; the web gets its page with P9.21). Make a health token: the address and the
+# Apple Health (P9.2, ADR 0049; in the web: Me → Apple Health). Make a health token: the address and the
 # Authorization value for the iOS Shortcut, shown once (a second call replaces the token)
 curl -s -X POST -H 'X-API-Key: dev-key-1' http://localhost:8000/v1/me/apple-health/token
 # What the Shortcut sends with it, one line of text per sample (made-up values); sent twice, nothing is
@@ -797,8 +826,8 @@ curl -s -H 'X-API-Key: dev-key-1' -H 'Content-Type: application/json' \
 # windows, or "insufficient_data" with what is missing
 curl -s -H 'X-API-Key: dev-key-1' http://localhost:8000/v1/nutrition/tdee
 
-# Proposals of the weekly reviews (P9.5, P9.6, ADR 0045, ADR 0046; in the Telegram chat since P9.9, the
-# web's inbox comes with P9.21). What waits, at most one per program and one for the calorie and protein
+# Proposals of the weekly reviews (P9.5, P9.6, ADR 0045, ADR 0046; in the Telegram chat since P9.9, in the
+# web's inbox since P9.21). What waits, at most one per program and one for the calorie and protein
 # targets: typed changes, each with its reason
 curl -s -H 'X-API-Key: dev-key-1' 'http://localhost:8000/v1/proposals?status=pending'
 # Approve the changes with index 0 and 2 ({} approves them all): a program's as one new version of
@@ -957,4 +986,4 @@ workflow (manual dispatch) runs the same on a GitHub-hosted runner and uploads t
 - [x] Phase 6 — Strength training, programs and nutrition
 - [ ] Phase 7 — Deploy (Mac backend + Vercel web) — built and tested; waiting for the owner checks in [docs/operations.md](docs/operations.md#owner-checks) ([evidence](docs/phases/phase-7-deploy.md#evidence))
 - [x] Phase 8 — Multi-user (invite-only accounts, per-user data, Strava and Telegram) and progress statistics (P8.10 API, P8.11 bot `/stats` and weekly / monthly digests), and the new web UI (P8.12–P8.17: design tokens and primitives, tr/en, sign-up, onboarding, settings, admin, Today, Progress, Workout, Food, e2e + axe + Lighthouse gate, [ADR 0039](docs/decisions/0039-web-ui-stack.md)) — deployed together with Phase 7 once its owner checks pass
-- [ ] Phase 9 — Body composition, Apple Health and adaptive programs, and Hevy sync (workouts in, routines out; P9.11–P9.19, [ADR 0040](docs/decisions/0040-hevy-per-user-keys-event-sync-and-routine-push.md)) — Hevy (P9.11–P9.19) built and tested; waiting for the owner checks 39–54 in [docs/operations.md](docs/operations.md#owner-checks) ([evidence](docs/phases/phase-9-body-and-adaptive-programs.md#evidence)). Body measurements and goals (P9.1) and program versions (P9.4) done, the adaptive training engine (P9.5, [ADR 0045](docs/decisions/0045-weekly-proposals-from-fixed-rules.md)) built and tested, the adaptive nutrition targets (P9.6, [ADR 0046](docs/decisions/0046-calorie-targets-with-hard-limits.md)) built and tested, drafts and explanations by a language model (P9.7, [ADR 0047](docs/decisions/0047-llm-drafts-judged-by-the-rules.md)) built and tested against a fake model and off by default, the proposals with their buttons and the week's summary in the Telegram chat (P9.9, [ADR 0048](docs/decisions/0048-proposals-in-the-chat-one-weekly-message.md)) built and tested against a fake Telegram; Apple Health by an iOS Shortcut (P9.2, [ADR 0049](docs/decisions/0049-apple-health-by-shortcut-a-token-per-user.md), [guide](docs/apple-health-shortcut.md)) built and tested without an iPhone, its owner checks 55–67 open; the progress hub on the web (P9.8: body and strength charts, goals and program versions) built and tested; the web's proposals, targets, health page and privacy page (P9.21) not started, and none of it but Hevy to be deployed before P9.21; the import of an Apple Health export, its upload and the phase's gate (P9.3, P9.20, P9.10) not started
+- [ ] Phase 9 — Body composition, Apple Health and adaptive programs, and Hevy sync (workouts in, routines out; P9.11–P9.19, [ADR 0040](docs/decisions/0040-hevy-per-user-keys-event-sync-and-routine-push.md)) — Hevy (P9.11–P9.19) built and tested; waiting for the owner checks 39–54 in [docs/operations.md](docs/operations.md#owner-checks) ([evidence](docs/phases/phase-9-body-and-adaptive-programs.md#evidence)). Body measurements and goals (P9.1) and program versions (P9.4) done, the adaptive training engine (P9.5, [ADR 0045](docs/decisions/0045-weekly-proposals-from-fixed-rules.md)) built and tested, the adaptive nutrition targets (P9.6, [ADR 0046](docs/decisions/0046-calorie-targets-with-hard-limits.md)) built and tested, drafts and explanations by a language model (P9.7, [ADR 0047](docs/decisions/0047-llm-drafts-judged-by-the-rules.md)) built and tested against a fake model and off by default, the proposals with their buttons and the week's summary in the Telegram chat (P9.9, [ADR 0048](docs/decisions/0048-proposals-in-the-chat-one-weekly-message.md)) built and tested against a fake Telegram; Apple Health by an iOS Shortcut (P9.2, [ADR 0049](docs/decisions/0049-apple-health-by-shortcut-a-token-per-user.md), [guide](docs/apple-health-shortcut.md)) built and tested without an iPhone, its owner checks 55–67 open; the progress hub on the web (P9.8: body and strength charts, goals and program versions) built and tested; the web's proposals inbox, calorie and protein targets, Apple Health page and privacy page (P9.21) built and tested; the import of an Apple Health export, its upload and the phase's gate (P9.3, P9.20, P9.10) not started

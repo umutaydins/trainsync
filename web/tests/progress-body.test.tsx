@@ -176,6 +176,7 @@ describe("steps and resting heart rate", () => {
   it("one line when neither came in", () => {
     renderWithIntl(<HealthBlock steps={{ ok: true, data: dailyTotals("steps", []) }} restingHr={{ ok: true, data: samples("resting_hr", []) }} period="month" />);
     expect(screen.getByTestId("health-empty")).toHaveTextContent("No steps or resting heart rate in this period.");
-    expect(screen.queryByRole("link")).toBeNull();
+    // Where they come from: the Apple Health page (P9.21).
+    expect(screen.getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["Send them from your iPhone", "/me/health"]]);
   });
 });
