@@ -16,6 +16,8 @@
 
 name: trainsync-demo
 
+# No Apple Health import (P9.3): every piece and every open is a write the demo refuses, so there is
+# no volume for the uploads and no HEALTH_IMPORT_* setting.
 x-demo-env: &demo-env
   ENV: prod
   DEMO_MODE: "true"

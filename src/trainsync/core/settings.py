@@ -9,7 +9,14 @@ from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
+from pydantic import (
+    Field,
+    SecretStr,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from trainsync.core.plate_inventory import DEFAULT_INVENTORY, parse_inventory
@@ -50,6 +57,8 @@ BotProfanity = Literal["roast", "max"]
 RegistrationMode = Literal["invite", "open", "closed"]
 # The emergency number in the distress reply (ADR 0032); 112 works across the EU and Türkiye.
 DEFAULT_EMERGENCY_NUMBER = "112"
+MIB = 1024 * 1024
+GIB = 1024 * MIB
 
 
 def parse_quiet_hours(value: str) -> tuple[time, time]:
@@ -407,6 +416,29 @@ class Settings(BaseSettings):
     def proposals_llm_active(self) -> bool:
         """`/v1/proposals` drafts and explains: a key is set, and the switch is on."""
         return self.proposals_llm_enabled and bool(self.anthropic_api_key.get_secret_value())
+
+    # ---- Apple Health import (P9.3, ADR 0050)
+    # The folder the API writes an upload into and the worker reads it from, one directory per
+    # import: a volume that the two share and that no backup holds.
+    health_import_dir: str = "/var/lib/trainsync/imports"
+    # The largest file an import takes, and the files of every import that has not ended together
+    # (an open that would pass it is refused).
+    health_import_max_bytes: int = Field(default=1 * GIB, ge=1 * MIB, le=8 * GIB)
+    health_import_total_bytes: int = Field(default=3 * GIB, le=64 * GIB)
+    # What the worker reads of one file at most: the bytes of its XML unpacked, and their number for
+    # each byte of the zip that was read.
+    health_import_max_xml_bytes: int = Field(default=4 * GIB, ge=1 * MIB, le=16 * GIB)
+    health_import_max_ratio: int = Field(default=100, ge=10, le=1000)
+
+    @field_validator("health_import_total_bytes")
+    @classmethod
+    def _room_for_one_file(cls, value: int, info: ValidationInfo) -> int:
+        """At least one file of the largest size: a field of its own, so that a refusal at start
+        names the variable."""
+        largest = info.data.get("health_import_max_bytes")
+        if largest is not None and value < largest:
+            raise ValueError("HEALTH_IMPORT_TOTAL_BYTES must be at least HEALTH_IMPORT_MAX_BYTES")
+        return value
 
     @field_validator("coach_messages_enabled", "stats_digest_enabled", mode="before")
     @classmethod

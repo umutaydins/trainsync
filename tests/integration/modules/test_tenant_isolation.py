@@ -23,6 +23,7 @@ from tests.conftest import TEST_FERNET_KEY
 from tests.support.accounts import Account, create_user, signed_in
 from tests.support.apple_health import MINE, TOKEN, new_token, rows_of, send
 from tests.support.factories import create_athlete, strava_activity
+from tests.support.health_imports import add_import
 from tests.support.hevy_connections import connect_hevy, connection_of, key_of
 from tests.support.hevy_links import link_template, links_of
 from tests.support.hevy_workouts import hevy_workout_json, store_hevy_workout
@@ -62,6 +63,17 @@ NOT_USER_DATA = {
     "/v1/admin/users/{user_id}/reset-link": "owner only (403 for users)",
     "/v1/telegram/chats/{chat_id}": "service key only",
     "/v1/telegram/chats/{chat_id}/link": "service key only",
+    # P9.3: the import's own token alone opens these two, a session never (401):
+    # test_health_import_token_scope.py.
+    "/v1/health/imports/{import_id}": "the import's token only",
+    "/v1/health/imports/{import_id}/pieces/{offset}": "the import's token only",
+}
+# Routes that answer `501 not built yet` to everybody until their part of a task builds them: walked
+# all the same, so that the part that builds one finds it here (P9.3, part 2).
+NOT_BUILT = {
+    ("GET", "/v1/me/apple-health/imports/{import_id}"),
+    ("DELETE", "/v1/me/apple-health/imports/{import_id}"),
+    ("POST", "/v1/me/apple-health/imports/{import_id}/token"),
 }
 # PUTs keyed by a client id or a day create the caller's own row: B gets their own, A's is
 # untouched (checked below).
@@ -90,6 +102,7 @@ class Owned:
     goal_id: int  # an `e1rm` goal on A's own exercise
     proposal_id: int  # pending, for A's active program
     nutrition_proposal_id: int  # pending, of a protein target (P9.6)
+    import_id: int  # an upload of an Apple Health export (P9.3)
 
 
 @pytest.fixture
@@ -235,6 +248,8 @@ async def _create_everything(
     )
     # P9.6: a protein target, where A has none.
     nutrition = await add_nutrition_proposal(sessionmaker, alice.id, [protein_target(None)])
+    # P9.3: an upload, written straight into the table while no route opens one.
+    import_id, _ = await add_import(sessionmaker, alice.id, STARTED)
     sessions = await _ok(await api.get("/v1/me/sessions"))
     return Owned(
         program_id=program["id"],
@@ -251,6 +266,7 @@ async def _create_everything(
         goal_id=goal["id"],
         proposal_id=proposal_id,
         nutrition_proposal_id=nutrition,
+        import_id=import_id,
     )
 
 
@@ -271,6 +287,7 @@ def _path_values(owned: Owned, method: str, path: str) -> dict[str, object]:
         "measurement_id": owned.measurement_id,
         "goal_id": owned.goal_id,
         "proposal_id": owned.proposal_id,
+        "import_id": owned.import_id,
     }
 
 
@@ -335,6 +352,7 @@ async def test_user_b_gets_404_on_every_one_of_user_a_s_ids(
         owned = await _create_everything(as_alice, sessionmaker, alice)
     routes = _user_routes(app.openapi())
     assert len(routes) >= 20  # the walk really covers the API
+    assert set(routes) >= NOT_BUILT
     async with signed_in(app, bob) as as_bob:
         # P9.6: each route of a proposal once more, with the id of the other kind.
         targets = replace(owned, proposal_id=owned.nutrition_proposal_id)
@@ -349,6 +367,9 @@ async def test_user_b_gets_404_on_every_one_of_user_a_s_ids(
             )
             if (method, template) in CREATES_OWN:
                 assert response.status_code in (200, 201), (method, path, response.text)
+                continue
+            if (method, template) in NOT_BUILT:
+                assert response.status_code == 501, (method, path, response.text)
                 continue
             assert response.status_code == 404, (method, path, response.status_code, response.text)
 

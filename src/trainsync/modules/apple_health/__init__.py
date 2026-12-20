@@ -4,4 +4,9 @@ go into the tables of `modules/body`, which does not know how they came in.
 
 `router.py` shows, makes and removes the token (`repository.py`); `ingest_router.py` takes what a
 Shortcut sends, up to a limit (`limits.py`), and `lines.py` reads it (`kinds.py` the names and
-units, `amounts.py` a value)."""
+units, `amounts.py` a value).
+
+The import of the Health app's export file (P9.3, ADR 0050) is being built; part 0 holds its
+contract alone: the table (`models.py`), the bodies, codes and texts (`import_schemas.py`), the
+routes of a signed-in user (`import_router.py`) and the two under the import's own token
+(`upload_router.py`, with `import_repository.py`), and how they refuse (`refusals.py`)."""

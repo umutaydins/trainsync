@@ -50,6 +50,8 @@ def _env_file() -> Path:
 
 ENV_FILE = _env_file()
 PROJECT = "trainsync-prodcheck"
+# The uploads of Apple Health exports (P9.3): the one mount of the worker it writes.
+IMPORTS_FOLDER = "/var/lib/trainsync/imports"
 BASE = "http://127.0.0.1:18080"
 LONG_RUNNING = ("postgres", "redis", "api", "worker", "bot", "gateway", "backup")
 # Sent as Hevy sends its webhook secret (P9.15): `Authorization: Bearer <secret>`.
@@ -118,8 +120,9 @@ def check_config() -> None:
         if not services[name].get("mem_limit"):
             fail(f"{name} has no memory limit")
     worker_mounts = services["worker"].get("volumes", [])
-    if not any(v.get("target") == "/backups" for v in worker_mounts) or not all(
-        v.get("read_only") for v in worker_mounts
+    read_only = [v for v in worker_mounts if v.get("target") != IMPORTS_FOLDER]
+    if not any(v.get("target") == "/backups" for v in read_only) or not all(
+        v.get("read_only") for v in read_only
     ):
         fail("the worker must see the backup folder at /backups, read-only (P7.8 alerts)")
     print(

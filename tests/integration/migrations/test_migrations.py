@@ -54,6 +54,7 @@ TABLES = {
     "proposals",  # P9.5
     "health_ingest_tokens",  # P9.2
     "daily_totals",
+    "health_imports",  # P9.3
 }
 
 

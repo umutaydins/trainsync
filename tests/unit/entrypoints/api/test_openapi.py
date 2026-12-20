@@ -8,6 +8,17 @@ import pytest
 
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.api.app import create_app
+from trainsync.modules.apple_health.import_schemas import (
+    ImportListOut,
+    ImportOpenedOut,
+    ImportOpenIn,
+    ImportOut,
+    ImportRefusalOut,
+    ImportTokenOut,
+    UploadStateOut,
+    fault_text,
+)
+from trainsync.modules.apple_health.models import ImportFault
 from trainsync.modules.apple_health.schemas import (
     PROBLEM_TEXTS,
     AppleHealthOut,
@@ -47,6 +58,12 @@ PUBLIC_V1 = {
 # The one route with a credential of its own, which no session and no API key opens (ADR 0049).
 INGEST = "POST /v1/health/ingest"
 INGEST_SCHEME = "HealthIngestToken"
+# The upload of an import, with the import's own token alone (P9.3, ADR 0011's update).
+UPLOADS = {
+    "GET /v1/health/imports/{import_id}",
+    "PUT /v1/health/imports/{import_id}/pieces/{offset}",
+}
+UPLOAD_SCHEME = "HealthImportToken"
 
 
 @pytest.fixture
@@ -113,6 +130,12 @@ EXAMPLES_KEEP_REQUIRED = (
     "HevySyncOut",
     "HevyWebhookAck",
     "HevyWebhookSecretOut",
+    "ImportListOut",  # P9.3
+    "ImportOpenIn",
+    "ImportOpenedOut",
+    "ImportOut",
+    "ImportRefusalOut",
+    "ImportTokenOut",
     "IngestOut",
     "LeftOutChange",
     "LlmDraftReason",
@@ -129,6 +152,7 @@ EXAMPLES_KEEP_REQUIRED = (
     "StalledLiftReason",
     "TdeeOut",
     "TemplateSwitchReason",
+    "UploadStateOut",
     "VolumeRebalanceReason",
     "WorkoutSummary",
 )
@@ -174,6 +198,7 @@ def test_examples_keep_their_required_fields(spec: dict[str, Any]) -> None:
     assert {"ProgramDayOut", "PlannedExerciseOut", "ProgramVersionOut", "ExerciseOut"} <= seen
     assert {"ProposedChangeOut", "AdherenceWeek", "TdeeWindowOut"} <= seen
     assert {"DailyTotalOut", "IngestProblem"} <= seen
+    assert {"ImportCounts"} <= seen
 
 
 def test_every_kind_of_reason_is_in_the_list_above(spec: dict[str, Any]) -> None:
@@ -259,6 +284,74 @@ def test_the_apple_health_examples_are_answers_the_api_gives(spec: dict[str, Any
     assert [p.text for p in ingest.problems] == [PROBLEM_TEXTS[p.code] for p in ingest.problems]
 
 
+IMPORT_MODELS = (
+    ImportListOut,
+    ImportOpenIn,
+    ImportOpenedOut,
+    ImportOut,
+    ImportRefusalOut,
+    ImportTokenOut,
+    UploadStateOut,
+)
+
+
+def test_the_import_examples_are_answers_the_api_gives(
+    spec: dict[str, Any], settings: Settings
+) -> None:
+    """P9.3: read back through the models with what they leave out as null; a failed one's text is
+    its code's, and the counts of a total's days add up."""
+    schemas = spec["components"]["schemas"]
+    for model in IMPORT_MODELS:
+        examples = schemas[model.__name__]["examples"]
+        for example in examples:
+            answer = model.model_validate(example)
+            assert answer.model_dump(mode="json", exclude_none=True) == example
+    for example in schemas["ImportOut"]["examples"]:
+        answer = ImportOut.model_validate(example)
+        assert (answer.state == "failed") == (answer.error is not None)
+        if answer.error is not None:
+            assert answer.error_text == fault_text(ImportFault(answer.error), settings)
+        for totals in answer.counts.totals.values():
+            assert totals.inserted + totals.updated <= totals.days
+
+
+def test_every_refusal_of_an_import_is_a_body_the_api_gives(spec: dict[str, Any]) -> None:
+    """P9.3: the examples of each refusal under the routes of an import, read back through the
+    model; each is named by its code."""
+    found = set()
+    for name, op in _operations(spec):
+        if "/apple-health/imports" not in name and "/health/imports" not in name:
+            continue
+        for code, response in op["responses"].items():
+            media = response.get("content", {}).get("application/json", {})
+            if media.get("schema", {}).get("$ref", "").endswith("/ImportRefusalOut"):
+                for label, example in media["examples"].items():
+                    refusal = ImportRefusalOut.model_validate(example["value"])
+                    assert refusal.model_dump(mode="json", exclude_none=True) == example["value"]
+                    assert label == refusal.code.value, (name, code)
+                    found.add((name, code, label))
+    imports, one = "/v1/me/apple-health/imports", "/v1/me/apple-health/imports/{import_id}"
+    upload, piece = (
+        "/v1/health/imports/{import_id}",
+        "/v1/health/imports/{import_id}/pieces/{offset}",
+    )
+    assert found == {
+        (f"POST {imports}", "409", "import_open"),
+        (f"POST {imports}", "413", "too_large"),
+        (f"POST {imports}", "429", "too_many_imports"),
+        (f"POST {imports}", "503", "no_room"),
+        (f"DELETE {one}", "409", "import_ended"),
+        (f"POST {one}/token", "409", "not_uploading"),
+        (f"GET {upload}", "401", "credential_refused"),
+        (f"PUT {piece}", "401", "credential_refused"),
+        (f"PUT {piece}", "409", "wrong_offset"),
+        (f"PUT {piece}", "411", "length_required"),
+        (f"PUT {piece}", "413", "too_large"),
+        (f"PUT {piece}", "503", "no_room"),
+        (f"PUT {piece}", "503", "not_stored"),
+    }
+
+
 def test_every_endpoint_is_documented(spec: dict[str, Any]) -> None:
     assert {name for name, _ in _operations(spec)} == {
         "GET /health/live",
@@ -311,6 +404,13 @@ def test_every_endpoint_is_documented(spec: dict[str, Any]) -> None:
         "POST /v1/me/apple-health/token",
         "DELETE /v1/me/apple-health/token",
         "POST /v1/health/ingest",
+        "POST /v1/me/apple-health/imports",  # P9.3
+        "GET /v1/me/apple-health/imports",
+        "GET /v1/me/apple-health/imports/{import_id}",
+        "DELETE /v1/me/apple-health/imports/{import_id}",
+        "POST /v1/me/apple-health/imports/{import_id}/token",
+        "GET /v1/health/imports/{import_id}",
+        "PUT /v1/health/imports/{import_id}/pieces/{offset}",
         "GET /v1/me/telegram",
         "POST /v1/me/telegram/code",
         "DELETE /v1/me/telegram",
@@ -389,12 +489,15 @@ def _schemes(op: dict[str, Any]) -> set[str]:
 
 def test_v1_routes_declare_their_auth_and_401(spec: dict[str, Any]) -> None:
     """A session token or an API key (ADR 0034); the sign-in routes themselves are public, and the
-    health ingest has a token of its own and takes nothing else (ADR 0049)."""
+    health ingest has a token of its own and takes nothing else (ADR 0049), as do the two routes of
+    an import's upload (P9.3)."""
     for name, op in _operations(spec):
         if " /v1/" not in name or name in PUBLIC_V1:
             continue
         if name == INGEST:
             assert op["security"] == [{INGEST_SCHEME: []}]
+        elif name in UPLOADS:
+            assert op["security"] == [{UPLOAD_SCHEME: []}], name
         else:
             schemes = _schemes(op)
             assert {"HTTPBearer", "APIKeyHeader"} <= schemes or schemes == {"APIKeyHeader"}, name
@@ -405,6 +508,12 @@ def test_the_health_token_s_scheme_is_the_ingest_s_alone(spec: dict[str, Any]) -
     declared = spec["components"]["securitySchemes"][INGEST_SCHEME]
     assert {"type": "http", "scheme": "bearer"}.items() <= declared.items()
     assert [name for name, op in _operations(spec) if INGEST_SCHEME in _schemes(op)] == [INGEST]
+
+
+def test_the_import_token_s_scheme_is_the_upload_s_alone(spec: dict[str, Any]) -> None:
+    declared = spec["components"]["securitySchemes"][UPLOAD_SCHEME]
+    assert {"type": "http", "scheme": "bearer"}.items() <= declared.items()
+    assert {name for name, op in _operations(spec) if UPLOAD_SCHEME in _schemes(op)} == UPLOADS
 
 
 def _export_script() -> ModuleType:

@@ -32,6 +32,15 @@ x-trainsync-env: &trainsync-env
   REGISTRATION_MODE: ${REGISTRATION_MODE:-invite}
   TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
 
+# Apple Health import (P9.3, ADR 0050): the folder the api writes an upload into and the worker
+# reads it from, the volume health-imports that no backup holds; and the bounds of a file.
+x-health-import-env: &health-import-env
+  HEALTH_IMPORT_DIR: /var/lib/trainsync/imports
+  HEALTH_IMPORT_MAX_BYTES: ${HEALTH_IMPORT_MAX_BYTES:-1073741824}
+  HEALTH_IMPORT_TOTAL_BYTES: ${HEALTH_IMPORT_TOTAL_BYTES:-3221225472}
+  HEALTH_IMPORT_MAX_XML_BYTES: ${HEALTH_IMPORT_MAX_XML_BYTES:-4294967296}
+  HEALTH_IMPORT_MAX_RATIO: ${HEALTH_IMPORT_MAX_RATIO:-100}
+
 x-trainsync-image: &trainsync-image
   build: .
   image: trainsync:dev
@@ -96,7 +105,10 @@ services:
   api:
     <<: *trainsync-image
     environment:
-      <<: *trainsync-env
+      <<: [*trainsync-env, *health-import-env]
+      # The one origin whose pages may send an Apple Health export straight here (P9.3, ADR 0011);
+      # the worker links to the same address.
+      DASHBOARD_PUBLIC_URL: ${DASHBOARD_PUBLIC_URL:-http://localhost:3000}
       # Where the OAuth callback may send the browser back to (the web dashboard's sync page).
       OAUTH_RETURN_TO_ALLOWLIST: http://localhost:3000/sync,http://localhost:3000/onboarding,http://localhost:3000/me/connections
       # Plate calculator and double progression (P6.3, ADR 0018).
@@ -112,6 +124,7 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       ASSISTANT_MODEL: ${ASSISTANT_MODEL:-claude-sonnet-5-5}
     ports: ["${API_HOST_PORT:-8000}:8000"]
+    volumes: ["health-imports:/var/lib/trainsync/imports"]  # the uploads (P9.3)
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
@@ -126,7 +139,7 @@ services:
     <<: *trainsync-image
     command: ["arq", "trainsync.entrypoints.worker.settings.WorkerSettings"]
     environment:
-      <<: *trainsync-env
+      <<: [*trainsync-env, *health-import-env]
       HEALTHCHECK_URL: http://127.0.0.1:9100/metrics
       # New-activity notifications (P5.6); without a token the worker uses the NullNotifier.
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
@@ -153,7 +166,9 @@ services:
       # The "explain" button under a proposal in the chat (P9.9, ADR 0048); the key stays with the api.
       PROPOSALS_LLM_ENABLED: ${PROPOSALS_LLM_ENABLED:-false}
     ports: ["${WORKER_METRICS_HOST_PORT:-9100}:9100"]  # worker /metrics (WORKER_METRICS_PORT)
-    volumes: ["./config:/app/config:ro"]  # own coach lines (optional, P6.11)
+    volumes:
+      - ./config:/app/config:ro  # own coach lines (optional, P6.11)
+      - health-imports:/var/lib/trainsync/imports  # the uploads it reads (P9.3)
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
@@ -207,3 +222,4 @@ services:
 volumes:
   pgdata:
   redisdata:
+  health-imports:

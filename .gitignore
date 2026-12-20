@@ -34,3 +34,6 @@ QUESTIONS.md
 
 # The owner's own coach lines (P6.11): local only.
 config/messages.local.yaml
+
+# The uploads of Apple Health exports of a run on the host (P9.3, HEALTH_IMPORT_DIR).
+.health-imports/

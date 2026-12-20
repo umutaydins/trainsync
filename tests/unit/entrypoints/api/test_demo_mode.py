@@ -86,6 +86,19 @@ def test_the_spec_has_writes_and_reads() -> None:
     # P9.5: deciding a proposal is a write; the proposals are reads.
     assert {("POST", "/v1/proposals/1/approve"), ("POST", "/v1/proposals/1/reject")} <= set(WRITES)
     assert {("GET", "/v1/proposals"), ("GET", "/v1/proposals/1")} <= set(READS)
+    # P9.3: opening, cancelling, a new token and a piece of an import are writes; the imports and
+    # the state of an upload are reads.
+    assert {
+        ("POST", "/v1/me/apple-health/imports"),
+        ("DELETE", "/v1/me/apple-health/imports/1"),
+        ("POST", "/v1/me/apple-health/imports/1/token"),
+        ("PUT", "/v1/health/imports/1/pieces/1"),
+    } <= set(WRITES)
+    assert {
+        ("GET", "/v1/me/apple-health/imports"),
+        ("GET", "/v1/me/apple-health/imports/1"),
+        ("GET", "/v1/health/imports/1"),
+    } <= set(READS)
 
 
 async def _client(demo: bool) -> AsyncIterator[httpx.AsyncClient]:

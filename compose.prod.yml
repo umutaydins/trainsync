@@ -62,6 +62,12 @@ x-app-env: &app-env
   ALERT_CIRCUIT_OPEN_MINUTES: ${ALERT_CIRCUIT_OPEN_MINUTES:-30}
   ALERT_BACKUP_MAX_AGE_HOURS: ${ALERT_BACKUP_MAX_AGE_HOURS:-36}
   ALERT_SYNC_STALE_HOURS: ${ALERT_SYNC_STALE_HOURS:-2}
+  # Apple Health import (P9.3, ADR 0050): the bounds of a file. The folder is the api's and the
+  # worker's own (HEALTH_IMPORT_DIR and the volume health-imports below).
+  HEALTH_IMPORT_MAX_BYTES: ${HEALTH_IMPORT_MAX_BYTES:-1073741824}
+  HEALTH_IMPORT_TOTAL_BYTES: ${HEALTH_IMPORT_TOTAL_BYTES:-3221225472}
+  HEALTH_IMPORT_MAX_XML_BYTES: ${HEALTH_IMPORT_MAX_XML_BYTES:-4294967296}
+  HEALTH_IMPORT_MAX_RATIO: ${HEALTH_IMPORT_MAX_RATIO:-100}
 
 x-app: &app
   image: trainsync:${TRAINSYNC_TAG:?set TRAINSYNC_TAG to the git SHA to run}
@@ -120,6 +126,10 @@ services:
       PROPOSALS_LLM_DAILY_LIMIT: ${PROPOSALS_LLM_DAILY_LIMIT:-10}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       ASSISTANT_MODEL: ${ASSISTANT_MODEL:-claude-sonnet-5-5}
+      # The uploads of Apple Health exports (P9.3), which the worker reads.
+      HEALTH_IMPORT_DIR: /var/lib/trainsync/imports
+    volumes:
+      - health-imports:/var/lib/trainsync/imports
     mem_limit: 512m
     depends_on:
       postgres: { condition: service_healthy }
@@ -141,6 +151,8 @@ services:
       BACKUP_DIR: /backups
       # The "explain" button under a proposal in the chat (P9.9, ADR 0048); the key stays with the api.
       PROPOSALS_LLM_ENABLED: ${PROPOSALS_LLM_ENABLED:-false}
+      # The uploads of Apple Health exports that the api wrote (P9.3).
+      HEALTH_IMPORT_DIR: /var/lib/trainsync/imports
     volumes:
       # The backup service's folder, read-only: the worker only lists the file names.
       - type: bind
@@ -149,6 +161,8 @@ services:
         read_only: true
       # The owner's own coach lines (config/messages.local.yaml, git-ignored; optional).
       - ./config:/app/config:ro
+      # The uploads it reads, writes its staging file beside and removes (P9.3).
+      - health-imports:/var/lib/trainsync/imports
     mem_limit: 512m
     depends_on:
       postgres: { condition: service_healthy }
@@ -225,6 +239,9 @@ networks:
 volumes:
   pgdata:
   redisdata:
+  # The files of Apple Health imports while they are uploaded and read (P9.3, ADR 0050): the
+  # backup service never mounts it, so no backup holds them.
+  health-imports:
 
 secrets:
   # The age identity (private key) for the weekly restore check. Optional: the placeholder

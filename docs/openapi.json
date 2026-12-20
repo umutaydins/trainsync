@@ -5377,6 +5377,553 @@
         "title": "HevyWebhookSecretOut",
         "type": "object"
       },
+      "ImportCounts": {
+        "description": "What a read stored and left out; never a name, a value or a date from the file. Each field\nhas a default: a field added later breaks no reader.",
+        "properties": {
+          "left_out": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Records that were not stored, by why",
+            "propertyNames": {
+              "$ref": "#/components/schemas/LeftOutCode"
+            },
+            "title": "Left Out",
+            "type": "object"
+          },
+          "repeats": {
+            "default": 0,
+            "description": "Records of steps and active energy that repeated another one exactly, apart from the device, and were counted once",
+            "title": "Repeats",
+            "type": "integer"
+          },
+          "samples": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SampleCounts"
+            },
+            "description": "Per kind of sample: weight, body fat, lean body mass, height and resting heart rate",
+            "propertyNames": {
+              "$ref": "#/components/schemas/MeasurementKind"
+            },
+            "title": "Samples",
+            "type": "object"
+          },
+          "totals": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TotalCounts"
+            },
+            "description": "Per kind of a day's total: steps and active energy",
+            "propertyNames": {
+              "$ref": "#/components/schemas/TotalKind"
+            },
+            "title": "Totals",
+            "type": "object"
+          }
+        },
+        "title": "ImportCounts",
+        "type": "object"
+      },
+      "ImportFault": {
+        "description": "Why an import failed: the file, or the system (the last two). The texts are in\n`import_schemas.py`.",
+        "enum": [
+          "not_a_zip",
+          "encrypted",
+          "too_many_members",
+          "no_health_file",
+          "several_health_files",
+          "xml_too_large",
+          "ratio",
+          "damaged_zip",
+          "damaged_ios16",
+          "damaged",
+          "no_health_data",
+          "token_too_long",
+          "too_deep",
+          "stopped_too_often",
+          "worker_stopped"
+        ],
+        "title": "ImportFault",
+        "type": "string"
+      },
+      "ImportListOut": {
+        "examples": [
+          {
+            "imports": [
+              {
+                "attempts": 1,
+                "counts": {
+                  "left_out": {
+                    "date_range": 1,
+                    "unit": 2
+                  },
+                  "repeats": 41230,
+                  "samples": {
+                    "body_fat_pct": {
+                      "inserted": 1452,
+                      "known": 12
+                    },
+                    "height_cm": {
+                      "inserted": 3,
+                      "known": 1
+                    },
+                    "lean_mass_kg": {
+                      "inserted": 1452,
+                      "known": 0
+                    },
+                    "resting_hr": {
+                      "inserted": 2810,
+                      "known": 0
+                    },
+                    "weight": {
+                      "inserted": 1460,
+                      "known": 12
+                    }
+                  },
+                  "totals": {
+                    "active_kcal": {
+                      "days": 3020,
+                      "inserted": 2990,
+                      "updated": 4
+                    },
+                    "steps": {
+                      "days": 3650,
+                      "inserted": 3610,
+                      "updated": 6
+                    }
+                  }
+                },
+                "created_at": "2026-12-20T09:00:00Z",
+                "expires_at": "2026-12-21T09:00:00Z",
+                "finished_at": "2026-12-20T09:07:19Z",
+                "id": 12,
+                "read": 104857600,
+                "received": 104857600,
+                "size": 104857600,
+                "started_at": "2026-12-20T09:06:42Z",
+                "state": "done",
+                "uploaded_at": "2026-12-20T09:06:41Z"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "imports": {
+            "description": "Newest first",
+            "items": {
+              "$ref": "#/components/schemas/ImportOut"
+            },
+            "title": "Imports",
+            "type": "array"
+          }
+        },
+        "required": [
+          "imports"
+        ],
+        "title": "ImportListOut",
+        "type": "object"
+      },
+      "ImportOpenIn": {
+        "description": "The file that is to come.",
+        "examples": [
+          {
+            "size": 104857600
+          }
+        ],
+        "properties": {
+          "size": {
+            "description": "The bytes of the file, as the browser's `File.size` gives them",
+            "exclusiveMinimum": 0.0,
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "size"
+        ],
+        "title": "ImportOpenIn",
+        "type": "object"
+      },
+      "ImportOpenedOut": {
+        "description": "Where to send the file, and the credential to send it with. Shown once: only the token's\nSHA-256 is stored.",
+        "examples": [
+          {
+            "authorization": "Bearer EXAMPLE-not-a-real-import-token-00000000000",
+            "expires_at": "2026-12-21T09:00:00Z",
+            "id": 12,
+            "piece_bytes": 8388608,
+            "received": 0,
+            "size": 104857600,
+            "state": "uploading",
+            "upload_url": "https://trainsync.example.ts.net/v1/health/imports/12"
+          }
+        ],
+        "properties": {
+          "authorization": {
+            "description": "The value of the Authorization header for those two routes: `Bearer ` and the token (43 characters). Shown once; `POST /v1/me/apple-health/imports/<id>/token` makes a new one",
+            "title": "Authorization",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "When the upload and its token end: 24 hours after the open",
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "piece_bytes": {
+            "description": "The bytes of one piece at most",
+            "title": "Piece Bytes",
+            "type": "integer"
+          },
+          "received": {
+            "description": "The bytes the server has: 0",
+            "title": "Received",
+            "type": "integer"
+          },
+          "size": {
+            "description": "The bytes of the file, as opened",
+            "title": "Size",
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ImportState",
+            "description": "`uploading`"
+          },
+          "upload_url": {
+            "description": "`<PUBLIC_API_BASE_URL>/v1/health/imports/<id>`: `GET` it for how much has arrived, and send each piece to `PUT <upload_url>/pieces/<offset>`",
+            "title": "Upload Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "size",
+          "received",
+          "piece_bytes",
+          "upload_url",
+          "authorization",
+          "expires_at"
+        ],
+        "title": "ImportOpenedOut",
+        "type": "object"
+      },
+      "ImportOut": {
+        "description": "One import: where it stands, and what it stored.",
+        "examples": [
+          {
+            "attempts": 1,
+            "counts": {
+              "left_out": {
+                "date_range": 1,
+                "unit": 2
+              },
+              "repeats": 41230,
+              "samples": {
+                "body_fat_pct": {
+                  "inserted": 1452,
+                  "known": 12
+                },
+                "height_cm": {
+                  "inserted": 3,
+                  "known": 1
+                },
+                "lean_mass_kg": {
+                  "inserted": 1452,
+                  "known": 0
+                },
+                "resting_hr": {
+                  "inserted": 2810,
+                  "known": 0
+                },
+                "weight": {
+                  "inserted": 1460,
+                  "known": 12
+                }
+              },
+              "totals": {
+                "active_kcal": {
+                  "days": 3020,
+                  "inserted": 2990,
+                  "updated": 4
+                },
+                "steps": {
+                  "days": 3650,
+                  "inserted": 3610,
+                  "updated": 6
+                }
+              }
+            },
+            "created_at": "2026-12-20T09:00:00Z",
+            "expires_at": "2026-12-21T09:00:00Z",
+            "finished_at": "2026-12-20T09:07:19Z",
+            "id": 12,
+            "read": 104857600,
+            "received": 104857600,
+            "size": 104857600,
+            "started_at": "2026-12-20T09:06:42Z",
+            "state": "done",
+            "uploaded_at": "2026-12-20T09:06:41Z"
+          },
+          {
+            "attempts": 1,
+            "counts": {
+              "left_out": {},
+              "repeats": 0,
+              "samples": {
+                "weight": {
+                  "inserted": 410,
+                  "known": 0
+                }
+              },
+              "totals": {}
+            },
+            "created_at": "2026-12-20T09:00:00Z",
+            "error": "damaged_ios16",
+            "error_text": "This export cannot be read to its end: iOS 16.0 and 16.1 write a damaged file. Update iOS and export again. The samples read before the fault are stored; the totals of days are not.",
+            "expires_at": "2026-12-21T09:00:00Z",
+            "finished_at": "2026-12-20T09:07:19Z",
+            "id": 11,
+            "read": 31457280,
+            "received": 104857600,
+            "size": 104857600,
+            "started_at": "2026-12-20T09:06:42Z",
+            "state": "failed",
+            "uploaded_at": "2026-12-20T09:06:41Z"
+          }
+        ],
+        "properties": {
+          "attempts": {
+            "description": "How often the server took up the read: again when one stopped before its end, at most three times; the next time fails the import (`stopped_too_often`)",
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/ImportCounts"
+          },
+          "created_at": {
+            "description": "When the import was opened",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportFault"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it failed; null unless `state` is `failed`"
+          },
+          "error_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What `error` means, in English",
+            "title": "Error Text"
+          },
+          "expires_at": {
+            "description": "The end of the upload: 24 hours after the open, unless its last piece came before",
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the import ended",
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "read": {
+            "description": "The bytes of the file the read has gone through",
+            "title": "Read",
+            "type": "integer"
+          },
+          "received": {
+            "description": "The bytes the server has received, from the start",
+            "title": "Received",
+            "type": "integer"
+          },
+          "size": {
+            "description": "The bytes of the file, as opened",
+            "title": "Size",
+            "type": "integer"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the last read started",
+            "title": "Started At"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ImportState"
+          },
+          "uploaded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the last piece came",
+            "title": "Uploaded At"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "size",
+          "received",
+          "read",
+          "attempts",
+          "created_at",
+          "expires_at"
+        ],
+        "title": "ImportOut",
+        "type": "object"
+      },
+      "ImportRefusalOut": {
+        "description": "Why a route of an import refused: a fixed code, its text in English, and what the code\nneeds beside it.",
+        "examples": [
+          {
+            "code": "wrong_offset",
+            "detail": "This piece does not start where the upload stands. Send the piece that starts at byte 25165824.",
+            "received": 25165824
+          }
+        ],
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/RefusalCode"
+          },
+          "detail": {
+            "description": "What is wrong and what to do, in English",
+            "title": "Detail",
+            "type": "string"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`import_open`: the import that has not ended",
+            "title": "Id"
+          },
+          "received": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`wrong_offset`: the byte the next piece starts at",
+            "title": "Received"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`import_ended`: how it ended"
+          }
+        },
+        "required": [
+          "code",
+          "detail"
+        ],
+        "title": "ImportRefusalOut",
+        "type": "object"
+      },
+      "ImportState": {
+        "description": "Where an import stands (P9.3). The first three have not ended: the import's file and token\nexist while it is in one of them.",
+        "enum": [
+          "uploading",
+          "queued",
+          "reading",
+          "done",
+          "failed",
+          "cancelled",
+          "expired"
+        ],
+        "title": "ImportState",
+        "type": "string"
+      },
+      "ImportTokenOut": {
+        "description": "A new token for the same upload. Shown once; the token before it no longer works.",
+        "examples": [
+          {
+            "authorization": "Bearer EXAMPLE-not-a-real-import-token-00000000000",
+            "expires_at": "2026-12-21T09:00:00Z",
+            "received": 25165824
+          }
+        ],
+        "properties": {
+          "authorization": {
+            "description": "The value of the Authorization header: `Bearer ` and the token",
+            "title": "Authorization",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "When the upload and its token end: as before, it does not move",
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "received": {
+            "description": "The bytes the server has: send the piece from there",
+            "title": "Received",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "authorization",
+          "expires_at",
+          "received"
+        ],
+        "title": "ImportTokenOut",
+        "type": "object"
+      },
       "IngestOut": {
         "description": "What came of each line. The five counts add up to the lines that are not blank.",
         "examples": [
@@ -5918,6 +6465,22 @@
         ],
         "title": "LeftOutChange",
         "type": "object"
+      },
+      "LeftOutCode": {
+        "description": "Why a record of the file was not stored. A record of a type that is not read counts\nnowhere, and neither does a copy inside a correlation.",
+        "enum": [
+          "no_value",
+          "value_form",
+          "unit",
+          "value_range",
+          "date_form",
+          "date_range",
+          "total_range",
+          "too_many_sources",
+          "too_many_samples"
+        ],
+        "title": "LeftOutCode",
+        "type": "string"
       },
       "LinkCode": {
         "examples": [
@@ -10189,6 +10752,22 @@
         "title": "RecordOut",
         "type": "object"
       },
+      "RefusalCode": {
+        "enum": [
+          "too_large",
+          "import_open",
+          "too_many_imports",
+          "no_room",
+          "credential_refused",
+          "length_required",
+          "wrong_offset",
+          "not_stored",
+          "import_ended",
+          "not_uploading"
+        ],
+        "title": "RefusalCode",
+        "type": "string"
+      },
       "RegisterIn": {
         "examples": [
           {
@@ -10617,6 +11196,24 @@
           "finished_at"
         ],
         "title": "RunOut",
+        "type": "object"
+      },
+      "SampleCounts": {
+        "properties": {
+          "inserted": {
+            "default": 0,
+            "description": "Samples trainsync did not have",
+            "title": "Inserted",
+            "type": "integer"
+          },
+          "known": {
+            "default": 0,
+            "description": "Samples trainsync had already",
+            "title": "Known",
+            "type": "integer"
+          }
+        },
+        "title": "SampleCounts",
         "type": "object"
       },
       "SeriesOut": {
@@ -12840,6 +13437,30 @@
         "title": "TemplateSwitchReason",
         "type": "object"
       },
+      "TotalCounts": {
+        "properties": {
+          "days": {
+            "default": 0,
+            "description": "Days the file gave a total for",
+            "title": "Days",
+            "type": "integer"
+          },
+          "inserted": {
+            "default": 0,
+            "description": "Days trainsync had no total of this kind from an export for",
+            "title": "Inserted",
+            "type": "integer"
+          },
+          "updated": {
+            "default": 0,
+            "description": "Days whose total from an earlier export the file's was above",
+            "title": "Updated",
+            "type": "integer"
+          }
+        },
+        "title": "TotalCounts",
+        "type": "object"
+      },
       "TotalKind": {
         "description": "What has one value per day instead of samples (ADR 0049).",
         "enum": [
@@ -13043,6 +13664,59 @@
           "trend_kg"
         ],
         "title": "TrendPointOut",
+        "type": "object"
+      },
+      "UploadStateOut": {
+        "description": "How far the upload has come.",
+        "examples": [
+          {
+            "expires_at": "2026-12-21T09:00:00Z",
+            "id": 12,
+            "piece_bytes": 8388608,
+            "received": 25165824,
+            "size": 104857600,
+            "state": "uploading"
+          }
+        ],
+        "properties": {
+          "expires_at": {
+            "description": "When the upload and its token end",
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "piece_bytes": {
+            "description": "The bytes of one piece at most",
+            "title": "Piece Bytes",
+            "type": "integer"
+          },
+          "received": {
+            "description": "The bytes the server has, from the start: the next piece starts here",
+            "title": "Received",
+            "type": "integer"
+          },
+          "size": {
+            "description": "The bytes of the file, as opened",
+            "title": "Size",
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ImportState"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "size",
+          "received",
+          "piece_bytes",
+          "expires_at"
+        ],
+        "title": "UploadStateOut",
         "type": "object"
       },
       "UserRole": {
@@ -13991,6 +14665,11 @@
       },
       "HTTPBearer": {
         "description": "A session token from `POST /v1/auth/login`.",
+        "scheme": "bearer",
+        "type": "http"
+      },
+      "HealthImportToken": {
+        "description": "The token of `POST /v1/me/apple-health/imports` or of its `/token`, which opens `GET /v1/health/imports/{import_id}` and `PUT /v1/health/imports/{import_id}/pieces/{offset}` of its import alone.",
         "scheme": "bearer",
         "type": "http"
       },
@@ -16475,6 +17154,272 @@
         ]
       }
     },
+    "/v1/health/imports/{import_id}": {
+      "get": {
+        "description": "How many bytes of the file the server has (`received`), so that the sender goes on from there after a break. Takes the import's own token in `Authorization: Bearer …` and no other credential.",
+        "operationId": "upload_state_v1_health_imports__import_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "examples": [
+                12
+              ],
+              "title": "Import Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadStateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "credential_refused": {
+                    "value": {
+                      "code": "credential_refused",
+                      "detail": "This is not a valid token for this upload: none was sent, it is wrong or was replaced by a new one, it ran out 24 hours after the import was opened, or the import has ended. Ask for a new token, or open a new import."
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportRefusalOut"
+                }
+              }
+            },
+            "description": "Not the token of this import: none, malformed, unknown, replaced, of another import, run out, of an import that has ended or of an account that is deleted; or a session token, an API key or a health token. The same answer for each, before the body is read",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "`Bearer`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HealthImportToken": []
+          }
+        ],
+        "summary": "How much of my upload has arrived",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/v1/health/imports/{import_id}/pieces/{offset}": {
+      "put": {
+        "description": "Takes the next bytes of the file as the body, at most 8,388,608, and stores them at `offset`. Takes the import's own token in `Authorization: Bearer …` and no other credential, and any `Content-Type`.\n\nIn this order, the first that holds answers:\n\n1. `401` for a token that is not this import's, before the body is read.\n2. `411` without a `Content-Length`.\n3. `200` with nothing stored for a piece that lies wholly before `received`: a piece sent again changes nothing.\n4. `409` for a piece that does not start at `received`: send the one that does.\n5. `413` for a piece of more than 8,388,608 bytes, or one that ends after the size the import was opened with.\n6. `503` when the disk would keep less than 256 MiB free, or the piece could not be stored; nothing of it counts, and it is sent again.\n7. `200`: stored, with the new `received`. The last piece makes the import `queued`, and the file is read.\n\nA piece of 0 bytes at `received` changes nothing. After a break, `GET` the upload's address and go on from `received`.",
+        "operationId": "put_piece_v1_health_imports__import_id__pieces__offset__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "examples": [
+                12
+              ],
+              "title": "Import Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "offset",
+            "required": true,
+            "schema": {
+              "examples": [
+                25165824
+              ],
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "example": "(the next bytes of the file)",
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadStateOut"
+                }
+              }
+            },
+            "description": "Stored, or sent before and changed nothing"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "credential_refused": {
+                    "value": {
+                      "code": "credential_refused",
+                      "detail": "This is not a valid token for this upload: none was sent, it is wrong or was replaced by a new one, it ran out 24 hours after the import was opened, or the import has ended. Ask for a new token, or open a new import."
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportRefusalOut"
+                }
+              }
+            },
+            "description": "Not the token of this import: none, malformed, unknown, replaced, of another import, run out, of an import that has ended or of an account that is deleted; or a session token, an API key or a health token. The same answer for each, before the body is read",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "`Bearer`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "wrong_offset": {
+                    "value": {
+                      "code": "wrong_offset",
+                      "detail": "This piece does not start where the upload stands. Send the piece that starts at byte 25165824.",
+                      "received": 25165824
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportRefusalOut"
+                }
+              }
+            },
+            "description": "The piece does not start where the upload stands: `received` says where it does"
+          },
+          "411": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "length_required": {
+                    "value": {
+                      "code": "length_required",
+                      "detail": "Send each piece with a Content-Length header that holds its number of bytes."
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportRefusalOut"
+                }
+              }
+            },
+            "description": "No `Content-Length`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "too_large": {
+                    "value": {
+                      "code": "too_large",
+                      "detail": "A piece holds at most 8,388,608 bytes and ends at the size the import was opened with."
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportRefusalOut"
+                }
+              }
+            },
+            "description": "More than 8,388,608 bytes, or past the size the import was opened with"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "no_room": {
+                    "value": {
+                      "code": "no_room",
+                      "detail": "The server has no room for this file just now. Try again in an hour."
+                    }
+                  },
+                  "not_stored": {
+                    "value": {
+                      "code": "not_stored",
+                      "detail": "trainsync could not store this piece just now. Send it again."
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportRefusalOut"
+                }
+              }
+            },
+            "description": "`no_room`: the disk would keep less than 256 MiB free, or is full; `not_stored`: the piece could not be written or counted for another reason. Nothing of it counts",
+            "headers": {
+              "Retry-After": {
+                "description": "With `no_room` alone: `3600`, an hour",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HealthImportToken": []
+          }
+        ],
+        "summary": "Send a piece of my upload",
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/v1/health/ingest": {
       "post": {
         "description": "Your iOS Shortcut sends the last days of your Health samples here, with the token of `POST /v1/me/apple-health/token` as `Authorization: Bearer …`. No session token and no API key opens this route, and the token opens no other.\n\n`samples` holds one line of text per sample, `kind | value | unit | start date | source`; blank lines are skipped, and the source may be missing.\n\n- **Kind**, in upper or lower case: `weight` or `body mass`, `body fat percentage`, `lean body mass`, `height`, `resting heart rate`, and with one value per day `steps` and `active energy` or `active calories`.\n- **Value**: a plain number with a point or a comma. One that can be read as thousands and as decimals is refused. A body fat up to 1 is read as a share: 0.221 is 22.1 %.\n- **Unit**: kg, lb or st; cm, m, in or ft; kcal or kJ. It is not read for a body fat, a heart rate and steps, which have one unit each.\n- **Start date**: year, month and day with hyphens, then the time and its offset, in ISO 8601: `2026-10-18T07:42:10+03:00`. A day's total takes the day alone too: `2026-10-18`. No other form of a date is read.\n\nA line that cannot be used is left out and the others are stored; `problems` has each kind of problem with its first line. A day's total of 0 is left out without one. A sample that trainsync has is not stored again. Of two totals of one kind and day the higher stays if they came in separate requests; different ones in a single request are all refused. So the same lines can be sent any number of times. No answer repeats what a line held.",
@@ -16846,6 +17791,469 @@
           }
         ],
         "summary": "My Apple Health connection",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/v1/me/apple-health/imports": {
+      "get": {
+        "description": "Your imports, newest first. An import's row is kept for 30 days after it ended, then deleted; its file was deleted when it ended.",
+        "operationId": "list_imports_v1_me_apple_health_imports_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "My imports of Apple Health exports",
+        "tags": [
+          "me"
+        ]
+      },
+      "post": {
+        "description": "Opens an import of the file that the Health app's Export All Health Data makes, of `size` bytes, and answers, once, where to send the file and the value of the `Authorization` header to send it with. The browser sends the file in pieces of at most `piece_bytes` (8,388,608) to `PUT <upload_url>/pieces/<offset>`, each at the byte where the upload stands, which `GET <upload_url>` answers. Those two routes take that token and nothing else, and the token opens no other route; it ends when the import ends, and 24 hours after the open at the latest. Only its SHA-256 is stored.\n\nWith the last piece the file is read on the server: weight, body fat percentage, lean body mass, height and resting heart rate as samples, steps and active energy as one total a day. The file is deleted when the import ends, however it ends.\n\nYou have at most one import that has not ended, and open at most 3 in 24 hours. The files of every user's imports that have not ended share a bound (`HEALTH_IMPORT_TOTAL_BYTES`), and the disk must keep 256 MiB free beside them.",
+        "operationId": "open_import_v1_me_apple_health_imports_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportOpenIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportOpenedOut"
+                }
+              }
+            },
+            "description": "The import, shown once with its token",
+            "headers": {
+              "Cache-Control": {
+                "description": "`no-store`: the answer holds a secret",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "import_open": {
+                    "value": {
+                      "code": "import_open",
+                      "detail": "You have an import that has not ended. Go on with its upload, or wait until it has been read, or cancel it first.",
+                      "id": 11
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportRefusalOut"
+                }
+              }
+            },
+            "description": "You have an import that has not ended: `id` is that one"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "too_large": {
+                    "value": {
+                      "code": "too_large",
+                      "detail": "trainsync takes an export of up to 1 GB (1,073,741,824 bytes). This file is larger."
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportRefusalOut"
+                }
+              }
+            },
+            "description": "The file is larger than `HEALTH_IMPORT_MAX_BYTES`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "too_many_imports": {
+                    "value": {
+                      "code": "too_many_imports",
+                      "detail": "At most three imports can be started in 24 hours. Try again later."
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportRefusalOut"
+                }
+              }
+            },
+            "description": "You opened 3 imports in the last 24 hours",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the oldest of those is 24 hours old",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "no_room": {
+                    "value": {
+                      "code": "no_room",
+                      "detail": "The server has no room for this file just now. Try again in an hour."
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportRefusalOut"
+                }
+              }
+            },
+            "description": "The files of the imports that have not ended would pass `HEALTH_IMPORT_TOTAL_BYTES`, or the disk would keep less than 256 MiB free",
+            "headers": {
+              "Retry-After": {
+                "description": "`3600`: an hour",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Open an import of an Apple Health export",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/v1/me/apple-health/imports/{import_id}": {
+      "delete": {
+        "description": "Cancels an import that has not ended: its token stops at once, a read in progress stops, and its file is deleted. Samples and totals stored before stay.",
+        "operationId": "cancel_import_v1_me_apple_health_imports__import_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "examples": [
+                12
+              ],
+              "title": "Import Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Cancelled"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "import not found"
+                }
+              }
+            },
+            "description": "No import of yours has this id"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "import_ended": {
+                    "value": {
+                      "code": "import_ended",
+                      "detail": "This import has ended; there is nothing to cancel.",
+                      "state": "done"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportRefusalOut"
+                }
+              }
+            },
+            "description": "The import has ended: `state` says how"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Cancel an import",
+        "tags": [
+          "me"
+        ]
+      },
+      "get": {
+        "description": "Where the import stands: how much of the file has arrived and has been read, and what the read stored and left out, by fixed codes; never a name, a value or a date from the file. `error` says why a failed import failed, `error_text` what that means.",
+        "operationId": "get_import_v1_me_apple_health_imports__import_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "examples": [
+                12
+              ],
+              "title": "Import Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "import not found"
+                }
+              }
+            },
+            "description": "No import of yours has this id"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "One of my imports",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/v1/me/apple-health/imports/{import_id}/token": {
+      "post": {
+        "description": "For a page that was closed or reloaded during an upload: a new token for the same upload, shown once, with the bytes the server has. The token before it stops at once. The end of the upload does not move: 24 hours after the open. The new token opens `/v1/health/imports/<id>` and its pieces, as the first one did.",
+        "operationId": "new_upload_token_v1_me_apple_health_imports__import_id__token_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "examples": [
+                12
+              ],
+              "title": "Import Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportTokenOut"
+                }
+              }
+            },
+            "description": "The new token, shown once",
+            "headers": {
+              "Cache-Control": {
+                "description": "`no-store`: the answer holds a secret",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "import not found"
+                }
+              }
+            },
+            "description": "No import of yours has this id"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_uploading": {
+                    "value": {
+                      "code": "not_uploading",
+                      "detail": "This import takes no more pieces, so it needs no new token."
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportRefusalOut"
+                }
+              }
+            },
+            "description": "The upload has ended: the whole file is there, or the import has ended"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Give an upload a new token",
         "tags": [
           "me"
         ]
