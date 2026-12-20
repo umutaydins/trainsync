@@ -1,4 +1,5 @@
-"""P9.2, ADR 0049: what a Shortcut calls a kind, and its value in the unit that trainsync stores."""
+"""P9.2, ADR 0049: what a Shortcut calls a kind, and its value in the unit that trainsync stores.
+P9.3, ADR 0050: what the export file calls a kind, and its units as the file writes them."""
 
 # The Turkish words are meant.
 # ruff: noqa: RUF001
@@ -8,6 +9,9 @@ from decimal import Decimal
 import pytest
 
 from trainsync.modules.apple_health.kinds import (
+    EXPORT_TYPES,
+    EXPORT_UNITS,
+    KCAL_PER_KJ,
     KIND_NAMES,
     UNITS,
     Kind,
@@ -126,3 +130,31 @@ def test_a_kind_s_limit_is_the_one_its_table_has() -> None:
         STEPS: 1_000_000,
         ACTIVE_KCAL: 20_000,
     }
+
+
+def test_the_export_s_seven_types_are_the_seven_kinds() -> None:
+    assert EXPORT_TYPES == {
+        "HKQuantityTypeIdentifierBodyMass": WEIGHT,
+        "HKQuantityTypeIdentifierBodyFatPercentage": BODY_FAT,
+        "HKQuantityTypeIdentifierLeanBodyMass": LEAN_MASS,
+        "HKQuantityTypeIdentifierHeight": HEIGHT,
+        "HKQuantityTypeIdentifierRestingHeartRate": RESTING_HR,
+        "HKQuantityTypeIdentifierStepCount": STEPS,
+        "HKQuantityTypeIdentifierActiveEnergyBurned": ACTIVE_KCAL,
+    }
+    assert set(EXPORT_TYPES.values()) == set(NAMES.values())
+
+
+def test_the_export_s_units_keep_their_case_and_their_factors() -> None:
+    """`Cal` is 1 kcal and `cal` is none of them; a body fat is a share, times 100."""
+    mass = {"kg": Decimal(1), "lb": Decimal("0.45359237"), "st": Decimal("6.35029318")}
+    assert {kind: dict(units) for kind, units in EXPORT_UNITS.items()} == {
+        WEIGHT: mass,
+        BODY_FAT: {"%": Decimal(100)},
+        LEAN_MASS: mass,
+        HEIGHT: {"cm": 1, "m": 100, "in": Decimal("2.54"), "ft": Decimal("30.48")},
+        RESTING_HR: {"count/min": 1},
+        STEPS: {"count": 1},
+        ACTIVE_KCAL: {"Cal": 1, "kcal": 1, "kJ": KCAL_PER_KJ},
+    }
+    assert "cal" not in EXPORT_UNITS[ACTIVE_KCAL]

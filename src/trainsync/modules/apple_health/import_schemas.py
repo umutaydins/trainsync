@@ -131,8 +131,11 @@ FAULT_TEXTS: dict[ImportFault, str] = {
     ImportFault.RATIO: (
         "This zip unpacks to far more than an export of the Health app, so it is not read."
     ),
+    # Also a zip packed in a way the Health app does not pack (bzip2, LZMA), or one whose members
+    # overlap: no zip the app made.
     ImportFault.DAMAGED_ZIP: (
-        "The file did not arrive whole, or the zip is damaged. Send it again."
+        "The file did not arrive whole, or the zip is damaged or not packed as the Health app "
+        "packs it. Send the file the Health app made, as it is."
     ),
     ImportFault.DAMAGED_IOS16: (
         "This export cannot be read to its end: iOS 16.0 and 16.1 write a damaged file. Update "

@@ -1,9 +1,10 @@
 """What Apple Health calls a kind and the units it has, to the kind and unit trainsync stores
-(P9.2, ADR 0049). The one place for it: the Shortcut's lines are read by it, and the export file
-(P9.3, not built yet) is to be.
+(P9.2, ADR 0049). The one place for it: the Shortcut's lines are read by `KIND_NAMES` and `UNITS`,
+the export file of the Health app (P9.3, ADR 0050) by `EXPORT_TYPES` and `EXPORT_UNITS`.
 
-The units are openGym's list, the only evidence there is
-(`docs/research/ios-shortcuts-health-samples.md`, point 2).
+The Shortcut's units are openGym's list, the only evidence there is
+(`docs/research/ios-shortcuts-health-samples.md`, point 2). The export's are those of
+`docs/research/apple-health-export-file.md`, point 2 and Implication 5.
 """
 
 from collections.abc import Mapping
@@ -49,6 +50,32 @@ UNITS: dict[Kind, Mapping[str, Decimal]] = {
         "ft": Decimal("30.48"),
     },
     TotalKind.ACTIVE_KCAL: {"kcal": ONE, "kj": KCAL_PER_KJ},
+}
+
+
+# The type of a `Record` of the export file, to its kind: the seven that are read. A record of
+# another type counts nowhere.
+EXPORT_TYPES: dict[str, Kind] = {
+    "HKQuantityTypeIdentifierBodyMass": MeasurementKind.WEIGHT,
+    "HKQuantityTypeIdentifierBodyFatPercentage": MeasurementKind.BODY_FAT_PCT,
+    "HKQuantityTypeIdentifierLeanBodyMass": MeasurementKind.LEAN_MASS_KG,
+    "HKQuantityTypeIdentifierHeight": MeasurementKind.HEIGHT_CM,
+    "HKQuantityTypeIdentifierRestingHeartRate": MeasurementKind.RESTING_HR,
+    "HKQuantityTypeIdentifierStepCount": TotalKind.STEPS,
+    "HKQuantityTypeIdentifierActiveEnergyBurned": TotalKind.ACTIVE_KCAL,
+}
+# Per kind, the units as the export file writes them, case kept, to how much of the stored unit
+# one of each is. `Cal` is the large calorie, 1 kcal; `cal` is not here and is never taken for it.
+# A body fat is always a share of the body (0.221 for 22.1 %). Any other unit is left out, never
+# guessed.
+EXPORT_UNITS: dict[Kind, Mapping[str, Decimal]] = {
+    MeasurementKind.WEIGHT: MASSES,
+    MeasurementKind.BODY_FAT_PCT: {"%": HUNDRED},
+    MeasurementKind.LEAN_MASS_KG: MASSES,
+    MeasurementKind.HEIGHT_CM: UNITS[MeasurementKind.HEIGHT_CM],
+    MeasurementKind.RESTING_HR: {"count/min": ONE},
+    TotalKind.STEPS: {"count": ONE},
+    TotalKind.ACTIVE_KCAL: {"Cal": ONE, "kcal": ONE, "kJ": KCAL_PER_KJ},
 }
 
 
