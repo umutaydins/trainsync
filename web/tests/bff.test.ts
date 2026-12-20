@@ -52,6 +52,8 @@ describe("BFF /api/ts/[...path]", () => {
     "v1/goals/10000000123/progress",
     "v1/proposals",
     "v1/me/apple-health",
+    "v1/me/apple-health/imports",
+    "v1/me/apple-health/imports/12",
   ])("allows %s", async (path) => {
     fetchMock.mockResolvedValue(jsonResponse({}));
     expect((await call(path)).status).toBe(200);
@@ -69,6 +71,9 @@ describe("BFF /api/ts/[...path]", () => {
     "v1/stats",
     "v1/proposals/7",
     "v1/health/ingest",
+    // The upload of an import goes from the browser straight to the API (P9.20, Fixed 1).
+    "v1/health/imports/12",
+    "v1/health/imports/12/pieces/0",
   ])("rejects %s without calling the API", async (path) => {
     const response = await call(path);
     expect(response.status).toBe(404);

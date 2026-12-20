@@ -67,6 +67,13 @@ export const RULES: readonly { pattern: RegExp; methods: readonly Method[] }[] =
   // removed. The token is in the answer of the POST alone; the ingest itself is never forwarded.
   { pattern: /^\/v1\/me\/apple-health$/, methods: READ },
   { pattern: /^\/v1\/me\/apple-health\/token$/, methods: ["POST", "DELETE"] },
+  // The import of a Health export (P9.20, ADR 0050): the list and the open, one import's read and
+  // its cancel, a new token for its upload. The pieces and the upload's own state go from the
+  // browser straight to the API under the import's own token (`/v1/health/imports/…`), which no
+  // rule here matches (ADR 0011, "Update (P9.3, Apple Health import)").
+  { pattern: /^\/v1\/me\/apple-health\/imports$/, methods: ["GET", "POST"] },
+  { pattern: /^\/v1\/me\/apple-health\/imports\/\d{1,20}$/, methods: READ_DELETE },
+  { pattern: /^\/v1\/me\/apple-health\/imports\/\d{1,20}\/token$/, methods: POST_ONLY },
   { pattern: /^\/v1\/me\/export$/, methods: READ },
   { pattern: /^\/v1\/me\/coach-preview$/, methods: READ },
   // Owner only; the API answers 403 to everyone else.

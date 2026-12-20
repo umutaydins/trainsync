@@ -723,6 +723,131 @@ describe("BFF allowlist: proposals and Apple Health (P9.21)", () => {
   });
 });
 
+describe("BFF allowlist: the import of a Health export (P9.20)", () => {
+  beforeEach(() => {
+    stubServerEnv();
+    fetchMock.mockReset();
+    fetchMock.mockImplementation(async () => jsonResponse({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  const LIST = "v1/me/apple-health/imports";
+  const ONE = "v1/me/apple-health/imports/12";
+  const TOKEN_PATH = "v1/me/apple-health/imports/12/token";
+  const EVERY: readonly HandlerMethod[] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+  // The two routes of the import's own token: the browser sends to them itself, never through here.
+  const UPLOAD_ROUTES = ["v1/health/imports/12", "v1/health/imports/12/pieces/0", "v1/health/imports/12/pieces/8388608"];
+
+  // [method, path, expected status]: 200 forwarded, 404 unknown path, 405 known path, wrong method.
+  const TABLE: [HandlerMethod, string, number][] = [
+    ["GET", LIST, 200],
+    ["POST", LIST, 200],
+    ["GET", ONE, 200],
+    ["DELETE", ONE, 200],
+    ["POST", TOKEN_PATH, 200],
+    // Only what the page uses.
+    ["PUT", LIST, 405],
+    ["PATCH", LIST, 405],
+    ["DELETE", LIST, 405],
+    ["POST", ONE, 405],
+    ["PUT", ONE, 405],
+    ["PATCH", ONE, 405],
+    ["GET", TOKEN_PATH, 405],
+    ["PUT", TOKEN_PATH, 405],
+    ["PATCH", TOKEN_PATH, 405],
+    ["DELETE", TOKEN_PATH, 405],
+    ...UPLOAD_ROUTES.flatMap((path) => EVERY.map((method): [HandlerMethod, string, number] => [method, path, 404])),
+    ...EVERY.flatMap((method): [HandlerMethod, string, number][] => [
+      [method, "v1/me/apple-health/imports/abc", 404],
+      [method, "v1/me/apple-health/imports/12/tokenx", 404],
+      [method, "v1/me/apple-health/imports/12/token/x", 404],
+      [method, "v1/me/apple-health/imports/12/pieces/0", 404],
+      [method, `v1/me/apple-health/imports/${"1".repeat(21)}`, 404],
+      [method, `v1/me/apple-health/imports/${"1".repeat(21)}/token`, 404],
+    ]),
+  ];
+  const ALLOW: Record<string, string> = { [LIST]: "GET, POST", [ONE]: "GET, DELETE", [TOKEN_PATH]: "POST" };
+
+  it.each(TABLE)("%s %s → %i", async (method, path, status) => {
+    const body = method === "POST" || method === "PUT" || method === "PATCH" ? "{}" : undefined;
+    const response = await call(method, path, { body });
+    expect(response.status).toBe(status);
+    expect(fetchMock).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+    if (status === 200) {
+      const [url, init] = fetchMock.mock.calls[0] ?? [];
+      expect(String(url)).toBe(`http://api.test:8000/${path}`);
+      expect(init?.method).toBe(method);
+    }
+    if (status === 405) expect(response.headers.get("allow")).toBe(ALLOW[path]);
+  });
+
+  it("allows exactly the listed methods on each path of an import, and none on its upload", () => {
+    expect(allowedMethods(`/${LIST}`)).toEqual(["GET", "POST"]);
+    expect(allowedMethods(`/${ONE}`)).toEqual(["GET", "DELETE"]);
+    expect(allowedMethods(`/${TOKEN_PATH}`)).toEqual(["POST"]);
+    for (const path of UPLOAD_ROUTES) expect(allowedMethods(`/${path}`), path).toBeNull();
+    expect(allowedMethods("/v1/health/imports")).toBeNull();
+  });
+
+  it("needs the CSRF token for the open, the cancel and a new token", async () => {
+    for (const [method, path] of [
+      ["POST", LIST],
+      ["DELETE", ONE],
+      ["POST", TOKEN_PATH],
+    ] as const) {
+      const response = await call(method, path, { body: "{}", headerToken: null });
+      expect(response.status, `${method} ${path}`).toBe(403);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("forwards the open's size and answers the open and a new token with no-store, logging nothing of either", async () => {
+    // Made-up values in the form of the API's (`Bearer ` and 43 characters); nobody's real token.
+    const opened = {
+      id: 12,
+      state: "uploading",
+      size: 104_857_600,
+      received: 0,
+      piece_bytes: 8_388_608,
+      upload_url: "http://localhost:8000/v1/health/imports/12",
+      authorization: "Bearer test-import-value-not-real-open-00000000000",
+      expires_at: "2026-12-21T09:00:00Z",
+    };
+    const renewed = {
+      authorization: "Bearer test-import-value-not-real-renew-0000000000",
+      expires_at: "2026-12-21T09:00:00Z",
+      received: 8_388_608,
+    };
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map((name) =>
+      vi.spyOn(console, name).mockImplementation(() => undefined),
+    );
+    try {
+      fetchMock.mockResolvedValueOnce(jsonResponse(opened, 201));
+      const open = await call("POST", LIST, { body: JSON.stringify({ size: 104_857_600 }) });
+      expect(open.status).toBe(201);
+      expect(fetchMock.mock.calls[0]?.[1]?.body).toBe('{"size":104857600}');
+      expect(await open.json()).toEqual(opened);
+      expect(open.headers.get("cache-control")).toBe("no-store");
+
+      fetchMock.mockResolvedValueOnce(jsonResponse(renewed, 201));
+      // `mutate` sends a POST without a body with its JSON content type.
+      const token = await call("POST", TOKEN_PATH, { headers: { "content-type": "application/json" } });
+      expect(token.status).toBe(201);
+      expect(fetchMock.mock.calls[1]?.[1]?.body).toBeNull();
+      expect(await token.json()).toEqual(renewed);
+      expect(token.headers.get("cache-control")).toBe("no-store");
+
+      for (const spy of spies) {
+        const logged = JSON.stringify(spy.mock.calls);
+        expect(logged).not.toContain(opened.authorization.slice("Bearer ".length));
+        expect(logged).not.toContain(renewed.authorization.slice("Bearer ".length));
+      }
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+});
+
 describe("BFF: the longer timeout of the language model's two paths (P9.21, Fixed 6)", () => {
   let timeout: MockInstance<typeof AbortSignal.timeout>;
 
