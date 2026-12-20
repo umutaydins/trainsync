@@ -47,3 +47,10 @@ export const OPEN_STATES: readonly ImportState[] = ["uploading", "queued", "read
  * document, and the guide's steps rendered here would copy it.
  */
 export const GUIDE_URL = "https://github.com/umutaydins/trainsync/blob/main/docs/apple-health-shortcut.md";
+
+/**
+ * The guide's section on making the export on the iPhone (P9.20, plan section 6): the page carries no
+ * more of the steps than the guide does. Its anchor is held to the guide's heading by a test.
+ */
+export const IMPORT_GUIDE_URL =
+  "https://github.com/umutaydins/trainsync/blob/main/docs/apple-health-import.md#3-make-the-file-on-the-iphone-untried-owner-check-69";

@@ -10,7 +10,9 @@ import { GUIDE_URL, type AppleHealth, type HealthToken } from "@/features/health
 import type { Locale } from "@/i18n/config";
 import { ApiError } from "@/lib/api";
 import { violations } from "./support/axe";
+import { DONE, importOf } from "./support/health-import-fixtures";
 import { renderWithIntl } from "./support/intl";
+import { nowhere, watch } from "./support/secret-trace";
 
 const locale = vi.hoisted(() => ({ current: "en" as Locale }));
 vi.mock("next-intl/server", async () => {
@@ -36,9 +38,6 @@ const SET = status({
 
 const fetchMock = vi.fn<typeof fetch>();
 const clipboard = { writeText: vi.fn(async () => undefined) };
-let pushState: ReturnType<typeof vi.spyOn>;
-let replaceState: ReturnType<typeof vi.spyOn>;
-let setItem: ReturnType<typeof vi.spyOn>;
 
 function json(body: unknown, status_ = 200): Response {
   return new Response(JSON.stringify(body), { status: status_, headers: { "content-type": "application/json" } });
@@ -57,52 +56,6 @@ function renderBlock(initial: AppleHealth, lang: Locale = "en") {
   );
 }
 
-/** Every attribute of every element, and each field's live value, which the HTML does not show. */
-function attributes(): string {
-  return [...document.querySelectorAll("*")]
-    .flatMap((element) => [
-      ...[...element.attributes].map((attribute) => `${attribute.name}=${attribute.value}`),
-      ...(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement ? [`value=${element.value}`] : []),
-    ])
-    .join("\n");
-}
-
-function stored(storage: Storage): string {
-  return Array.from({ length: storage.length }, (_, index) => storage.key(index) ?? "")
-    .map((key) => `${key}=${storage.getItem(key) ?? ""}`)
-    .join("\n");
-}
-
-/**
- * Nothing of the token anywhere a page keeps it (Fixed 5): the page's HTML, every attribute and field,
- * the URL and its hash, a cookie, storage, the history. It looks for the secret itself, the value
- * without its `Bearer `, and its URL-encoded form: a check for the whole value passed over the secret
- * alone, or URL-encoded, in the hash and in an attribute (QA round 1, finding 2). Every encoded form of
- * the whole value (`Bearer%20…`, `Bearer+…`) holds the secret; the API's secret is URL-safe
- * (`secrets.token_urlsafe`), so its own encoded form is itself.
- */
-function nowhere(token: HealthToken) {
-  const secret = token.authorization.slice("Bearer ".length);
-  expect(`Bearer ${secret}`).toBe(token.authorization);
-  const places: [string, string][] = [
-    ["the page's HTML", document.documentElement.outerHTML],
-    ["an attribute or a field", attributes()],
-    ["location.hash", window.location.hash],
-    ["the URL", window.location.href],
-    ["a cookie", document.cookie],
-    ["localStorage", stored(window.localStorage)],
-    ["sessionStorage", stored(window.sessionStorage)],
-    ["history.pushState", JSON.stringify(pushState.mock.calls)],
-    ["history.replaceState", JSON.stringify(replaceState.mock.calls)],
-    ["Storage.setItem", JSON.stringify(setItem.mock.calls)],
-  ];
-  for (const form of new Set([secret, encodeURIComponent(secret)])) {
-    for (const [place, text] of places) expect(text, `${place} holds the secret`).not.toContain(form);
-  }
-  expect(window.localStorage.length).toBe(0);
-  expect(window.sessionStorage.length).toBe(0);
-}
-
 beforeEach(() => {
   locale.current = "en";
   fetchMock.mockReset();
@@ -111,13 +64,7 @@ beforeEach(() => {
   Object.defineProperty(navigator, "clipboard", { value: clipboard, configurable: true });
   // Desktop: ResponsiveSheet renders a dialog.
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: true, media: query, addEventListener: () => undefined, removeEventListener: () => undefined }));
-  window.localStorage.clear();
-  window.sessionStorage.clear();
-  // jsdom keeps one window for the file: each test starts at a URL without a hash.
-  window.history.replaceState(null, "", "/");
-  pushState = vi.spyOn(window.history, "pushState");
-  replaceState = vi.spyOn(window.history, "replaceState");
-  setItem = vi.spyOn(Storage.prototype, "setItem");
+  watch();
 });
 
 afterEach(() => {
@@ -156,7 +103,7 @@ describe("Apple Health: the token (Fixed 5)", () => {
     expect(screen.getByTestId("health-token-times")).toHaveTextContent("Token made on Dec 19, 2026, 9:00 AM.");
     expect(screen.getByTestId("health-token-times")).toHaveTextContent("Last request: none yet");
     expect(screen.getByTestId("health-token-times")).toHaveTextContent("Last data: none yet");
-    nowhere(TOKEN);
+    nowhere([TOKEN.authorization]);
   });
 
   it("never shows the token after a reload, only when it was made and used", () => {
@@ -180,7 +127,7 @@ describe("Apple Health: the token (Fixed 5)", () => {
     unmount();
     renderBlock(SET);
     expect(screen.queryByTestId("health-token-shown")).not.toBeInTheDocument();
-    nowhere(TOKEN);
+    nowhere([TOKEN.authorization]);
   });
 
   it("makes a new token after confirming: the new value replaces the old one", async () => {
@@ -229,7 +176,7 @@ describe("Apple Health: the token (Fixed 5)", () => {
       "DELETE /api/ts/v1/me/apple-health/token",
       "GET /api/ts/v1/me/apple-health",
     ]);
-    nowhere(TOKEN);
+    nowhere([TOKEN.authorization]);
   });
 
   it("keeps the button disabled while the request runs", async () => {
@@ -264,6 +211,10 @@ describe("Apple Health: the page /me/health (spec item 5)", () => {
     return renderWithIntl(<ToastProvider>{await HealthPage()}</ToastProvider>, lang);
   }
 
+  beforeEach(() => {
+    vi.spyOn(healthApi, "imports").mockResolvedValue({ imports: [] });
+  });
+
   it("says what the Shortcut does, links to the guide and shows the token's times", async () => {
     vi.spyOn(healthApi, "status").mockResolvedValue(SET);
     await renderPage();
@@ -283,6 +234,35 @@ describe("Apple Health: the page /me/health (spec item 5)", () => {
     expect(screen.getByTestId("health-token-times")).toHaveTextContent("Last request: Dec 19, 2026, 5:31 AM");
   });
 
+  it("shows the import of a Health export as its third card, with the newest import (P9.20)", async () => {
+    vi.spyOn(healthApi, "status").mockResolvedValue(SET);
+    vi.spyOn(healthApi, "imports").mockResolvedValue({ imports: [DONE, importOf({ id: 11, state: "cancelled" })] });
+    await renderPage();
+    expect(screen.getByText("Your iPhone's Shortcut, its token and the import of your Health history")).toBeInTheDocument();
+    const card = screen.getByRole("region", { name: "Your Health history" });
+    // The cards in order (the toasts' region has a label of its own).
+    expect(screen.getAllByRole("region").flatMap((region) => region.getAttribute("aria-labelledby") ?? [])).toEqual([
+      "health-shortcut",
+      "health-token-title",
+      "health-import",
+    ]);
+    expect(within(card).getByTestId("health-import-result")).toHaveAttribute("data-state", "done");
+    expect(card).toHaveTextContent("Read to its end on Dec 20, 2026, 9:07 AM.");
+    expect(card).not.toHaveTextContent("You cancelled this import.");
+    expect(within(card).getByRole("button", { name: "Import another file" })).toBeInTheDocument();
+  });
+
+  it("says so in the import's card alone when the list cannot be read (P9.20)", async () => {
+    vi.spyOn(healthApi, "status").mockResolvedValue(SET);
+    vi.spyOn(healthApi, "imports").mockRejectedValue(new ApiError(502, "down"));
+    await renderPage();
+    const card = screen.getByRole("region", { name: "Your Health history" });
+    expect(within(card).getByRole("alert")).toHaveTextContent("Could not load your imports.");
+    expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.getByTestId("health-token-times")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "How to build it" })).toBeInTheDocument();
+  });
+
   it("says so when the status cannot be read", async () => {
     vi.spyOn(healthApi, "status").mockRejectedValue(new ApiError(502, "down"));
     await renderPage();
@@ -291,12 +271,13 @@ describe("Apple Health: the page /me/health (spec item 5)", () => {
   });
 
   it.each([
-    ["en", status()],
-    ["tr", status()],
-    ["en", SET],
-    ["tr", SET],
-  ] as const)("renders axe-clean (%s)", async (lang, answer) => {
+    ["en", status(), null],
+    ["tr", status(), null],
+    ["en", SET, DONE],
+    ["tr", SET, DONE],
+  ] as const)("renders axe-clean (%s)", async (lang, answer, newest) => {
     vi.spyOn(healthApi, "status").mockResolvedValue(answer);
+    vi.spyOn(healthApi, "imports").mockResolvedValue({ imports: newest ? [newest] : [] });
     locale.current = lang;
     expect(await violations(<ToastProvider>{await HealthPage()}</ToastProvider>, lang)).toEqual([]);
   });
