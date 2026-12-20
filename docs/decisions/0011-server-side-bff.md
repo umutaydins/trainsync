@@ -158,3 +158,12 @@ pattern: previews of this project work, other projects and lookalike domains do 
 (`web/src/lib/origins.ts`, `web/tests/origins.test.ts`). Upstream calls time out after 8 s
 (`UPSTREAM_TIMEOUT_MS`), below Vercel's function limit, and an unreachable backend is shown as
 "Backend unreachable".
+
+## Update (P9.3, Apple Health import)
+One exception: the upload of an Apple Health export goes from the browser straight to the API, since a file of up to
+1 GiB fits through no serverless function. It carries no session and no API key, only a token of that one import: made
+by `POST /v1/me/apple-health/imports` through the BFF, shown once, stored as its SHA-256, valid for 24 hours, sent in the
+`Authorization` header and never in the address. It opens `GET /v1/health/imports/{id}` and
+`PUT /v1/health/imports/{id}/pieces/{offset}` of its import and nothing else. The API answers CORS for those two paths
+alone and for one origin, that of `DASHBOARD_PUBLIC_URL`, without credentials; no other route answers a foreign origin,
+and a preview deployment gets no upload (ADR 0050).
