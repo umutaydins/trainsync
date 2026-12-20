@@ -57,14 +57,50 @@ function renderBlock(initial: AppleHealth, lang: Locale = "en") {
   );
 }
 
-/** Nothing of the token anywhere a page keeps it: the DOM, storage, the URL, a cookie. */
-function nowhere(value: string) {
-  expect(document.body.innerHTML).not.toContain(value);
-  expect(window.location.href).not.toContain(value);
-  expect(document.cookie).not.toContain(value);
+/** Every attribute of every element, and each field's live value, which the HTML does not show. */
+function attributes(): string {
+  return [...document.querySelectorAll("*")]
+    .flatMap((element) => [
+      ...[...element.attributes].map((attribute) => `${attribute.name}=${attribute.value}`),
+      ...(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement ? [`value=${element.value}`] : []),
+    ])
+    .join("\n");
+}
+
+function stored(storage: Storage): string {
+  return Array.from({ length: storage.length }, (_, index) => storage.key(index) ?? "")
+    .map((key) => `${key}=${storage.getItem(key) ?? ""}`)
+    .join("\n");
+}
+
+/**
+ * Nothing of the token anywhere a page keeps it (Fixed 5): the page's HTML, every attribute and field,
+ * the URL and its hash, a cookie, storage, the history. It looks for the secret itself, the value
+ * without its `Bearer `, and its URL-encoded form: a check for the whole value passed over the secret
+ * alone, or URL-encoded, in the hash and in an attribute (QA round 1, finding 2). Every encoded form of
+ * the whole value (`Bearer%20…`, `Bearer+…`) holds the secret; the API's secret is URL-safe
+ * (`secrets.token_urlsafe`), so its own encoded form is itself.
+ */
+function nowhere(token: HealthToken) {
+  const secret = token.authorization.slice("Bearer ".length);
+  expect(`Bearer ${secret}`).toBe(token.authorization);
+  const places: [string, string][] = [
+    ["the page's HTML", document.documentElement.outerHTML],
+    ["an attribute or a field", attributes()],
+    ["location.hash", window.location.hash],
+    ["the URL", window.location.href],
+    ["a cookie", document.cookie],
+    ["localStorage", stored(window.localStorage)],
+    ["sessionStorage", stored(window.sessionStorage)],
+    ["history.pushState", JSON.stringify(pushState.mock.calls)],
+    ["history.replaceState", JSON.stringify(replaceState.mock.calls)],
+    ["Storage.setItem", JSON.stringify(setItem.mock.calls)],
+  ];
+  for (const form of new Set([secret, encodeURIComponent(secret)])) {
+    for (const [place, text] of places) expect(text, `${place} holds the secret`).not.toContain(form);
+  }
   expect(window.localStorage.length).toBe(0);
   expect(window.sessionStorage.length).toBe(0);
-  for (const spy of [pushState, replaceState, setItem]) expect(JSON.stringify(spy.mock.calls)).not.toContain(value);
 }
 
 beforeEach(() => {
@@ -77,6 +113,8 @@ beforeEach(() => {
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: true, media: query, addEventListener: () => undefined, removeEventListener: () => undefined }));
   window.localStorage.clear();
   window.sessionStorage.clear();
+  // jsdom keeps one window for the file: each test starts at a URL without a hash.
+  window.history.replaceState(null, "", "/");
   pushState = vi.spyOn(window.history, "pushState");
   replaceState = vi.spyOn(window.history, "replaceState");
   setItem = vi.spyOn(Storage.prototype, "setItem");
@@ -118,7 +156,7 @@ describe("Apple Health: the token (Fixed 5)", () => {
     expect(screen.getByTestId("health-token-times")).toHaveTextContent("Token made on Dec 19, 2026, 9:00 AM.");
     expect(screen.getByTestId("health-token-times")).toHaveTextContent("Last request: none yet");
     expect(screen.getByTestId("health-token-times")).toHaveTextContent("Last data: none yet");
-    nowhere(TOKEN.authorization);
+    nowhere(TOKEN);
   });
 
   it("never shows the token after a reload, only when it was made and used", () => {
@@ -142,7 +180,7 @@ describe("Apple Health: the token (Fixed 5)", () => {
     unmount();
     renderBlock(SET);
     expect(screen.queryByTestId("health-token-shown")).not.toBeInTheDocument();
-    nowhere(TOKEN.authorization);
+    nowhere(TOKEN);
   });
 
   it("makes a new token after confirming: the new value replaces the old one", async () => {
@@ -170,6 +208,28 @@ describe("Apple Health: the token (Fixed 5)", () => {
     expect(await screen.findByRole("button", { name: "Make a token" })).toBeInTheDocument();
     expect(screen.queryByTestId("health-token-times")).not.toBeInTheDocument();
     expect(calls()).toEqual(["DELETE /api/ts/v1/me/apple-health/token", "GET /api/ts/v1/me/apple-health"]);
+  });
+
+  it("leaves nothing of a token made on the page after Done and Remove", async () => {
+    fetchMock
+      .mockResolvedValueOnce(json(TOKEN, 201))
+      .mockResolvedValueOnce(json(SET))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(json(status()));
+    renderBlock(status());
+    await userEvent.click(screen.getByRole("button", { name: "Make a token" }));
+    await userEvent.click(within(await screen.findByTestId("health-token-shown")).getByRole("button", { name: "Done" }));
+    await userEvent.click(screen.getByRole("button", { name: "Remove token" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove the token?" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Remove token" }));
+    expect(await screen.findByRole("button", { name: "Make a token" })).toBeInTheDocument();
+    expect(calls()).toEqual([
+      "POST /api/ts/v1/me/apple-health/token",
+      "GET /api/ts/v1/me/apple-health",
+      "DELETE /api/ts/v1/me/apple-health/token",
+      "GET /api/ts/v1/me/apple-health",
+    ]);
+    nowhere(TOKEN);
   });
 
   it("keeps the button disabled while the request runs", async () => {

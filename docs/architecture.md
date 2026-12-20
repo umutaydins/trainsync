@@ -204,7 +204,7 @@ A design change is a token change: a test fails on any raw colour value outside 
 
 - next-intl runs without locale routes. `i18n/request.ts` takes the locale from the `lang`
   cookie, else the first supported language of `Accept-Language`, else `en`; the time zone from
-  the `tz` cookie, else `UTC`; and loads the 17 namespace files of that locale.
+  the `tz` cookie, else `UTC`; and loads the 18 namespace files of that locale.
 - The BFF writes both cookies (path `/`, `SameSite=Lax`, one year, readable by the page):
   right after sign-in and registration it reads `GET /v1/me/settings` (`lang`) and `GET /v1/me`
   (`timezone`) with the new token, and every BFF answer of those two paths (also the `PATCH`

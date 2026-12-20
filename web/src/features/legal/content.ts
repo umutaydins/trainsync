@@ -11,7 +11,7 @@ export interface LegalSection {
 }
 
 /** When the wording last changed (shown at the top; update with the messages). */
-export const LEGAL_UPDATED = "2026-12-19";
+export const LEGAL_UPDATED = "2026-12-20";
 
 export const LEGAL_SECTIONS: Record<LegalDoc, readonly LegalSection[]> = {
   privacy: [
