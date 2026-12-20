@@ -10,9 +10,15 @@ export POSTGRES_HOST_PORT=${POSTGRES_HOST_PORT:-15432} REDIS_HOST_PORT=${REDIS_H
 export OPENFOODFACTS_ENABLED=false
 # The Hevy spec (P9.18) connects to fake-hevy, the stack's Hevy: nothing reaches the real Hevy.
 export HEVY_ENABLED=true
+# P9.20: the browser sends an import's pieces straight to the API, whose CORS answers the web's
+# origin alone. It is the compose default (localhost:3000) in CI; a stack on other host ports moves it
+# with the web, as WEB_PUBLIC_URL does.
+export DASHBOARD_PUBLIC_URL=${DASHBOARD_PUBLIC_URL:-http://localhost:${WEB_HOST_PORT:-3000}}
 # An empty env file: the run uses the compose dev defaults whatever your .env overrides.
 compose() { docker compose --env-file /dev/null -p "$PROJECT" "$@"; }
 
+# The made-up Health export of the import's specs (P9.20), removed with the stack.
+export_dir=""
 cleanup() {
   status=$?
   if [ "$status" -ne 0 ]; then
@@ -20,6 +26,7 @@ cleanup() {
     compose logs --tail=50 api worker web fake-strava fake-hevy >&2 || true
   fi
   compose down -v --remove-orphans >/dev/null 2>&1 || true
+  if [ -n "$export_dir" ]; then rm -rf "$export_dir"; fi
   exit "$status"
 }
 trap cleanup EXIT
@@ -119,6 +126,23 @@ with httpx.Client(base_url="http://api:8000", timeout=30) as http:
             time.sleep(1)
 print("seeded")
 PY
+
+echo "e2e: a made-up Health export of three pieces"
+# P9.20: the import's specs send it from the browser in pieces of 8,388,608 bytes (the API's
+# PIECE_BYTES): three of them, so that a piece in the middle can break off. The api container makes
+# it from tests/support/health_export.py, as scripts/compose_smoke.sh does: nobody's real export.
+export_dir=$(mktemp -d)
+export E2E_HEALTH_EXPORT="$export_dir/export.zip"
+{
+  cat tests/support/health_export.py
+  printf '%s\n' 'import sys, tempfile' 'with tempfile.TemporaryDirectory() as folder:' \
+    '    sys.stdout.buffer.write(MadeUp(600_000).write(Path(folder) / "export.zip").read_bytes())'
+} | compose exec -T api python - >"$E2E_HEALTH_EXPORT"
+size=$(wc -c <"$E2E_HEALTH_EXPORT" | tr -d ' ')
+if [ "$size" -le 16777216 ] || [ "$size" -gt 25165824 ]; then
+  echo "e2e: the made-up export is not three pieces: $size bytes" >&2
+  exit 1
+fi
 
 echo "e2e: running Playwright"
 (cd web && pnpm exec playwright test)

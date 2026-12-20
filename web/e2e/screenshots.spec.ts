@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
@@ -11,6 +11,7 @@ import {
   APP_PAGES,
   NOT_FOUND_PAGE,
   DESKTOP,
+  NOT_A_ZIP,
   PHONE,
   OWNER,
   PUBLIC_PAGES,
@@ -22,9 +23,13 @@ import {
   apiSession,
   createUser,
   gotoReady,
+  healthExport,
+  importRead,
   login,
+  openImport,
   seedHub,
   seedWorkout,
+  sendPieces,
   setTheme,
 } from "./support";
 
@@ -172,4 +177,33 @@ test("weekly review, targets and Apple Health screens", async ({ page, request }
   await shoot(page, "/me/coach", "review-coach");
   await apiPost(request, `/v1/proposals/${proposal.id}/approve`, { changes: [0, 2] }, token);
   await shoot(page, "/proposals", "review-decided");
+});
+
+/**
+ * P9.20: the import of a Health export on `/me/health`, for made-up users whose imports are made
+ * through the API with the made-up export of `scripts/web_e2e.sh`: an upload with one piece (the page
+ * offers to go on with the same file), one read to its end with its counts, and a file that is no zip.
+ */
+test("Apple Health import screens", async ({ page, request }) => {
+  const file = readFileSync(healthExport().path);
+  const done = await createUser(request, "import-screens-done");
+  const read = await openImport(request, done, file.length);
+  await sendPieces(request, read, file);
+  const resume = await createUser(request, "import-screens-resume");
+  await sendPieces(request, await openImport(request, resume, file.length), file, 1);
+  const failed = await createUser(request, "import-screens-failed");
+  const noZip = await openImport(request, failed, NOT_A_ZIP.length);
+  await sendPieces(request, noZip, NOT_A_ZIP);
+  expect((await importRead(request, failed, noZip.id)).state).toBe("failed");
+  expect((await importRead(request, done, read.id)).state).toBe("done");
+  const screens = [
+    [resume, "health-import-resume"],
+    [done, "health-import-done"],
+    [failed, "health-import-failed"],
+  ] as const;
+  for (const [user, name] of screens) {
+    await page.context().clearCookies();
+    await login(page, user);
+    await shoot(page, "/me/health", name);
+  }
 });

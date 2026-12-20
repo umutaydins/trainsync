@@ -3,9 +3,12 @@
  * page to settle, the API with the dev key, fresh users, axe and layout checks.
  */
 import { randomUUID } from "node:crypto";
+import { statSync } from "node:fs";
 
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+
+import type { HealthImport, ImportOpened } from "@/features/health/types";
 
 export const BASE_URL = process.env.E2E_BASE_URL ?? "http://localhost:3000";
 export const API_URL = process.env.E2E_API_URL ?? "http://localhost:8000";
@@ -287,4 +290,56 @@ export async function seedHub(request: APIRequestContext, user: User): Promise<{
   // Version 2: one more set of bench presses.
   await apiPut(request, `/v1/training/programs/${created.id}`, body(4), user.token);
   return { programId: created.id, programName };
+}
+
+/** P9.20: the bytes of one piece of an import's upload, as the API cuts them (`PIECE_BYTES`). */
+export const PIECE_BYTES = 8_388_608;
+
+/**
+ * P9.20: how long the worker may take to read the made-up export of `scripts/web_e2e.sh` (600,000
+ * records, an XML of about 184 MB), from `queued` to `done`, with the page's poll of 5 s on top. Measured
+ * on 2026-12-20 on the owner's machine: 10.6 s, the read alone on the worker; about ten times that.
+ */
+export const HEALTH_READ_MS = 120_000;
+
+/**
+ * P9.20: the made-up Health export that `scripts/web_e2e.sh` makes (`E2E_HEALTH_EXPORT`), three pieces
+ * long. Never anybody's real export.
+ */
+export function healthExport(): { path: string; size: number } {
+  const path = process.env.E2E_HEALTH_EXPORT ?? "";
+  if (!path) throw new Error("E2E_HEALTH_EXPORT names no file: scripts/web_e2e.sh makes the made-up export");
+  const { size } = statSync(path);
+  if (size <= 2 * PIECE_BYTES || size > 3 * PIECE_BYTES) throw new Error(`the made-up export is not three pieces: ${size} bytes`);
+  return { path, size };
+}
+
+/** P9.20: a file of the name the Health app gives, that is no zip (the read fails with `not_a_zip`). */
+export const NOT_A_ZIP = Buffer.from("A made-up file that is no zip.\n".repeat(64));
+
+/** P9.20: an import opened through the API as `user`, with the token its open answers once. */
+export async function openImport(request: APIRequestContext, user: User, size: number): Promise<ImportOpened> {
+  return apiPost<ImportOpened>(request, "/v1/me/apple-health/imports", { size }, user.token);
+}
+
+/** P9.20: the first `count` pieces of `body` sent to the import's own address, as the page sends them. */
+export async function sendPieces(request: APIRequestContext, opened: ImportOpened, body: Buffer, count = Number.POSITIVE_INFINITY): Promise<void> {
+  for (let start = 0, sent = 0; start < body.length && sent < count; start += opened.piece_bytes, sent += 1) {
+    const piece = body.subarray(start, Math.min(start + opened.piece_bytes, body.length));
+    const answer = await request.put(`${opened.upload_url}/pieces/${start}`, { data: piece, headers: { Authorization: opened.authorization } });
+    expect(answer.status(), `PUT piece ${start} → ${answer.status()}: ${await answer.text()}`).toBe(200);
+  }
+}
+
+/** P9.20: one import of `user` as the API answers it. */
+export async function readImport(request: APIRequestContext, user: User, id: number): Promise<HealthImport> {
+  return apiGet<HealthImport>(request, `/v1/me/apple-health/imports/${id}`, {}, user.token);
+}
+
+/** P9.20: waits until the worker has read the import to its end, or to a fault; the import then. */
+export async function importRead(request: APIRequestContext, user: User, id: number, timeout = HEALTH_READ_MS): Promise<HealthImport> {
+  await expect
+    .poll(async () => (await readImport(request, user, id)).state, { timeout, intervals: [1_000], message: `the read of import ${id}` })
+    .toMatch(/^(done|failed)$/);
+  return readImport(request, user, id);
 }
