@@ -68,3 +68,18 @@ path inside the zip, and `iterparse`.
 - A killed worker costs a second read of the file.
 - P9.2's ingest takes the user's row after its token's, so that it and an import take turns.
 - How long an upload lasts is decided by the owner's Funnel; owner check 70 measures it.
+
+## Update (as built, 2026-12-20)
+Three points of the decision read otherwise in the code as built (P9.3, parts 1 and 3; accepted by the lead as C1 and
+C2 in `docs/log/P9.3-brief.md`). Where they differ, this section counts.
+- **Point 5, the member list.** It is bounded on the one read `zipfile` makes of it, not on the zip's end record parsed
+  by hand: while the list is read, no read may be larger than 8 MiB and what one read brings may hold no more than
+  50,000 members (`CountedUpload`, `LIST_BYTES`, `MAX_MEMBERS` in `modules/apple_health/export_zip.py`), whatever the
+  end record says. `zipfile`'s reading of zip64 differs between patch releases of Python 3.12; each reads the list in
+  one read.
+- **Point 7, a killed worker.** A file is read at most three times in all (`MAX_READS`); the claim after the third
+  fails the import (`stopped_too_often`).
+- **Point 11, what a fault keeps.** Nothing is written to PostgreSQL before the read has ended (point 7). After a fault
+  of the XML (`damaged_ios16`, `damaged`, `no_health_data`, `token_too_long`, `too_deep`) the samples read before it are
+  written and no total; after `damaged_zip`, `ratio` or `xml_too_large` nothing is written, since a member's CRC-32 is
+  known only at its end and what was read before cannot be trusted.
