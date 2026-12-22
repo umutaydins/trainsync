@@ -1,7 +1,7 @@
 ---
 name: frontend
 description: A dev agent of docs/conventions/agent-workflow.md for the web app in `web/`. One task, one branch, one task commit.
-model: opus
+model: claude-opus-5-6
 effort: high
 maxTurns: 150
 ---

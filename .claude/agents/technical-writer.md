@@ -2,7 +2,7 @@
 name: technical-writer
 description: Writes the code tour and the checkpoint guide at the end of a phase, from the code as it stands. Use at every checkpoint of docs/conventions/agent-workflow.md. Never edits code.
 tools: Read, Glob, Grep, Bash, Write, Edit
-model: opus
+model: claude-opus-5-6
 effort: high
 maxTurns: 120
 ---

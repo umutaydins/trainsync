@@ -1,7 +1,7 @@
 ---
 name: backend-deep
 description: A dev agent of docs/conventions/agent-workflow.md for the Python side (API, worker, bot, modules, integrations, migrations, fake provider apps, scripts, deploy). One task, one branch, one task commit. High-risk tasks only, at higher effort.
-model: opus
+model: claude-opus-5-6
 maxTurns: 150
 effort: xhigh
 ---

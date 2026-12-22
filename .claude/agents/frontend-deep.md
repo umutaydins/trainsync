@@ -1,7 +1,7 @@
 ---
 name: frontend-deep
 description: A dev agent of docs/conventions/agent-workflow.md for the web app in `web/`. One task, one branch, one task commit. High-risk tasks only, at higher effort.
-model: opus
+model: claude-opus-5-6
 maxTurns: 150
 effort: xhigh
 ---

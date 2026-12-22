@@ -2,7 +2,7 @@
 name: researcher-deep
 description: Researches one topic on the web or in the codebase and writes the result to docs/research/. Use for product, provider, user experience, legal and technical investigations. Deep depth, for questions where a wrong answer is expensive.
 tools: Read, Glob, Grep, WebSearch, WebFetch, Write, Edit
-model: opus
+model: claude-opus-5-6
 effort: xhigh
 maxTurns: 150
 ---
