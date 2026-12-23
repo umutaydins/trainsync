@@ -145,9 +145,9 @@ buttons that log a set or a meal show that message instead of saving. Design:
 - Idempotent upserts, resumable backfill checkpoints, deduplicated webhook events, dead-letter retries
 
 See [docs/architecture.md](docs/architecture.md) for flows and the
-[failure-modes table](docs/architecture.md#failure-modes-this-design-handles) (each row linked to
-the fault test that proves it), and [docs/diagrams.md](docs/diagrams.md) for component,
-deployment, ER, class, sequence and state diagrams.
+[failure-modes table](docs/architecture.md#failure-modes-this-design-handles) (each row
+names what proves it: a fault test, another test, or an owner check), and
+[docs/diagrams.md](docs/diagrams.md) for component, deployment, ER, class, sequence and state diagrams.
 
 ## Architecture
 ```mermaid
