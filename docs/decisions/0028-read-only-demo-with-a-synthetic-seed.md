@@ -67,3 +67,17 @@ Food Facts, and must not drift from the real code (it is the same image).
 - Phase 9 extends `seed.py` with body measurements and proposals; the source test keeps it
   synthetic.
 - The demo stack costs ~1.2 GB of memory limits on the Mac next to production.
+
+## Update (P9.10, 2026-12-23)
+Accepted by the lead under the Hevy delegation (`docs/log/P9.10-brief.md`, Gate 1, A4), before the code; the owner
+reviews it at the checkpoint of Phase 9. P9.10 reads it against the demo as built and corrects it where it differs.
+- **The demo's proposals are computed, not seeded.** "Consequences" said that Phase 9 extends `seed.py` with body
+  measurements and proposals. `seed.py` gains facts alone: a weight goal, a running goal, body fat values and another
+  calorie target. The reset then lets the rules of ADR 0045 and ADR 0046 write the pending proposals from those rows,
+  in its one transaction. No proposal text is a constant of the seed, so the demo shows no advice that the rules
+  would not give; the source test goes on holding for what `seed.py` builds.
+- **The demo worker still runs the reset alone**: no weekly review and no review of the targets. A visitor's approval
+  or rejection is a write, and the middleware refuses it like every other.
+- Set aside: proposals written by hand in the stored form (advice nobody computed, which drifts from the rules); the
+  weekly review in the demo worker (a fresh demo would be empty until Sunday, and the worker would do more than
+  reset).
