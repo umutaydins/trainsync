@@ -1737,8 +1737,7 @@ The bot stays an API client (read and write, its service key acting as the linke
   has it (Data model, "Body and goals"). No screen shows active energy or writes through `/v1/body`; the
   health token is made on `/me/health` (P9.21, flow 1h). Hevy's measurements
   arrive since P9.16 (flow 1f), Apple Health's since P9.2 (flow 1h), and those of its export file since
-  P9.3 from the web's page on `/me/health` (P9.20) or by the guide's `curl` walk (flow 1i); measurements and goals in the
-  demo seed come with P9.10.
+  P9.3 from the web's page on `/me/health` (P9.20) or by the guide's `curl` walk (flow 1i).
 
 ### 7g. Adaptive training engine and proposals (Phase 9, P9.5, ADR 0045)
 Once a week eight fixed rules review each user's active program against their training and propose
@@ -1929,7 +1928,9 @@ also serve the drafts a user asks a language model for (flow 7i).
   optional note. A `409` reads both lists again and says why. An approved or applied program proposal
   links its version on the program's history. The switch for `auto_apply_minor` is on `/me/coach`, and
   the workout screen says when a suggested weight comes from a proposal (`from_proposal`).
-- **Not built yet**: the demo seeds none and its worker runs no review (P9.10).
+- **In the demo** (P9.10, ADR 0028): the reset asks the rules of both reviews, this one and that of the
+  targets (flow 7h), once for the last Sunday that is over, and stores what they answer as pending
+  proposals. The demo's worker runs no review, and an approval or a rejection is refused like every write.
 
 ### 7h. Expenditure estimate and calorie targets (Phase 9, P9.6, ADR 0046)
 For a user who logs food and weight the API estimates what they really burn. Once a week it may
@@ -2255,7 +2256,10 @@ and 42.
   of the program's two "B" days are `hevy` (21 of the 40 for 2026-12-11), with no draw of the
   generator, so those figures stay: the demo shows the "Hevy" badge and the read-only state with
   no Hevy connection, key, raw copy or webhook event, and Hevy stays off (`compose.demo.yml`
-  passes no `HEVY_ENABLED`).
+  passes no `HEVY_ENABLED`). Since P9.10 the seed also holds a weight goal, a running goal, one body fat a
+  week and a calorie target of 2000, again with no draw of the generator, and the program, its version 1
+  and the goals are dated to the first of the twelve weeks. The two proposals beside them are no part of the
+  seed: the rules write them from these rows, in the reset's transaction (flow 7g).
 
 ## Failure modes this design handles
 

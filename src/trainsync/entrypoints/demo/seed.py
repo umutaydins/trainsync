@@ -12,10 +12,15 @@ The workouts of the program's two "B" days stand for sessions logged in Hevy (`s
 P9.19, ADR 0040), so the demo shows the "Hevy" badge and the read-only state. No draw of the
 generator decides it, so every other value stays as it was, and the demo seeds no Hevy connection,
 key, raw copy or webhook: Hevy stays off in the demo.
+
+The goals, the body fat and the calorie target (P9.10) are constants too and move no draw. They are
+the facts from which the reset lets the rules of ADR 0045 and ADR 0046 write the demo's proposals
+(`store.py`); no proposal and no text of one is made here.
 """
 
 import random
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -107,6 +112,12 @@ PARTIAL_NOTE = "Ran out of time."
 SKIP_REASONS = ("Late meeting at work.", "Travel day.", "Slept badly, took it easy.")
 SICK_REASON = "Head cold."
 
+# ---------------------------------------------------------------- goals
+
+# (kind, target): kg, and km a week. No `e1rm` goal: on this program its rule stands alone and
+# hides what the others propose.
+GOALS: tuple[tuple[str, Decimal], ...] = (("weight", Decimal(77)), ("running_km", Decimal(15)))
+
 # ---------------------------------------------------------------- activities
 
 # sport_type, (min, max) km, (min, max) s/km, elevation m/km, weekday chances (0 = Monday)
@@ -164,10 +175,16 @@ PROFILE_SEX = "male"
 PROFILE_BIRTH_YEAR = 1992
 PROFILE_HEIGHT_CM = Decimal("180.0")
 PROFILE_BASELINE = "light"
-PROFILE_KCAL_TARGET = 2500
+# A little above what the athlete eats, 1,900 to 1,970 kcal a day by the review's estimate: with the
+# weight goal its rule then proposes less. With 2500 it proposes nothing.
+PROFILE_KCAL_TARGET = 2000
 PROFILE_PROTEIN_TARGET_G = 160
 WEIGHT_START_KG = 82.4
 WEIGHT_END_KG = 79.8
+# One value a week, on the week's first day with a weight, so that lean mass follows from the two.
+BODY_FAT_START_PCT = 21.8
+BODY_FAT_END_PCT = 19.6
+START_LOCAL = time(6, 0)  # of the first day, before any activity
 
 
 # ---------------------------------------------------------------- dataset
@@ -231,12 +248,15 @@ class DemoFoodLog:
 @dataclass(slots=True)
 class DemoDataset:
     today: date
+    started_at: datetime  # when the athlete made the program and set the goals
     activities: list[StravaActivity] = field(default_factory=list)
     workouts: list[DemoWorkout] = field(default_factory=list)
     checkins: list[DemoCheckin] = field(default_factory=list)
     foods: list[DemoFood] = field(default_factory=list)
     food_logs: list[DemoFoodLog] = field(default_factory=list)
     body_weights: dict[date, Decimal] = field(default_factory=dict)
+    body_fat: dict[date, Decimal] = field(default_factory=dict)
+    goals: tuple[tuple[str, Decimal], ...] = GOALS
 
 
 def build_dataset(now: datetime, zone: ZoneInfo) -> DemoDataset:
@@ -244,12 +264,13 @@ def build_dataset(now: datetime, zone: ZoneInfo) -> DemoDataset:
     rng = random.Random(DEMO_RNG_SEED)  # noqa: S311  (synthetic demo data, not security)
     today = now.astimezone(zone).date()
     first = today - timedelta(weeks=WEEKS)
-    data = DemoDataset(today=today)
+    data = DemoDataset(today=today, started_at=_local(first, START_LOCAL, zone))
     data.foods = [_food(row) for row in FOODS]
     for offset in range((today - first).days):
         day = first + timedelta(days=offset)
         _build_day(rng, data, day, offset // 7, zone)
     data.food_logs += _meal(rng, today, "breakfast")
+    data.body_fat = _body_fat(first, data.body_weights)
     # Nothing in the future, even when `now` is early in the day.
     data.activities = [a for a in data.activities if a.start_date <= now]
     return data
@@ -272,6 +293,17 @@ def _body_weight(rng: random.Random, day: date, today: date) -> Decimal:
     progress = 1 - (today - day).days / (WEEKS * 7)
     trend = WEIGHT_START_KG + (WEIGHT_END_KG - WEIGHT_START_KG) * progress
     return Decimal(str(round(trend + rng.uniform(-0.4, 0.4), 1)))
+
+
+def _body_fat(first: date, weighed: Iterable[date]) -> dict[date, Decimal]:
+    """A straight line over the twelve weeks; a week without a weight has no value."""
+    days: dict[int, date] = {}
+    for day in sorted(weighed):
+        days.setdefault((day - first).days // 7, day)
+    step = (BODY_FAT_END_PCT - BODY_FAT_START_PCT) / (WEEKS - 1)
+    return {
+        day: Decimal(str(round(BODY_FAT_START_PCT + step * week, 1))) for week, day in days.items()
+    }
 
 
 def _uuid(rng: random.Random) -> uuid.UUID:

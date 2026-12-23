@@ -1,9 +1,11 @@
 """The demo reset (P7.9) against real Postgres: wipe + seed, idempotent, served read-only; its
-Hevy workouts without any Hevy connection (P9.19)."""
+Hevy workouts without any Hevy connection (P9.19); its goals and body fat, and the proposals that
+the rules write from them (P9.10)."""
 
 import uuid
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 
 import httpx
 import pytest
@@ -17,11 +19,12 @@ from tests.conftest import TEST_ENV
 from trainsync.core.jobs import redis_settings
 from trainsync.core.settings import Settings, get_settings
 from trainsync.entrypoints.api.app import create_app
-from trainsync.entrypoints.demo import seed
+from trainsync.entrypoints.demo import seed, store
 from trainsync.entrypoints.demo.__main__ import main as demo_cli
 from trainsync.entrypoints.demo.store import DemoModeRequiredError, reset
 from trainsync.entrypoints.demo.worker import DemoWorkerSettings
 from trainsync.modules.activities.models import Activity
+from trainsync.modules.body.models import BodyMeasurement
 from trainsync.modules.hevy.models import (
     HevyApiKey,
     HevyConnection,
@@ -30,6 +33,8 @@ from trainsync.modules.hevy.models import (
     HevyWorkout,
 )
 from trainsync.modules.nutrition.models import FoodLog
+from trainsync.modules.proposals.models import Proposal
+from trainsync.modules.stats.models import Goal
 from trainsync.modules.sync.models import WebhookEvent
 from trainsync.modules.training.models import (
     Exercise,
@@ -48,6 +53,12 @@ KEY = {"X-API-Key": "test-api-key"}
 @pytest.fixture
 def demo_settings(integration_settings: Settings) -> Settings:
     return integration_settings.model_copy(update={"demo_mode": True})
+
+
+@pytest.fixture
+def utc_demo_settings(demo_settings: Settings) -> Settings:
+    """The demo in the time zone `compose.demo.yml` gives it."""
+    return demo_settings.model_copy(update={"checkin_tz": "UTC"})
 
 
 async def _count(sessionmaker: async_sessionmaker[AsyncSession], model: type[object]) -> int:
@@ -224,3 +235,141 @@ def test_the_cli_resets_only_in_demo_mode(
     monkeypatch.setenv("DEMO_MODE", "true")
     assert demo_cli(["reset"]) == 0
     assert "demo reset: ResetSummary(activities=" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- goals and proposals (P9.10)
+
+# Each weekday at the time of the nightly reset. What the seed draws depends on the weekday alone.
+RESETS = [datetime(2026, 12, 21, 3, 0, tzinfo=UTC) + timedelta(days=n) for n in range(7)]
+LAST_SUNDAY = date(2026, 12, 20)  # of each of them: the seventh is a Sunday that has only begun
+
+
+async def _stored(sessionmaker: async_sessionmaker[AsyncSession]) -> list[tuple[object, ...]]:
+    """What the reset wrote of P9.10's rows, without the database's own time of writing."""
+    async with sessionmaker() as session:
+        proposals = await session.scalars(select(Proposal).order_by(Proposal.id))
+        goals = await session.scalars(select(Goal).order_by(Goal.id))
+        versions = await session.scalars(select(ProgramVersion))
+        return [
+            *(
+                (p.id, p.kind, p.status, p.source, p.review_date, p.payload, p.reasons)
+                for p in proposals
+            ),
+            *((g.id, g.kind, g.target, g.target_date, g.active, g.created_at) for g in goals),
+            *((v.version, v.created_at) for v in versions),
+        ]
+
+
+@pytest.mark.parametrize("now", RESETS, ids=[f"{now:%a}" for now in RESETS])
+async def test_each_day_the_rules_leave_one_pending_proposal_of_each_kind(
+    now: datetime, utc_demo_settings: Settings, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    """Whatever the weekday, the reviews of the last Sunday that is over have something to ask,
+    and what they ask can still be approved. A weekday without a proposal is a change to the seed's
+    facts, never a proposal written by hand (ADR 0028)."""
+    summary = await reset(utc_demo_settings, sessionmaker, lambda: now)
+    async with sessionmaker() as session:
+        rows = list(await session.scalars(select(Proposal).order_by(Proposal.id)))
+        program = (await session.scalars(select(Program))).one()
+    assert summary.proposals == 2
+    assert [(p.kind, p.status, p.source) for p in rows] == [
+        ("program", "pending", "rules"),
+        ("nutrition", "pending", "rules"),
+    ]
+    assert [p.review_date for p in rows] == [LAST_SUNDAY, LAST_SUNDAY]
+    assert (rows[0].program_id, rows[0].base_version) == (program.id, program.current_version)
+
+    app = create_app(utc_demo_settings)
+    app.state.clock = lambda: now
+    async with LifespanManager(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://api") as client:
+            answer = await client.get("/v1/proposals", params={"status": "pending"}, headers=KEY)
+    assert answer.status_code == 200
+    targets, training = answer.json()["items"]
+    assert (training["kind"], training["stale"]) == ("program", False)
+    assert (targets["kind"], targets["stale"]) == ("nutrition", False)
+    assert [c["change"] for c in targets["changes"]] == [
+        {"type": "kcal_target_changed", "before": 2000, "after": 1850}
+    ]
+
+
+async def test_two_resets_write_the_same_goals_and_proposals(
+    demo_settings: Settings, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    await reset(demo_settings, sessionmaker, lambda: NOW)
+    first = await _stored(sessionmaker)
+    await reset(demo_settings, sessionmaker, lambda: NOW)
+    assert len(first) == 5
+    assert await _stored(sessionmaker) == first
+
+
+async def test_no_proposal_is_written_where_the_rules_have_none(
+    demo_settings: Settings,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The reset writes what the rules answer and nothing beside it (ADR 0028)."""
+    asked: list[str] = []
+    monkeypatch.setattr(store, "evaluate", lambda review: asked.append("program") or ())
+    monkeypatch.setattr(store, "propose", lambda review: asked.append("targets") or ())
+    summary = await reset(demo_settings, sessionmaker, lambda: NOW)
+    assert asked == ["program", "targets"]
+    assert summary.proposals == 0
+    assert await _count(sessionmaker, Proposal) == 0
+
+
+async def test_the_program_and_the_goals_start_with_the_twelve_weeks(
+    demo_settings: Settings, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    """The rules on loads count no session before the program's version, and a goal's progress
+    counts from the day it was set."""
+    summary = await reset(demo_settings, sessionmaker, lambda: NOW)
+    start = seed.build_dataset(NOW, demo_settings.checkin_zone).started_at
+    async with sessionmaker() as session:
+        program = (await session.scalars(select(Program))).one()
+        version = (await session.scalars(select(ProgramVersion))).one()
+        goals = list(await session.scalars(select(Goal).order_by(Goal.id)))
+    assert (program.created_at, version.created_at) == (start, start)
+    assert [(g.kind, g.target, g.active, g.created_at) for g in goals] == [
+        ("weight", Decimal("77.00"), True, start),
+        ("running_km", Decimal("15.00"), True, start),
+    ]
+    assert await _count(sessionmaker, BodyMeasurement) == summary.body_measurements
+
+
+async def test_the_demo_api_shows_goals_body_fat_and_proposals_and_refuses_the_decision(
+    sessionmaker: async_sessionmaker[AsyncSession], demo_api: httpx.AsyncClient
+) -> None:
+    goals = await demo_api.get("/v1/goals", headers=KEY)
+    assert goals.status_code == 200
+    weight, running = goals.json()["items"]
+    assert (weight["kind"], running["kind"]) == ("weight", "running_km")
+    for goal in (weight, running):
+        progress = await demo_api.get(f"/v1/goals/{goal['id']}/progress", headers=KEY)
+        assert progress.status_code == 200
+        assert progress.json()["status"] == "ok", goal["kind"]
+        assert progress.json()["start"] is not None, goal["kind"]
+
+    fat = await demo_api.get("/v1/body/measurements", params={"kind": "body_fat_pct"}, headers=KEY)
+    assert fat.status_code == 200
+    assert len(fat.json()["items"]) == 12
+    trend = await demo_api.get("/v1/body/trend", headers=KEY)
+    assert trend.status_code == 200
+    lean = trend.json()["lean_mass"]
+    assert len(lean) == 12
+    assert all(mass["derived"] for mass in lean)
+
+    proposals = await demo_api.get("/v1/proposals", headers=KEY)
+    assert proposals.status_code == 200
+    ids = [p["id"] for p in proposals.json()["items"]]
+    assert len(ids) == 2
+    before = await _stored(sessionmaker)
+    for proposal_id in ids:
+        for decision in ("approve", "reject"):
+            path = f"/v1/proposals/{proposal_id}/{decision}"
+            refused = await demo_api.post(path, headers=KEY, json={})
+            assert refused.status_code == 403, path
+            assert refused.json() == {"detail": "This is a read-only demo."}
+            assert refused.headers["x-trainsync-demo"] == "read-only"
+    assert await _stored(sessionmaker) == before

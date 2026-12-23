@@ -451,6 +451,12 @@ make demo-check     # scripted: config, seeded reads and 403 writes through the 
   program's two "B" days are seeded as Hevy workouts (P9.19), so the history shows the "Hevy"
   badge and those workouts open read-only; the seed writes no Hevy connection, key or webhook.
   `make demo-check` checks both sources and that `/v1/me/hevy` answers 404.
+- **Goals and proposals** (P9.10): the seed holds a weight goal, a running goal and body fat values, and
+  the reset lets the rules of the weekly reviews write one proposal for the program and one for the calorie
+  target, for the last Sunday that is over. The worker runs no review; approving and rejecting answer 403
+  like every write. The `demo_reset` line counts them (`proposals`, 2 on every weekday), and
+  `make demo-check` checks that one of each kind waits. On Mondays from midnight UTC to the reset at 03:00
+  the one for the target is eight days old and shows as out of date.
 - **Vercel**: the Preview environment points `TRAINSYNC_API_URL` at
   `https://<mac>.<tailnet>.ts.net:8443` ([deploy-vercel.md](deploy-vercel.md)); it holds no key.
 - **Demo login**: the seed owns everything under one published account,
