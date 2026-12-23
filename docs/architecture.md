@@ -1214,8 +1214,10 @@ The code is `modules/apple_health`, the writes are `modules/body`'s; diagram 45.
     `503 not_stored`, `504`, or 60 s without progress once a piece of the run has shown progress) is tried again
     after 2, 4, 8, 16 and 30 s, each time from the count of a `GET` first, and then the upload is broken off with
     "Go on"; `409 wrong_offset` goes on from its `received`, and three in a row break it off; `401` drops the
-    token and reads the import (taken over while it is still `uploading`, else its state); `503 no_room` breaks
-    it off with its `Retry-After` said as a time. The token lives in a holder in memory, never in the page's HTML,
+    token and reads the import: no longer `uploading`, the page shows its state; still `uploading` before its
+    `expires_at`, the page says that the upload was taken over and offers to go on here; past it, up to ten
+    minutes before the sweep, that the upload ran out, with the cancel alone; `503 no_room` breaks it off with
+    its `Retry-After` said as a time. The token lives in a holder in memory, never in the page's HTML,
     a storage, a URL, a cookie or a log line, and goes with the piece that makes the import `queued`, a cancel, a
     `401`, a read that finds the import no longer `uploading` or sent from another tab, "Import another file" and
     the page's unmount. After a reload the page takes the address from `GET /v1/me/apple-health`'s `url`, which
@@ -2148,14 +2150,16 @@ and 42.
     (`explain.py`), in the order above: the read, the count, which it shares with the drafts, the call.
     What leaves (`explanation_facts.py`): for each reason a fixed sentence on what its rule saw, the
     numbers it saw and those that can be counted from them (the sessions, the sets in each, the days a
-    week after); and the first 20 changes with the value before, the value after and, of a number, the
-    difference (of a rename, a schedule, an order or a whole day only that there is one). A sentence
+    week after); the names of the built-in exercises that the reasons and the changes name, one of the
+    user's own as "custom exercise"; and the first 20 changes with the value before, the value after and, of
+    a number, the difference (of a rename, a schedule, an order or a whole day only that there is one). A sentence
     claims what its rule checks and no more. The one weight beside the reps of several sessions is named
     as the top weight of the last of them (`last_session_top_weight_kg`): the sessions before can have had
     another, and a reason does not hold it.
     The weight before a change is the one last lifted, where the reason holds it, and not the start
-    weight the program stores, which can be months old. No place, index, id or date is among them, no name the
-    user gave, and of a `goal_volume_cut` neither the trend weight nor that there is such a goal.
+    weight the program stores, which can be months old. The sentence on a `template_switch` says that the
+    user set a strength goal for that exercise, without its target. No place, index, id or date is among them,
+    no name the user gave, and of a `goal_volume_cut` neither the trend weight nor that there is such a goal.
   - *Its checks*: at most 1200 characters; no number but one that was sent, as it is or rounded
     (`numbers.py` reads digits and the number words of the language); none of the guard rails of
     ADR 0030 broken. A text that fails one is not shown (`503 llm_no_answer`), and no second call is

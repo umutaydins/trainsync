@@ -28,10 +28,11 @@ from trainsync.modules.apple_health.models import ImportFault
 from trainsync.modules.apple_health.staging import Staging
 from trainsync.modules.body.models import MeasurementKind, TotalKind
 
-# The faults after which the samples read before them are stored: the zip was whole and the bytes
-# read were its own, but the XML could not be read to its end. After any other fault the bytes
-# cannot be trusted (a CRC-32 that does not match is known at the member's end alone), or nothing
-# was read.
+# The faults after which the samples read before them are stored: the XML could not be read to its
+# end. The CRC-32 is known at the member's end alone, so it need not have confirmed those bytes,
+# and after two requests with different bytes for one place of the upload they need not be the
+# file's own (ADR 0050, "Update (M8, 2026-12-23)"). After any other fault the bytes cannot be
+# trusted, or nothing was read.
 KEEPS_SAMPLES: Final = frozenset(
     {
         ImportFault.DAMAGED,

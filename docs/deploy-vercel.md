@@ -1,9 +1,11 @@
 # Deploying the dashboard on Vercel (P7.6)
 
 The web app (`web/`) runs on Vercel; the backend stays on the Mac behind Tailscale Funnel
-(P7.3). The browser only talks to Vercel: the BFF there calls the backend server-side
+(P7.3). The browser talks to Vercel: the BFF there calls the backend server-side
 (ADR 0011) with the signed-in user's API session token, which travels sealed (AES-256-GCM) in the
-httpOnly session cookie (ADR 0034). The web holds no API key.
+httpOnly session cookie (ADR 0034). Two things go from the browser to the backend itself (ADR 0011's
+updates): the pieces of an Apple Health export with the reads of how far its upload stands, and Strava's
+sign-in, which ends at the API's callback. The web holds no API key.
 
 ```
 browser ──> https://<project>.vercel.app ──(server-side, Bearer)─────> https://<mac>.<tailnet>.ts.net/v1/*

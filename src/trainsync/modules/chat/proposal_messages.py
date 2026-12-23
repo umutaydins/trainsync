@@ -70,7 +70,7 @@ from trainsync.modules.training.program_snapshot import SnapshotExercise
 # whoever the chat is linked to when one is pressed.
 PREFIX = "pr"
 APPROVE, REJECT, EXPLAIN = "a", "r", "e"
-INBOX = "/proposals"  # the web's page (P9.8, not built yet)
+INBOX = "/proposals"  # the web's inbox of proposals (P9.21)
 
 # The longest message the API's content can make stays under Telegram's 4096 characters with these.
 MAX_LINES = 16  # sentences and places together

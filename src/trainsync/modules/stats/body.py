@@ -3,7 +3,7 @@
 The moving average of a day is the mean of the weights logged in the 7 days ending that day
 (fewer when days are missing). The rate is the least-squares slope of the window's weights per
 day, times 7. The weights are the daily values of `modules/body` (ADR 0042) in the user's zone.
-`body_fat_pct` stays None; P9.8 decides what it shows.
+`body_fat_pct` stays None: the web reads body fat from the body routes (P9.8).
 """
 
 from dataclasses import dataclass

@@ -176,7 +176,7 @@ class NeutralKey(StrEnum):
     MUSCLE_CALVES = "muscle.calves"
     MUSCLE_CORE = "muscle.core"
     # The message of a proposal of targets, around the sentences of `target.*` above (ADR 0046).
-    # `TARGET_STAYS`, `TARGET_LAG` and `TARGET_HEALTH_*` are the web's too (P9.8, not built yet).
+    # The web shows `TARGET_STAYS`, `TARGET_LAG` and `TARGET_HEALTH_*` too, word for word (P9.21).
     TARGETS_TITLE = "targets.title"
     TARGETS_KCAL = "targets.kcal"
     TARGETS_KCAL_NEW = "targets.kcal_new"

@@ -3,7 +3,7 @@
  * each awaited before the next is cut, each from the byte the server's last answer named. After a
  * failed piece the loop waits, reads the upload's state and goes on from the server's count, never
  * from one the page kept: a piece the server counted whose answer was lost is not sent again, and
- * one it did not count is (the API cuts back what a broken piece left).
+ * one it did not count is (the next pieces are written over what a broken one left).
  *
  * | The piece's answer                          | The loop                                          |
  * | ------------------------------------------- | ------------------------------------------------- |

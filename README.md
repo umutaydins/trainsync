@@ -319,9 +319,11 @@ the BFF route `/api/ts/v1/*`, which forwards only allowlisted method + path pair
 account under `/v1/me`, owner-only `/v1/admin`, plus CSRF-checked JSON writes for training,
 nutrition, check-ins and the account)
 ([ADR 0011](docs/decisions/0011-server-side-bff.md), [ADR 0034](docs/decisions/0034-accounts-and-opaque-sessions.md)).
-One exception (P9.20, ADR 0011's update): the pieces of an Apple Health export, and the reads of
+Two exceptions (ADR 0011's updates). The pieces of an Apple Health export, and the reads of
 how far its upload stands, go from the browser straight to the API's `/v1/health/imports/…`, under a
-token of that one import and without a cookie; the BFF forwards nothing of that path.
+token of that one import and without a cookie; the BFF forwards nothing of that path (P9.20). And
+Strava's sign-in sends the browser through the API's callback, `/auth/strava/callback`, which sends it
+back to the web.
 Own route handlers: `/api/auth/{login,logout,register,registration,reset}`, `/api/strava/connect`,
 `/api/account` (delete) and `/api/account/export`. A 401 from the API clears the cookie and sends
 the browser to `/login`.
@@ -421,10 +423,10 @@ Gym training and food logging next to the Strava data (per user since Phase 8), 
   what stands waits as a proposal that you approve or reject. You can also have a proposal explained.
   Both happen only when you ask, and each is one paid request to Anthropic. A draft sends your text as
   you wrote it and the program's plan: its goal and weekdays, and each exercise with its muscle,
-  equipment, sets, reps and rest. An explanation sends the exercises and the numbers of the proposal,
-  the weights you lifted among them; a calorie or protein target is explained by a fixed text, without
-  a request. Your body weight, your food, dates and the names you gave are not sent. **Read the
-  proposal's own reasons beside an explanation**: its numbers are checked, but about half of the wrong
+  equipment, sets, reps and rest. An explanation sends the proposal's reasons, a strength goal of yours
+  among them, its exercises and its numbers, the weights you lifted among them; a calorie or protein
+  target is explained by a fixed text, without a request. Your body weight, your food, dates and the
+  names you gave are not sent. **Read the proposal's own reasons beside an explanation**: its numbers are checked, but about half of the wrong
   small counts in made-up texts passed. And write nothing about your health in the request: one that
   speaks of pain or illness is meant to stay here, but the app knows few of those words
   ([ADR 0047](docs/decisions/0047-llm-drafts-judged-by-the-rules.md)). While it is on, the web's inbox has
@@ -942,7 +944,7 @@ curl -s http://localhost:8000/metrics | grep strava_
 | Command | What it checks |
 |---|---|
 | `make verify` | ruff (lint + format), mypy `--strict` on `src/`, `fake_strava/` and `fake_hevy/`, unit and integration tests (testcontainers Postgres + Redis + fake_strava), branch coverage ≥ 85% (currently 97%) |
-| `make test-fault` | one fault-injection test per row of the [failure-modes table](docs/architecture.md#failure-modes-this-design-handles) |
+| `make test-fault` | the fault-injection suite: killed workers, provider outages, 429 bursts, duplicate and missed webhooks. Each row of the [failure-modes table](docs/architecture.md#failure-modes-this-design-handles) names what proves it: one of these, another test, or an owner check |
 | `make audit` | `pip-audit` over every locked dependency (hash-pinned) |
 | `make compose-smoke` | builds the images, starts the whole stack (including `web` and `bot`) with healthchecks, runs the OAuth flow, checks the web login gate, the BFF and that no response carries the API key, runs the commands of both Apple Health guides as they print them (the import's with a made-up export whose upload breaks off and goes on), tears down |
 | `make web-verify` | web: locked install, eslint (incl. the layer boundaries), `tsc`, Vitest (BFF, access gate, every UI primitive with role, keyboard and axe, pages, tr/en message key parity, no raw colours outside the tokens), `next build` with canary secrets, then a scan that fails if any secret is in a browser-served file |
@@ -1011,7 +1013,7 @@ workflow (manual dispatch) runs the same on a GitHub-hosted runner and uploads t
 | [0008](docs/decisions/0008-webhook-retry-and-dead-letters.md) | Webhook retry cron with backoff; dead letters kept in place |
 | [0009](docs/decisions/0009-keyset-pagination.md) | Keyset pagination over offset |
 | [0010](docs/decisions/0010-metrics-per-process.md) | Prometheus metrics: one registry per process |
-| [0011](docs/decisions/0011-server-side-bff.md) | Server-side BFF instead of calling the API from the browser; one exception since P9.3, the upload of an Apple Health export under its import's own token |
+| [0011](docs/decisions/0011-server-side-bff.md) | Server-side BFF instead of calling the API from the browser; two exceptions: Strava's sign-in through the API's callback, and since P9.3 the upload of an Apple Health export under its import's own token |
 | [0012](docs/decisions/0012-telegram-first-behind-a-notifier.md) | Telegram first, behind a `Notifier` interface |
 | [0013](docs/decisions/0013-plain-httpx-for-the-telegram-bot.md) | Plain httpx for the Telegram bot, not aiogram |
 | [0014](docs/decisions/0014-llm-as-a-planner-over-the-read-api.md) | LLM as a planner over the read API, never as a data source |
@@ -1061,4 +1063,4 @@ workflow (manual dispatch) runs the same on a GitHub-hosted runner and uploads t
 - [x] Phase 6 — Strength training, programs and nutrition
 - [ ] Phase 7 — Deploy (Mac backend + Vercel web) — built and tested; waiting for the owner checks in [docs/operations.md](docs/operations.md#owner-checks) ([evidence](docs/phases/phase-7-deploy.md#evidence))
 - [x] Phase 8 — Multi-user (invite-only accounts, per-user data, Strava and Telegram) and progress statistics (P8.10 API, P8.11 bot `/stats` and weekly / monthly digests), and the new web UI (P8.12–P8.17: design tokens and primitives, tr/en, sign-up, onboarding, settings, admin, Today, Progress, Workout, Food, e2e + axe + Lighthouse gate, [ADR 0039](docs/decisions/0039-web-ui-stack.md)) — deployed together with Phase 7 once its owner checks pass
-- [ ] Phase 9 — Body composition, Apple Health and adaptive programs, and Hevy sync (workouts in, routines out; P9.11–P9.19, [ADR 0040](docs/decisions/0040-hevy-per-user-keys-event-sync-and-routine-push.md)) — Hevy (P9.11–P9.19) built and tested; waiting for the owner checks 39–54 in [docs/operations.md](docs/operations.md#owner-checks) ([evidence](docs/phases/phase-9-body-and-adaptive-programs.md#evidence)). Body measurements and goals (P9.1) and program versions (P9.4) done, the adaptive training engine (P9.5, [ADR 0045](docs/decisions/0045-weekly-proposals-from-fixed-rules.md)) built and tested, the adaptive nutrition targets (P9.6, [ADR 0046](docs/decisions/0046-calorie-targets-with-hard-limits.md)) built and tested, drafts and explanations by a language model (P9.7, [ADR 0047](docs/decisions/0047-llm-drafts-judged-by-the-rules.md)) built and tested against a fake model and off by default, the proposals with their buttons and the week's summary in the Telegram chat (P9.9, [ADR 0048](docs/decisions/0048-proposals-in-the-chat-one-weekly-message.md)) built and tested against a fake Telegram; Apple Health by an iOS Shortcut (P9.2, [ADR 0049](docs/decisions/0049-apple-health-by-shortcut-a-token-per-user.md), [guide](docs/apple-health-shortcut.md)) built and tested without an iPhone, its owner checks 55–67 open; the progress hub on the web (P9.8: body and strength charts, goals and program versions) built and tested; the web's proposals inbox, calorie and protein targets, Apple Health page and privacy page (P9.21) built and tested; the import of an Apple Health export (P9.3, [ADR 0050](docs/decisions/0050-apple-health-export-upload-in-pieces-read-as-a-stream.md), [guide](docs/apple-health-import.md)) built and tested without an iPhone or the real server, its owner checks 68–75 open; its upload on the web's Apple Health page (P9.20) built and tested in Chromium against the compose stack, not yet on an iPhone (owner check 75); the phase's gate (P9.10) not started
+- [ ] Phase 9 — Body composition, Apple Health and adaptive programs, and Hevy sync — built and tested; waiting for the owner checks 39–75 in [docs/operations.md](docs/operations.md#owner-checks) ([evidence](docs/phases/phase-9-body-and-adaptive-programs.md#evidence))

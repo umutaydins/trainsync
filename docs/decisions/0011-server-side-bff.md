@@ -172,3 +172,10 @@ by `POST /v1/me/apple-health/imports` through the BFF, shown once, stored as its
 `PUT /v1/health/imports/{id}/pieces/{offset}` of its import and nothing else. The API answers CORS for those two paths
 alone and for one origin, that of `DASHBOARD_PUBLIC_URL`, without credentials; no other route answers a foreign origin,
 and a preview deployment gets no upload (ADR 0050).
+
+## Update (P9.10, 2026-12-23)
+The update above names one exception to "The browser never talks to the API". There is a second, older one: Strava's
+sign-in. `/api/strava/connect` asks the API for Strava's address and sends the browser there, and Strava sends it on to
+the API's `GET /auth/strava/callback`, which answers with a redirect to an allowlisted page of the web (ADR 0015,
+ADR 0037). What goes through the browser there is Strava's `code` and the signed `state`, no session token and no API
+key, and no script reads an answer of the API. Nothing changed in the code; this record did not say it.

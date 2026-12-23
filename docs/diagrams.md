@@ -148,7 +148,6 @@ flowchart LR
     tokens -- "lock" --> redis
     budget -- "usage" --> redis
     breaker -- "state" --> redis
-    read -- "status: budget, breakers" --> redis
     sclient -- "HTTPS (httpx)" --> strava
     hclient --> hbudget
     hclient --> hbreaker
@@ -159,13 +158,12 @@ flowchart LR
     hevyr -- "check the key at connect" --> hclient
     hevyr -- "connections, keys, links" --> pg
     hevyr -- "enqueue first import, template sync, body read, re-projection, routine push" --> redis
-    read -- "training routes: enqueue hevy_push_routines by name (P9.17)" --> redis
     hjobs --> haccess
     haccess -- "exercise templates, workout events, body measurements (P9.16) · routines, folders, templates written (P9.17)" --> hclient
     hjobs -- "links, exercises, Hevy workouts, Hevy body measurements, routine mapping" --> pg
     worker -- "upsert" --> pg
     read -- "SELECT" --> pg
-    read -- "stats cache (data version key)" --> redis
+    read -- "status: budget, breakers<br/>stats cache (data version key)<br/>training routes: enqueue hevy_push_routines by name (P9.17)" ---> redis
 
     browser -- "session cookie" --> gate
     gate --> pages
@@ -208,7 +206,7 @@ flowchart LR
     principal --> props
     props -- "proposals, an approval's program version (P9.5) or targets (P9.6)" --> pg
     review -- "reads training, check-ins, goals, food log, weights · writes proposals, a program's minor changes" --> pg
-    props -- "enqueue hevy_push_routines by name (P9.5)" --> redis
+    props -- "enqueue hevy_push_routines by name (P9.5)" ---> redis
     review -- "enqueue hevy_push_routines by name (P9.5)" --> redis
     digest -- "sendMessage" --> telegram
 ```
@@ -292,21 +290,20 @@ flowchart TB
 
 ## 2. Deployment diagram (docker compose)
 
+The stack in three pictures: the processes with their stores, the two imitations of a provider, and what is
+called outside the machine.
+
 ```mermaid
 flowchart TB
     browser(["Browser / curl<br/>on host"])
-    telegram[("api.telegram.org<br/>(only with TELEGRAM_BOT_TOKEN)")]
-    anthropic[("Anthropic API<br/>(only with ANTHROPIC_API_KEY)")]
 
     subgraph host["Docker host"]
         subgraph net["compose network"]
             web["web<br/>Next.js standalone :3000"]
+            bot["bot<br/>python -m trainsync.entrypoints.bot<br/>metrics :9101"]
             api["api<br/>uvicorn :8000"]
             worker["worker<br/>arq · metrics :9100"]
-            bot["bot<br/>python -m trainsync.entrypoints.bot<br/>metrics :9101"]
             migrate["migrate<br/>alembic upgrade head<br/>(one-shot)"]
-            fake["fake-strava<br/>uvicorn :8001"]
-            fakehevy["fake-hevy<br/>uvicorn :8002"]
             pg[("postgres:16<br/>volume pgdata")]
             rd[("redis:7<br/>volume redisdata")]
         end
@@ -316,8 +313,6 @@ flowchart TB
     browser -- ":8000" --> api
     browser -- ":9100 (metrics)" --> worker
     browser -- ":9101 (metrics)" --> bot
-    browser -- ":8001 (OAuth authorize)" --> fake
-    browser -. ":8002 (fake Hevy API, /_control)" .-> fakehevy
     web -- "http://api:8000 + Bearer session token" --> api
     bot -- "http://api:8000 + service key + X-Acting-User" --> api
     migrate --> pg
@@ -326,12 +321,44 @@ flowchart TB
     worker --> pg
     worker --> rd
     bot -- "assistant rate limit,<br/>explanations asked for (P9.9)" --> rd
+```
+
+The imitations of Strava and Hevy, for development and tests:
+
+```mermaid
+flowchart TB
+    browser(["Browser / curl<br/>on host"])
+
+    subgraph net["compose network"]
+        api["api"]
+        worker["worker"]
+        fake["fake-strava<br/>uvicorn :8001"]
+        fakehevy["fake-hevy<br/>uvicorn :8002"]
+    end
+
+    browser -- ":8001 (OAuth authorize)" --> fake
+    browser -. ":8002 (fake Hevy API, /_control)" .-> fakehevy
     api -- "token exchange" --> fake
     worker -- "API calls" --> fake
     fake -. "webhook events" .-> api
     api -. "key check at connect (only with HEVY_ENABLED)" .-> fakehevy
     worker -. "Hevy calls (only with HEVY_ENABLED)" .-> fakehevy
     fakehevy -. "webhook (sent through /_control)" .-> api
+```
+
+Outside the machine:
+
+```mermaid
+flowchart TB
+    subgraph net["compose network"]
+        worker["worker"]
+        bot["bot"]
+        api["api"]
+    end
+
+    telegram[("api.telegram.org<br/>(only with TELEGRAM_BOT_TOKEN)")]
+    anthropic[("Anthropic API<br/>(only with ANTHROPIC_API_KEY)")]
+
     bot -- "getUpdates / sendMessage" --> telegram
     worker -- "notifications" --> telegram
     bot -. "questions" .-> anthropic
@@ -579,6 +606,7 @@ erDiagram
     food_favorites {
         bigint user_id PK, FK
         bigint food_id PK, FK
+        timestamptz created_at
     }
     food_logs {
         bigint id PK
@@ -1491,9 +1519,10 @@ sequenceDiagram
 
 ## 11. Sequence — dashboard request through the BFF
 
-The browser talks to the web server alone, with one exception (ADR 0011's update): the pieces of an
+The browser talks to the web server alone, with two exceptions (ADR 0011's updates). The pieces of an
 Apple Health export, and the reads of how far its upload stands, go from the browser straight to the
-API's `/v1/health/imports/…`, under a token of that one import (section 45). The web holds no API key:
+API's `/v1/health/imports/…`, under a token of that one import (section 45). And Strava's sign-in sends
+the browser through the API's callback, `/auth/strava/callback` (section 5). The web holds no API key:
 the user's API session token is sealed in the `ts_session` cookie (AES-256-GCM,
 `DASHBOARD_SESSION_SECRET`) and added as `Authorization: Bearer` in one place, `lib/upstream.ts`
 (ADR 0011, ADR 0034). A 401 from the API clears the cookie and sends the browser to `/login`.
@@ -2995,6 +3024,10 @@ sequenceDiagram
 A chat that is not that user's any more gets nothing. Whenever no text was sent the key goes, also where
 Telegram did not take it and where the bot stops: then the next press asks again.
 
+The path from the scale to the program goes through four sections: a weighing reaches the table (44), the
+weekly reviews read it with everything else and propose (41), a proposal waits, is decided or expires (42), and
+the chat shows it with its buttons (43).
+
 ## 44. Sequence — from the scale to the table, Apple Health (P9.2, ADR 0049)
 
 A weighing on its way into `body_measurements`, as flow 1h of [architecture.md](architecture.md) has it.
@@ -3092,7 +3125,7 @@ sequenceDiagram
         alt sent before, or at another byte
             API-->>U: 200 with the state, or 409 with received
         else
-            API->>F: cut back to the offset,<br/>write as it comes, fsync
+            API->>F: write at the offset<br/>as it comes, fsync
             API->>DB: BEGIN, the import's row by the same token,<br/>received + the piece's bytes, COMMIT
             API-->>U: 200 with the new received
         end
