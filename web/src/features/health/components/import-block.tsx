@@ -22,6 +22,7 @@ type View =
   | "tokening"
   | "broken"
   | "takenOver"
+  | "ranOut"
   | "queued"
   | "reading"
   | "noLocks"
@@ -37,7 +38,7 @@ function viewOf(up: ImportUpload, formFor: number | null): View {
   if (up.local.kind === "sending") return "sending";
   if (up.local.kind === "tokening") return "tokening";
   if (up.local.kind === "broken") return "broken";
-  if (up.local.kind === "takenOver") return "takenOver";
+  if (up.local.kind === "takenOver" || up.local.kind === "ranOut") return up.local.kind;
   if (imp.state === "queued") return "queued";
   if (imp.state === "reading") return "reading";
   if (up.supported === false) return "noLocks";
@@ -46,12 +47,32 @@ function viewOf(up: ImportUpload, formFor: number | null): View {
   return "resume";
 }
 
-/** A size as the Files app shows it: decimal kB, MB or GB with one decimal, in the user's language. */
-function useSize(): (bytes: number) => string {
+type Scale = readonly [divisor: number, unit: string];
+
+function scaleOf(bytes: number): Scale {
+  return bytes >= 1e9 ? [1e9, "gigabyte"] : bytes >= 1e6 ? [1e6, "megabyte"] : [1e3, "kilobyte"];
+}
+
+interface Sizes {
+  /** A size as the Files app shows it: decimal kB, MB or GB with one decimal, in the user's language. */
+  size(bytes: number): string;
+  /** Two different sizes for one sentence: rounded, or in bytes where the rounded ones are the same. */
+  apart(one: number, other: number): [string, string];
+}
+
+function useSizes(): Sizes {
   const format = useFormatter();
-  return (bytes) => {
-    const [value, unit] = bytes >= 1e9 ? [bytes / 1e9, "gigabyte"] : bytes >= 1e6 ? [bytes / 1e6, "megabyte"] : [bytes / 1e3, "kilobyte"];
-    return format.number(value, { style: "unit", unit, unitDisplay: "short", minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const shown = (bytes: number, [divisor, unit]: Scale): string =>
+    format.number(bytes / divisor, { style: "unit", unit, unitDisplay: "short", minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const exact = (bytes: number): string => format.number(bytes, { style: "unit", unit: "byte", unitDisplay: "long" });
+  const size = (bytes: number): string => shown(bytes, scaleOf(bytes));
+  return {
+    size,
+    apart: (one, other) => {
+      // Compared in one unit, the larger's: "1,000.0 kB" and "1.0 MB" are the same size too.
+      const scale = scaleOf(Math.max(one, other));
+      return shown(one, scale) === shown(other, scale) ? [exact(one), exact(other)] : [size(one), size(other)];
+    },
   };
 }
 
@@ -80,7 +101,7 @@ export function ImportBlock({
   const states = useTranslations("common.states");
   const token = useTranslations("health.token");
   const format = useFormatter();
-  const size = useSize();
+  const { size, apart } = useSizes();
   const up = useImportUpload({ initial, statusUrl, pollMs, makeSecret: createSecret, now });
   const [file, setFile] = useState<File | null>(null);
   const [formFor, setFormFor] = useState<number | null>(null);
@@ -95,8 +116,10 @@ export function ImportBlock({
     switch (notice.kind) {
       case "refusal":
         return t(`refusal.${notice.key}`, { time: notice.time === undefined ? "" : when(notice.time) });
-      case "wrongFile":
-        return t("wrongFile", { picked: size(notice.picked), size: size(notice.size) });
+      case "wrongFile": {
+        const [picked, started] = apart(notice.picked, notice.size);
+        return t("wrongFile", { picked, size: started });
+      }
       case "noAddress":
         return t("noAddress");
       case "backendDown":
@@ -258,15 +281,17 @@ export function ImportBlock({
         );
       }
       case "takenOver":
+      case "ranOut":
         if (!imp) return null;
         return (
           <>
             {progress(imp.received, imp.size, t("sending", { sent: size(imp.received), size: size(imp.size) }))}
             <p role="alert" className="rounded-control bg-bad-soft px-3 py-2 font-medium text-bad">
-              {t("takenOver")}
+              {t(view)}
             </p>
             <div className="flex flex-wrap gap-2">
-              {goOnButton(t("goOnHere"))}
+              {/* Past its 24 hours the upload gets no new token: the cancel alone, as for a refused piece. */}
+              {view === "takenOver" ? goOnButton(t("goOnHere")) : null}
               {cancelButton}
             </div>
           </>

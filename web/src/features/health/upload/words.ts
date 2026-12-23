@@ -41,14 +41,15 @@ export const STATE_KEYS: Record<ImportState, string> = {
 /**
  * The messages that say each refusal. A code the page meets on two routes has two (`too_large` of the
  * open and of a piece, `no_room` of the open and of a piece); `too_many_imports` has one with the time
- * and one without; the three a piece's loop handles by itself say what the page then does.
+ * and one without; `credential_refused` one before the upload's 24 hours ran out and one after; the
+ * three a piece's loop handles by itself say what the page then does.
  */
 export const REFUSAL_KEYS: Record<RefusalCode, readonly string[]> = {
   too_large: ["refusal.too_large", "refusal.piece_too_large"],
   import_open: ["refusal.import_open"],
   too_many_imports: ["refusal.too_many_imports", "refusal.too_many_imports_later"],
   no_room: ["refusal.no_room", "refusal.no_room_piece"],
-  credential_refused: ["takenOver"],
+  credential_refused: ["takenOver", "ranOut"],
   length_required: ["refusal.length_required"],
   wrong_offset: ["otherSender"],
   not_stored: ["retrying"],
@@ -62,7 +63,7 @@ export type Keeps =
   | "samples"
   /** Nothing of the file was stored: the zip itself was refused before any record. */
   | "nothing"
-  /** Reading stopped on the system's side: what was stored before stays, the counts are the last read's. */
+  /** Reading stopped on the system's side: what was stored before stays, the counts, if any, are the last read's. */
   | "stopped";
 
 export const FAULT_KEEPS: Record<ImportFault, Keeps> = {
@@ -86,6 +87,16 @@ export const FAULT_KEEPS: Record<ImportFault, Keeps> = {
 /** The message of a fault: one key per code, under `health.import.fault`. */
 export function faultKey(fault: ImportFault): string {
   return `fault.${fault}`;
+}
+
+/**
+ * The message of what a fault keeps, under `health.import.keeps`. A read that stopped before it wrote
+ * anything has no counts (each claim of a read empties them), and the page shows none: its words name
+ * the counts only when `countsShown`.
+ */
+export function keepsKey(fault: ImportFault, countsShown: boolean): string {
+  const keeps = FAULT_KEEPS[fault];
+  return `keeps.${keeps === "stopped" && countsShown ? "stopped_counts" : keeps}`;
 }
 
 /** The message of a code of `left_out`, under `health.import.leftOut`. */

@@ -19,6 +19,7 @@ import {
   STATE_KEYS,
   TOTAL_KINDS,
   faultKey,
+  keepsKey,
   leftOutKey,
   nextOpenAt,
   refusalOf,
@@ -101,7 +102,7 @@ describe("every code of the API has words in en and tr (Fixed 5, A3)", () => {
       ...listOf("RefusalCode").flatMap((code) => REFUSAL_KEYS[code as keyof typeof REFUSAL_KEYS] ?? [`(none for ${code})`]),
       ...listOf("ImportFault").flatMap((fault) => [
         faultKey(fault as (typeof IMPORT_FAULTS)[number]),
-        `keeps.${FAULT_KEEPS[fault as keyof typeof FAULT_KEEPS] ?? `(none for ${fault})`}`,
+        ...[false, true].map((countsShown) => keepsKey(fault as (typeof IMPORT_FAULTS)[number], countsShown)),
       ]),
       ...listOf("LeftOutCode").map((code) => leftOutKey(code as (typeof LEFT_OUT_CODES)[number])),
       ...[...listOf("MeasurementKind"), ...listOf("TotalKind")].map((kind) => `kinds.${kind}`),

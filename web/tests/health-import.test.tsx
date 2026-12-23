@@ -238,7 +238,7 @@ describe("the import's states, from an answer, in en and tr (plan section 1)", (
     [
       "failed on the system's side",
       importOf({ state: "failed", error: "worker_stopped", counts: COUNTS }),
-      (lang) => [T[lang]("fault.worker_stopped"), T[lang]("keeps.stopped"), T[lang]("totalsNote")],
+      (lang) => [T[lang]("fault.worker_stopped"), T[lang]("keeps.stopped_counts"), T[lang]("totalsNote")],
     ],
     ["cancelled, with counts", importOf({ state: "cancelled", counts: COUNTS }), (lang) => [T[lang]("state.cancelled"), T[lang]("counts.title")]],
     ["expired", importOf({ state: "expired" }), (lang) => [T[lang]("state.expired")]],
@@ -368,7 +368,7 @@ describe("the words of every fault and left-out code, in en and tr (Fixed 5)", (
       ],
       stopped_too_often: [
         "Reading this file stopped three times, so it is not tried again. Export again; if the same happens, this file cannot be imported yet.",
-        "What was stored before reading stopped stays; the counts below are those of the last read.",
+        "What was stored before reading stopped stays.",
       ],
     };
     for (const [fault, [words, keeps]] of Object.entries(expected)) {
@@ -377,6 +377,27 @@ describe("the words of every fault and left-out code, in en and tr (Fixed 5)", (
       unmount();
     }
   });
+
+  // Each claim of a read empties the counts, so a read that stopped before it wrote anything has none to
+  // show: the usual case of both faults (QA round 1, finding 4).
+  const STOPPED = {
+    en: ["What was stored before reading stopped stays.", "What was stored before reading stopped stays; the counts below are those of the last read."],
+    tr: ["Okuma durmadan önce saklananlar kalır.", "Okuma durmadan önce saklananlar kalır; aşağıdaki sayılar son okumanınkiler."],
+  } as const;
+
+  it.each((["stopped_too_often", "worker_stopped"] as const).flatMap((fault) => (["en", "tr"] as const).map((lang) => [fault, lang] as const)))(
+    "%s names the counts only when the page shows them (%s)",
+    (fault, lang) => {
+      const [alone, withCounts] = STOPPED[lang];
+      const without = renderBlock(importOf({ state: "failed", error: fault }), lang);
+      expect(screen.queryByTestId("health-import-counts")).not.toBeInTheDocument();
+      expect(screen.getByTestId("health-import-fault").lastElementChild).toHaveTextContent(new RegExp(`^${alone.replaceAll(".", "\\.")}$`));
+      without.unmount();
+      renderBlock(importOf({ state: "failed", error: fault, counts: COUNTS }), lang);
+      expect(screen.getByTestId("health-import-counts")).toBeInTheDocument();
+      expect(screen.getByTestId("health-import-fault").lastElementChild).toHaveTextContent(withCounts);
+    },
+  );
 
   it.each(["en", "tr"] as const)("every left-out code has its words, with its count and bound (%s)", (lang) => {
     const T = translate(lang);
@@ -498,7 +519,7 @@ describe("sending (plan sections 2 to 4, fake timers)", () => {
     await startUpload();
     await reply(await piece(0), 200, upState(PIECE));
     await fail(await piece(PIECE));
-    expect(screen.getByRole("status")).toHaveTextContent("The connection broke off. Trying again in 2 s.");
+    expect(screen.getByRole("status")).toHaveTextContent("The upload was interrupted. Trying again in 2 s.");
     await pass(1_999);
     expect(wire.pending()).toEqual([]);
     await pass(1);
@@ -531,6 +552,8 @@ describe("sending (plan sections 2 to 4, fake timers)", () => {
 });
 
 describe("one sender at a time (Fixed 2, fake timers)", () => {
+  const OTHER_TAB = "This upload is being sent from another tab or window of this browser. Close that one to go on here.";
+
   beforeEach(() => {
     vi.useFakeTimers({ now: NOW });
   });
@@ -545,9 +568,7 @@ describe("one sender at a time (Fixed 2, fake timers)", () => {
     const b = within(tabB.container);
     await flush();
     expect(b.getByTestId("health-import")).toHaveAttribute("data-view", "otherTab");
-    expect(b.getByRole("status")).toHaveTextContent(
-      "This upload is being sent from another tab or window of this browser. Close that one to go on here.",
-    );
+    expect(b.getByRole("status")).toHaveTextContent(OTHER_TAB);
     expect(b.queryByRole("button", { name: "Go on" })).not.toBeInTheDocument();
     expect(b.queryByLabelText("Health export (zip)")).not.toBeInTheDocument();
     expect(b.getByRole("button", { name: "Cancel the import" })).toBeInTheDocument();
@@ -565,6 +586,79 @@ describe("one sender at a time (Fixed 2, fake timers)", () => {
     expect(b.getByText("The whole file has arrived and waits to be read.")).toBeInTheDocument();
     expect(wire.requests.filter((r) => r.via === "xhr")).toHaveLength(3);
     expect(holders.map((holder) => holder.get())).toEqual([null, null]);
+  });
+
+  it("two tabs that both offer Go on after a reload: the second is refused, asks no token and sends nothing", async () => {
+    const a = within(renderWithIntl(block(importOf({ size: SIZE, received: PIECE }))).container);
+    const b = within(renderWithIntl(block(importOf({ size: SIZE, received: PIECE }))).container);
+    await flush();
+    chooseFile(fileOf(), a);
+    chooseFile(fileOf(), b);
+    fireEvent.click(a.getByRole("button", { name: "Go on" }));
+    await reply(await next("POST", BFF_TOKEN), 201, { authorization: AUTH2, expires_at: EXPIRES, received: PIECE });
+    await reply(await next("GET", UPLOAD_URL), 200, upState(PIECE));
+    const second = await piece(PIECE);
+    // No poll has run yet: B still offers Go on, and only the lock can refuse it.
+    expect(b.getByTestId("health-import")).toHaveAttribute("data-view", "resume");
+    const before = wire.requests.length;
+    fireEvent.click(b.getByRole("button", { name: "Go on" }));
+    await flush();
+    expect(wire.requests.slice(before).map((r) => `${r.method} ${r.url}`)).toEqual([]);
+    expect(b.getByTestId("health-import")).toHaveAttribute("data-view", "otherTab");
+    expect(b.getByRole("status")).toHaveTextContent(OTHER_TAB);
+    expect(held()).toEqual([AUTH2, null]);
+
+    // A goes on undisturbed, with its own token.
+    await reply(second, 200, upState(2 * PIECE));
+    await reply(await piece(2 * PIECE), 200, upState(SIZE, "queued"));
+    expect(a.getByTestId("health-import")).toHaveAttribute("data-view", "queued");
+    expect(wire.requests.filter((r) => r.url === BFF_TOKEN)).toHaveLength(1);
+    expect(held()).toEqual([null, null]);
+    trace([AUTH2]);
+  });
+
+  /** A broken off with its credential held; B, opened after it, goes on with a new token and holds the lock. */
+  async function brokenWhileAnotherGoesOn() {
+    const a = within(renderWithIntl(block(null)).container);
+    await startUpload(a);
+    await reply(await piece(0), 503, { code: "no_room", detail: "…" }, { "Retry-After": "3600" });
+    expect(a.getByTestId("health-import")).toHaveAttribute("data-view", "broken");
+    const b = within(renderWithIntl(block(importOf({ size: SIZE, received: 0 }))).container);
+    await flush();
+    chooseFile(fileOf(), b);
+    fireEvent.click(b.getByRole("button", { name: "Go on" }));
+    await reply(await next("POST", BFF_TOKEN), 201, { authorization: AUTH2, expires_at: EXPIRES, received: 0 });
+    const read = await next("GET", UPLOAD_URL);
+    expect(held()).toEqual([AUTH, AUTH2]);
+    return { a, b, read };
+  }
+
+  it("a broken-off tab's Go on while another tab sends: refused, nothing sent, its credential dropped", async () => {
+    const { a, b, read } = await brokenWhileAnotherGoesOn();
+    expect(a.getByTestId("health-import")).toHaveAttribute("data-view", "broken");
+    const before = wire.requests.length;
+    fireEvent.click(a.getByRole("button", { name: "Go on" }));
+    await flush();
+    expect(wire.requests.slice(before).map((r) => `${r.method} ${r.url}`)).toEqual([]);
+    expect(a.getByTestId("health-import")).toHaveAttribute("data-view", "otherTab");
+    expect(a.getByRole("status")).toHaveTextContent(OTHER_TAB);
+    expect(held()).toEqual([null, AUTH2]);
+
+    await reply(read, 200, upState(0));
+    await sendRest(0);
+    expect(b.getByTestId("health-import")).toHaveAttribute("data-view", "queued");
+    expect(held()).toEqual([null, null]);
+    trace([AUTH, AUTH2]);
+  });
+
+  it("a broken-off tab's own read that finds another tab sending drops its credential", async () => {
+    const { a, read } = await brokenWhileAnotherGoesOn();
+    await pass(POLL_MS);
+    await reply(await next("GET", BFF_IMPORT), 200, importOf({ size: SIZE, received: 0 }));
+    expect(a.getByTestId("health-import")).toHaveAttribute("data-view", "otherTab");
+    expect(held()).toEqual([null, AUTH2]);
+    trace([AUTH, AUTH2]);
+    expect(read.done).toBe(false);
   });
 
   it("a cancel from the second tab: the first one's next piece meets the 401 and shows how it ended", async () => {
@@ -697,6 +791,24 @@ describe("the credential after every way an upload ends (Fixed 3, fake timers)",
     trace([AUTH]);
   });
 
+  it.each(["a piece is in flight", "the page waits to try again"] as const)("held while %s, in no place", async (when) => {
+    renderBlock(null);
+    await startUpload();
+    await reply(await piece(0), 200, upState(PIECE));
+    const second = await piece(PIECE);
+    await act(async () => second.progress(500_000));
+    if (when === "a piece is in flight") {
+      expect(second.done).toBe(false);
+    } else {
+      await fail(second);
+      expect(screen.getByRole("status")).toHaveTextContent("Trying again in 2 s.");
+      expect(wire.pending()).toEqual([]);
+    }
+    expect(screen.getByTestId("health-import")).toHaveAttribute("data-view", "sending");
+    expect(held()).toEqual([AUTH]);
+    trace([AUTH]);
+  });
+
   it("cancelled while a piece is in flight", async () => {
     renderBlock(null);
     await startUpload();
@@ -757,7 +869,7 @@ describe("the credential after every way an upload ends (Fixed 3, fake timers)",
     await reply(await piece(0), 200, upState(PIECE));
     await failUntilBroken();
     expect(screen.getByTestId("health-import-broken")).toHaveTextContent(
-      "The upload stopped at 1.0 MB of 2.5 MB. Check your connection, then go on: it continues from what trainsync has.",
+      "The upload stopped at 1.0 MB of 2.5 MB. Go on: it continues from what trainsync has. If it stops again, check your connection or wait a few minutes.",
     );
     expect(screen.getByRole("button", { name: "Go on" })).toBeEnabled();
     expect(held()).toEqual([AUTH]);
@@ -866,6 +978,13 @@ describe("the trace check finds what it is for (plan section 3)", () => {
       /an attribute or a field holds the secret/,
     ],
     ["sessionStorage", () => window.sessionStorage.setItem("x", AUTH), /sessionStorage holds the secret/],
+    [
+      "window.name",
+      () => {
+        window.name = secret;
+      },
+      /window.name holds the secret/,
+    ],
     ["the URL's hash", () => window.history.replaceState(null, "", `/#${encodeURIComponent(AUTH)}`), /location.hash holds the secret/],
     ["console.debug", () => console.debug({ authorization: AUTH }), /console.debug holds the secret/],
     ["console.info", () => console.info("open", secret), /console.info holds the secret/],
@@ -926,6 +1045,107 @@ describe("Go on after a break, and the words of a break (C2)", () => {
     await failUntilBroken();
     expect(screen.getByTestId("health-import-broken")).toHaveTextContent("The upload stopped at 1.0 MB of 2.5 MB.");
     expect(screen.queryByText(/cannot reach/)).not.toBeInTheDocument();
+  });
+});
+
+describe("the words of a break and of a refused token hold for each case they stand for (QA round 1, findings 5 and 6)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW });
+  });
+
+  /** An upload started in `lang`, its first piece out. */
+  async function startIn(lang: Locale, now?: () => number): Promise<WireRequest> {
+    const T = translate(lang);
+    renderBlock(null, lang, STATUS_URL, now);
+    fireEvent.change(screen.getByLabelText(T("file")), { target: { files: [fileOf()] } });
+    fireEvent.click(screen.getByRole("button", { name: T("start") }));
+    await reply(await next("POST", BFF_LIST), 201, OPENED);
+    return piece(0);
+  }
+
+  const RETRYING = { en: "The upload was interrupted. Trying again in 2 s.", tr: "Yükleme kesintiye uğradı. 2 sn sonra yeniden deneniyor." };
+  const BROKEN = {
+    en: "Go on: it continues from what trainsync has. If it stops again, check your connection or wait a few minutes.",
+    tr: "Devam et: trainsync'te olandan sürer. Yine durursa bağlantını kontrol et ya da birkaç dakika bekle.",
+  };
+  const FAILURES: [string, (request: WireRequest) => Promise<void>][] = [
+    ["no answer", fail],
+    ["500", (request) => reply(request, 500, { detail: "…" })],
+    ["502", (request) => reply(request, 502)],
+    ["503 not_stored", (request) => reply(request, 503, { code: "not_stored", detail: "…" })],
+    ["504", (request) => reply(request, 504)],
+  ];
+  const both = <T extends readonly unknown[]>(cases: readonly T[]) => cases.flatMap((row) => (["en", "tr"] as const).map((lang) => [lang, ...row] as const));
+
+  it.each(both(FAILURES))("%s: a piece that got %s: interrupted, then broken off, in words that hold for the connection and the server alike", async (lang, _, broken) => {
+    // The first piece is counted, so the upload's address has answered before.
+    await reply(await startIn(lang), 200, upState(PIECE));
+    await broken(await piece(PIECE));
+    expect(screen.getByRole("status").textContent).toBe(RETRYING[lang]);
+    for (const delay of RETRY_DELAYS_MS) {
+      await pass(delay);
+      await broken(await nextUpload());
+    }
+    expect(screen.getByTestId("health-import-broken").textContent).toBe(
+      `${lang === "en" ? "The upload stopped at 1.0 MB of 2.5 MB." : "Yükleme 1,0 MB / 2,5 MB noktasında durdu."} ${BROKEN[lang]}`,
+    );
+  });
+
+  const UNTIL = Date.parse(EXPIRES);
+  const RAN_OUT = {
+    en: "The 24 hours of this upload have run out, so the rest of the file can no longer be sent. A job that runs every ten minutes ends the import and deletes its file; to start again now, cancel it here.",
+    tr: "Bu yüklemenin 24 saati doldu; dosyanın devamı artık gönderilemez. On dakikada bir çalışan bir iş içe aktarmayı sona erdirir ve dosyasını siler; hemen yeniden başlamak için burada iptal et.",
+  };
+  const TAKEN_OVER = {
+    en: "This page's token for the upload no longer works: it goes on elsewhere, or was replaced. Go on here to take it back; the other one then stops.",
+    tr: "Bu sayfanın yükleme anahtarı artık çalışmıyor: yükleme başka yerde sürüyor ya da anahtar yenisiyle değişti. Geri almak için burada devam et; öteki o zaman durur.",
+  };
+
+  it.each(
+    both([
+      ["a millisecond before its 24 hours end", UNTIL - 1, 200],
+      ["as its 24 hours end", UNTIL, 200],
+      ["a minute after them", UNTIL + 60_000, 200],
+      ["a minute after them, the import not read", UNTIL + 60_000, 502],
+    ] as const),
+  )("%s: a 401 %s", async (lang, _, at, read) => {
+    const T = translate(lang);
+    await reply(await startIn(lang, () => at), 401, { code: "credential_refused", detail: "…" });
+    // The sweep has not ended the import yet: it is still `uploading`.
+    await reply(await next("GET", BFF_IMPORT), read, read === 200 ? importOf({ size: SIZE, received: 0 }) : undefined);
+    const over = at < UNTIL;
+    expect(screen.getByTestId("health-import")).toHaveAttribute("data-view", over ? "takenOver" : "ranOut");
+    expect(screen.getByRole("alert").textContent).toBe((over ? TAKEN_OVER : RAN_OUT)[lang]);
+    expect(screen.queryAllByRole("button", { name: T("goOnHere") })).toHaveLength(over ? 1 : 0);
+    expect(screen.getByRole("button", { name: T("cancel") })).toBeInTheDocument();
+    expect(held()).toEqual([null]);
+    // The page's own read finds the end that the sweep wrote.
+    await pass(POLL_MS);
+    await reply(await next("GET", BFF_IMPORT), 200, importOf({ state: "expired" }));
+    expect(screen.getByTestId("health-import-result")).toHaveTextContent(T("state.expired"));
+  });
+
+  it.each(
+    both([
+      ["1,000 bytes less, the same rounded", 2_499_000, 2_500_000, ["2,499,000 bytes", "2,500,000 bytes"], ["2.499.000 bayt", "2.500.000 bayt"]],
+      ["one byte more, the same rounded", 2_500_001, 2_500_000, ["2,500,001 bytes", "2,500,000 bytes"], ["2.500.001 bayt", "2.500.000 bayt"]],
+      ["the same rounded, in two units", 999_960, 1_000_000, ["999,960 bytes", "1,000,000 bytes"], ["999.960 bayt", "1.000.000 bayt"]],
+      ["another size rounded", 2_400_000, 2_500_000, ["2.4 MB", "2.5 MB"], ["2,4 MB", "2,5 MB"]],
+    ] as const),
+  )("%s: a file of another size, %s: the words tell the two apart", async (lang, _, picked, size, en, tr) => {
+    const T = translate(lang);
+    renderBlock(importOf({ size, received: 0 }), lang);
+    await flush();
+    fireEvent.change(screen.getByLabelText(T("file")), { target: { files: [fileOf(picked)] } });
+    fireEvent.click(screen.getByRole("button", { name: T("goOn") }));
+    await flush();
+    const [has, started] = lang === "en" ? en : tr;
+    expect(screen.getByTestId("health-import-notice").textContent).toBe(
+      lang === "en"
+        ? `This file has ${has}, but the upload was started with a file of ${started}. Choose the same file.`
+        : `Bu dosya ${has}, ama yükleme ${started} boyutunda bir dosyayla başladı. Aynı dosyayı seç.`,
+    );
+    expect(wire.requests).toEqual([]);
   });
 });
 

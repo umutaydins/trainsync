@@ -2,13 +2,13 @@ import { useFormatter, useTranslations } from "next-intl";
 
 import type { HealthImport, ImportCounts } from "@/features/health/types";
 import {
-  FAULT_KEEPS,
   LEFT_OUT_CODES,
   MAX_SAMPLES,
   MAX_SOURCES,
   SAMPLE_KINDS,
   TOTAL_KINDS,
   faultKey,
+  keepsKey,
   leftOutKey,
 } from "@/features/health/upload/words";
 
@@ -45,7 +45,7 @@ export function ImportResult({ imp }: { imp: HealthImport }) {
           {imp.error ? (
             <>
               <p>{t(faultKey(imp.error))}</p>
-              <p className="text-muted">{t(`keeps.${FAULT_KEEPS[imp.error]}`)}</p>
+              <p className="text-muted">{t(keepsKey(imp.error, showCounts))}</p>
             </>
           ) : null}
         </div>

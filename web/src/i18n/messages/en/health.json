@@ -40,12 +40,13 @@
     "keepOpen": "Keep this page open while it sends. If it closes, open it again and choose the same file: the upload goes on from where it stopped.",
     "sending": "Sending: {sent} of {size}",
     "piece": "Piece {n} of {count}",
-    "retrying": "The connection broke off. Trying again in {seconds} s.",
-    "brokenOff": "The upload stopped at {sent} of {size}. Check your connection, then go on: it continues from what trainsync has.",
+    "retrying": "The upload was interrupted. Trying again in {seconds} s.",
+    "brokenOff": "The upload stopped at {sent} of {size}. Go on: it continues from what trainsync has. If it stops again, check your connection or wait a few minutes.",
     "unreachable": "This page cannot reach trainsync's upload address. On a preview of the web app use its main address; otherwise check your connection and go on.",
     "noAddress": "This page cannot tell where to send the file: trainsync's address is not set up as the page expects. Cancel the import; the owner of this server can check the address.",
     "otherSender": "Something else is sending this upload at the same time, from another browser or device. Stop it there, then go on here.",
     "takenOver": "This page's token for the upload no longer works: it goes on elsewhere, or was replaced. Go on here to take it back; the other one then stops.",
+    "ranOut": "The 24 hours of this upload have run out, so the rest of the file can no longer be sent. A job that runs every ten minutes ends the import and deletes its file; to start again now, cancel it here.",
     "resume": "An upload is under way: {received} of {size} arrived. It can go on until {time}. Choose the same file to go on.",
     "wrongFile": "This file has {picked}, but the upload was started with a file of {size}. Choose the same file.",
     "otherTab": "This upload is being sent from another tab or window of this browser. Close that one to go on here.",
@@ -99,7 +100,8 @@
     "keeps": {
       "samples": "The samples read before the fault are stored; no total of a day is.",
       "nothing": "Nothing of this file was stored.",
-      "stopped": "What was stored before reading stopped stays; the counts below are those of the last read."
+      "stopped": "What was stored before reading stopped stays.",
+      "stopped_counts": "What was stored before reading stopped stays; the counts below are those of the last read."
     },
     "counts": {
       "title": "What came in",

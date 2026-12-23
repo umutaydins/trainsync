@@ -1491,10 +1491,12 @@ sequenceDiagram
 
 ## 11. Sequence — dashboard request through the BFF
 
-The browser only ever talks to the web server. The web holds no API key: the user's API session
-token is sealed in the `ts_session` cookie (AES-256-GCM, `DASHBOARD_SESSION_SECRET`) and added as
-`Authorization: Bearer` in one place, `lib/upstream.ts` (ADR 0011, ADR 0034). A 401 from the API
-clears the cookie and sends the browser to `/login`.
+The browser talks to the web server alone, with one exception (ADR 0011's update): the pieces of an
+Apple Health export, and the reads of how far its upload stands, go from the browser straight to the
+API's `/v1/health/imports/…`, under a token of that one import (section 45). The web holds no API key:
+the user's API session token is sealed in the `ts_session` cookie (AES-256-GCM,
+`DASHBOARD_SESSION_SECRET`) and added as `Authorization: Bearer` in one place, `lib/upstream.ts`
+(ADR 0011, ADR 0034). A 401 from the API clears the cookie and sends the browser to `/login`.
 
 ```mermaid
 sequenceDiagram

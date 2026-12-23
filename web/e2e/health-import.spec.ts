@@ -163,17 +163,18 @@ function countLines(counts: ImportCounts | undefined): string[] {
 
 /**
  * The trace check of brief Fixed 3 in a real browser: each secret, without its `Bearer ` prefix and
- * URL-encoded, is in none of the page's HTML, its URL, its storages or its cookies, and in no request
- * to another address than the upload's.
+ * URL-encoded, is in none of the page's HTML, its URL, its window's name, its storages or its cookies,
+ * and in no request to another address than the upload's.
  */
 async function nowhere(page: Page, secrets: string[], others: Sent[], when: string): Promise<void> {
   const html = await page.content();
-  const stored = await page.evaluate(() => ({ local: JSON.stringify({ ...localStorage }), session: JSON.stringify({ ...sessionStorage }) }));
+  const stored = await page.evaluate(() => ({ local: JSON.stringify({ ...localStorage }), session: JSON.stringify({ ...sessionStorage }), name: window.name }));
   const cookies = JSON.stringify(await page.context().cookies());
   for (const secret of secrets) {
     for (const form of [secret, encodeURIComponent(secret)]) {
       expect(html, `the page's HTML ${when}`).not.toContain(form);
       expect(page.url(), `the URL ${when}`).not.toContain(form);
+      expect(stored.name, `window.name ${when}`).not.toContain(form);
       expect(stored.local, `localStorage ${when}`).not.toContain(form);
       expect(stored.session, `sessionStorage ${when}`).not.toContain(form);
       expect(cookies, `the cookies ${when}`).not.toContain(form);
@@ -233,12 +234,12 @@ test("from Me: a made-up export goes in pieces straight to the API, a piece brok
 
   await test.step("the second piece breaks off before the API: the page tries again from the server's count", async () => {
     await secondBroken.fired;
-    await expect(page.getByText("The connection broke off. Trying again in 2 s.")).toBeVisible();
+    await expect(page.getByText("The upload was interrupted. Trying again in 2 s.")).toBeVisible();
   });
   await test.step("the third piece is stored and its answer lost: the page asks the server, which has the whole file", async () => {
     await thirdLost.fired;
     expect(third, "the API's answer to the third piece").toEqual({ status: 200, state: "queued" });
-    await expect(page.getByText("The connection broke off. Trying again in 2 s.")).toBeVisible();
+    await expect(page.getByText("The upload was interrupted. Trying again in 2 s.")).toBeVisible();
     await expect(block).toHaveAttribute("data-view", /^(queued|reading)$/);
   });
   const result = page.getByTestId("health-import-result");
@@ -401,6 +402,87 @@ for (const theme of THEMES) {
   });
 }
 
+/** The page's own read of its import through the BFF, which the poll makes every 5 s. */
+const OWN_READ = /\/api\/ts\/v1\/me\/apple-health\/imports\/\d+$/;
+
+test("two tabs that both offer Go on: the second is refused while the first sends, and the secret is nowhere meanwhile", async ({ context, page, request }) => {
+  test.setTimeout(HEALTH_READ_MS + 120_000);
+  const file = healthExport();
+  const user = await createUser(request, "import-two-tabs");
+  const origin = await uploadOrigin(page, user);
+  const sent = watch(page);
+  const held: Route[] = [];
+  let holding = true;
+  await page.route(isPiece, async (route: Route) => {
+    if (holding && startOf(route.request().url()) === PIECE_BYTES) {
+      held.push(route);
+      return;
+    }
+    await route.continue();
+  });
+
+  await login(page, user);
+  await openHealth(page);
+  await page.getByLabel(FILE_LABEL).setInputFiles(file.path);
+  await page.getByRole("button", { name: SEND }).click();
+  await expect.poll(() => held.length, { message: "A's second piece" }).toBe(1);
+  const id = importIdOf(puts(sent)[0]!.url);
+  const tokenPath = `/api/ts/v1/me/apple-health/imports/${id}/token`;
+  const tokens = (from: Sent[]) => from.filter((s) => s.method === "POST" && s.url.pathname === tokenPath);
+
+  const other = await context.newPage();
+  const otherSent = watch(other);
+  const reads: Route[] = [];
+  const block = page.getByTestId("health-import");
+  const otherBlock = other.getByTestId("health-import");
+  await test.step("both tabs loaded with nobody sending: each offers Go on", async () => {
+    await page.reload();
+    await settled(page);
+    await held[0]!.abort().catch(() => undefined);
+    // B's poll gets no answer from here on, so nothing but the lock can tell B of A.
+    await other.route(OWN_READ, async (route: Route) => {
+      reads.push(route);
+    });
+    await openHealth(other);
+    for (const [tab, card] of [[page, block], [other, otherBlock]] as const) {
+      await expect(card).toHaveAttribute("data-view", "resume");
+      await tab.getByLabel(FILE_LABEL).setInputFiles(file.path);
+    }
+  });
+
+  await test.step("A goes on; B, which still offers it, is refused: no token asked, nothing sent", async () => {
+    await page.getByRole("button", { name: "Go on" }).click();
+    await expect.poll(() => held.length, { message: "A's second piece again" }).toBe(2);
+    await expect(otherBlock).toHaveAttribute("data-view", "resume");
+    await other.getByRole("button", { name: "Go on" }).click();
+    await expect(otherBlock).toHaveAttribute("data-view", "otherTab");
+    await expect(other.getByTestId("health-import-otherTab")).toContainText("This upload is being sent from another tab or window of this browser.");
+    expect(tokens(otherSent), "B's requests for a new token").toEqual([]);
+    expect(toUpload(otherSent, origin), "B's requests to the upload's address").toEqual([]);
+    expect(tokens(sent), "A's requests for a new token").toHaveLength(1);
+  });
+
+  await test.step("while A's piece is out, neither secret is in any place of either tab", async () => {
+    await expect(block).toHaveAttribute("data-view", "sending");
+    const upload = toUpload(sent, origin);
+    const secrets = await secretsOf(upload);
+    expect(secrets, "the old and the new token").toHaveLength(2);
+    await nowhere(page, secrets, sent.filter((s) => !upload.includes(s)), "while A sends");
+    await nowhere(other, secrets, otherSent, "of B while A sends");
+  });
+
+  await test.step("A's file arrives whole and is read to its end", async () => {
+    holding = false;
+    await held[1]!.continue();
+    await expect(page.getByTestId("health-import-result")).toHaveAttribute("data-state", "done", { timeout: HEALTH_READ_MS });
+    expect(puts(sent).map((piece) => startOf(piece.url))).toEqual([0, PIECE_BYTES, PIECE_BYTES, 2 * PIECE_BYTES]);
+    expect(toUpload(otherSent, origin), "B's requests to the upload's address").toEqual([]);
+    expect(tokens(otherSent), "B's requests for a new token").toEqual([]);
+  });
+  for (const read of reads) await read.abort().catch(() => undefined);
+  await other.close();
+});
+
 test("a file that is no zip: one piece, then the read says so and that nothing was stored", async ({ page, request }) => {
   const user = await createUser(request, "import-nozip");
   const origin = await uploadOrigin(page, user);
@@ -463,7 +545,7 @@ for (const theme of THEMES) {
       await page.clock.pauseAt(Date.now() + 1_000);
       await (holding as Route | null)?.abort("connectionreset");
       for (const seconds of [2, 4, 8, 16, 30]) {
-        await expect(page.getByText(`The connection broke off. Trying again in ${seconds} s.`)).toBeVisible();
+        await expect(page.getByText(`The upload was interrupted. Trying again in ${seconds} s.`)).toBeVisible();
         if (seconds === 30) {
           // axe runs on the page's timers: the clock goes again for it, the last wait being far longer.
           await page.clock.resume();
@@ -472,7 +554,7 @@ for (const theme of THEMES) {
         await page.clock.runFor(seconds * 1_000);
       }
       await expect(page.getByTestId("health-import-broken")).toContainText(
-        `The upload stopped at ${mb(PIECE_BYTES)} of ${mb(file.size)}. Check your connection, then go on: it continues from what trainsync has.`,
+        `The upload stopped at ${mb(PIECE_BYTES)} of ${mb(file.size)}. Go on: it continues from what trainsync has. If it stops again, check your connection or wait a few minutes.`,
       );
       await expect(block.getByRole("button", { name: "Go on" })).toBeVisible();
       await expectNoAxe(page, `/me/health, broken off (${theme})`);

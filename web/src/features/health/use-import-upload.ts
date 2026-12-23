@@ -38,7 +38,9 @@ export type Local =
       retryAt: number | null;
     }
   /** `401`: this tab's token no longer works while the server still takes pieces. */
-  | { kind: "takenOver" };
+  | { kind: "takenOver" }
+  /** `401` after the upload's 24 hours, before the sweep has ended the import: it takes no more pieces. */
+  | { kind: "ranOut" };
 
 /** A refusal or a failure to say above the card; never a value of the file or a credential. */
 export type Notice =
@@ -325,7 +327,8 @@ export function useImportUpload({
           keepUpload(null);
           setLocal(IDLE);
         } else {
-          setLocal({ kind: "takenOver" });
+          // The token stops at `expires_at` too, up to ten minutes before the sweep says `expired`.
+          setLocal({ kind: now() >= Date.parse((read ?? current).expires_at) ? "ranOut" : "takenOver" });
         }
         return;
       }

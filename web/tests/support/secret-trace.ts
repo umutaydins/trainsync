@@ -34,8 +34,9 @@ let consoles: [string, MockInstance][] = [];
 export function watch(): void {
   window.localStorage.clear();
   window.sessionStorage.clear();
-  // jsdom keeps one window for the file: each test starts at a URL without a hash.
+  // jsdom keeps one window for the file: each test starts at a URL without a hash and without a name.
   window.history.replaceState(null, "", "/");
+  window.name = "";
   pushState = vi.spyOn(window.history, "pushState");
   replaceState = vi.spyOn(window.history, "replaceState");
   setItem = vi.spyOn(Storage.prototype, "setItem");
@@ -73,9 +74,11 @@ export interface Requests {
 
 /**
  * Nothing of a credential anywhere a page keeps it: the page's HTML, every attribute and field, the URL
- * and its hash, a cookie, storage, the history, the console; and with `requests`, no request to another
- * address than the upload's in its address, headers or body, and the upload's own requests with the
- * credential in `Authorization` alone, never an older one after a newer (P9.20, plan section 3).
+ * and its hash, the window's name, a cookie, storage, the history, the console; and with `requests`, no
+ * request to another address than the upload's in its address, headers or body, and the upload's own
+ * requests with the credential in `Authorization` alone, never an older one after a newer (P9.20, plan
+ * section 3). Called while the credential is in use as well as after its end: a place that is cleaned at
+ * the end shows it only meanwhile.
  *
  * It looks for the secret itself, the value without its `Bearer `, and its URL-encoded form: a check
  * for the whole value passed over the secret alone, or URL-encoded, in the hash and in an attribute
@@ -95,6 +98,7 @@ export function nowhere(authorizations: readonly string[], requests?: Requests):
     ["an attribute or a field", attributes()],
     ["location.hash", window.location.hash],
     ["the URL", window.location.href],
+    ["window.name", window.name],
     ["a cookie", document.cookie],
     ["localStorage", stored(window.localStorage)],
     ["sessionStorage", stored(window.sessionStorage)],
