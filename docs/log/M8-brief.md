@@ -1,6 +1,6 @@
 # Task M8: A piece sent again beside its broken-off request no longer spoils the import's file
 
-Status: draft
+Status: approved (Gate 1, 2026-12-23, under the Hevy delegation)
 
 ## Goal
 
@@ -29,6 +29,7 @@ The Apple Health page of the web app (`/me/health`, P9.20), and the guide's curl
 - `src/trainsync/modules/apple_health/upload.py`; `upload_router.py` and `import_repository.py` only where the plan shows that the fix needs them, named in the plan.
 - `tests/unit/modules/apple_health/test_upload.py`, `tests/integration/modules/apple_health/test_health_import_upload.py`, and a test helper under `tests/support/` that the plan names.
 - `docs/architecture.md` (flow 1i's step on a piece, the failure table's row of an upload that breaks off, and that row's list of tests) and `docs/apple-health-import.md` (lines 104-105 and 243-244 only), each changed only where the fix makes a sentence untrue or true again.
+- By Gate 1 (A2, A3): `scripts/prod_check.py`, `_Upload.break_off` and its docstring alone; the failure table's rows of two pieces at the same moment and of a disk that fills, their sentences on the cut and their test names alone.
 - `docs/log/M8.md` (your entries) and this brief's Plan section.
 
 ## Out of scope
@@ -76,6 +77,159 @@ Risk level: high. By the list alone it would be medium: no table, no migration, 
 
 ## Plan
 
-Filled in by the dev agent: steps, files, tests, order.
+Written by the dev agent (`backend-deep`, Claude Opus 5.6) in the plan run of 2026-12-23, on `731a572`. Code paths are under `src/trainsync/modules/apple_health/`, tests under `tests/unit/modules/apple_health/` (U) and `tests/integration/modules/apple_health/` (I) where nothing else is said.
 
-Approved by: <owner>, <date>
+In short: **the file of an import is never made shorter by a piece, neither at a piece's start nor on a fault.** Two `ftruncate` calls go out of `write_piece` and nothing takes their place. The cut-back on a fault is only half of the cause: the cut at the start spoils a file too (orders 5, 6, 7 and 9 below), so the first two ways the spec names would leave the task's goal unmet.
+
+### Stops for the lead
+
+- **S1. The fix.** (a) No cut at all. (b) No cut-back on a fault, the cut at the start stays. (c) Both cuts, each under the import's row and only while the count stands at the offset. (d) A file of its own per request, moved into the upload under the row. Of the 16 orders tried, 16 end `done` with (a), 11 with (b), 13 with (c); (d) was not built. Recommendation: **(a)**. It is the smallest change and the only one of the three tried that closes every order.
+- **S2. `scripts/prod_check.py` comes into scope.** `_Upload.break_off` (332) waits until the file on the disk is back at the offset ("the half piece cut away"). With (a), (b) or (d) that never happens, `make prod-check` fails, and it is a CI job (`.github/workflows/ci.yml` 84-94) that `make verify` does not run. (i) Line 332 goes and the docstring (319-320) says that the half is not counted and is written over: the piece is then sent again without waiting for the old request's end. (ii) As (i), and the connection stays open until the piece sent again was counted, so that CI holds this task's case through Caddy. Recommendation: **(i)**; (ii) is about five lines more and is work the spec does not ask for.
+- **S3. Two more rows of the failure table in `docs/architecture.md`.** Row 2335 (the disk fills) says that a failed write "is cut back" and names two tests that S4 renames; row 2329 says "**Not tested**: two different pieces of one import written at the same moment", which T1 now does. The brief lists only row 2328. Recommendation: **both into scope**, those sentences alone.
+- **S4. Five tests get other names**, because theirs say "cut away", "cut back" or "as it was", which stops being true; the brief's Acceptance table names two of them. None is removed (section 4). Recommendation: **yes**. If the names must stay, their docstrings say what is meant.
+- **S5. Two sentences this task may not touch become untrue**: `docs/diagrams.md` 3093 (diagram 45: "cut back to the offset, write as it comes, fsync"; to become "write at the offset as it comes, fsync") and the comment in `web/src/features/health/upload/sender.ts` 6 ("the API cuts back what a broken piece left"; "writes over"). Recommendation: **the lead changes both after the merge**, when P9.20's fix round no longer holds the files.
+- **S6. What stays open, as today:** two requests for one place that carry *different* bytes. The late one can still write its bytes over counted ones. It needs a user who starts an upload with one file, reloads within the first piece and goes on with another file of exactly the same number of bytes (the page refuses another size), or two senders with different files; once a piece is counted, a second file spoils the upload with or without this. The zip's CRC-32 then refuses the file (`damaged_zip`) and nothing wrong is stored. Only (d) or a mechanism between requests closes it. Recommendation: **accept it**, as P9.3's Gate 1 did; row 2329 goes on saying that nothing locks them.
+- **S7. ADR 0050** has no sentence that becomes untrue. The choice is not obvious from the code, though, and somebody will want to put the cut back. Recommendation: the lead adds to its "Update" section: "**Point 1, a broken piece.** A piece never shortens the file: what a broken one left beyond the count is written over by the next pieces. A cut can take bytes of another request for the same piece, which the count holds or is about to hold (M8)."
+
+### 1. The cause
+
+- `put_piece` reads the count before the body (`_upload_of` 124-125, no transaction stays open), compares the offset with it (296, 300), and calls `write_piece` through `_write` (312). `write_piece` cuts the file to the offset (81), writes each chunk at its own handle's position (84-89), syncs (93), and on any fault cuts to the offset again (94-97). Only then does `count_piece` take the row and count, if the count still stands at the offset (71).
+- So the count is checked under the row, but the file is not: each cut acts on a count read earlier, up to a whole body ago. Whatever another request has written above the offset since then goes, also when it is counted.
+- Two faults follow, not one. **The cut on a fault** takes bytes another request stored (QA's case). **The cut at the start** takes bytes of a request that is still under way: when that one ends whole, it counts bytes that the retry removed.
+- What the retry of the page adds: it aborts a stalled piece after 60 s and sends again from 2 s on (`transport.ts` 53, `sender.ts` 28). The API sees the end of the first request only when the gateway passes it on.
+- The API is one process: `Dockerfile` 32 starts `uvicorn` without `--workers`, and no compose file sets replicas. The fix does not rest on it.
+
+### 2. The orders of events
+
+F is the first request for a piece at offset N, R the second for the same offset, X the next piece at N + P, here the last one, so that the count becomes the size and the import `queued`. "File" is its length. Each order was run through the API with a made-up export of three pieces and then read by `run_read`; "today" is `731a572`, "fixed" is (a).
+
+| # | Order | Today | Fixed | Held by |
+| --- | --- | --- | --- | --- |
+| 1 | F half, F breaks off, R whole, X | cut at F's end; `done` | F's half stays beyond the count until R writes over it; `done` | `test_a_piece_that_breaks_off_counts_nothing_and_the_upload_goes_on` |
+| 2 | F half, R counted, F breaks off, X | **on a fault:** count 2P, file 1P; X writes behind a hole; `damaged_zip` | whole at every step; `done` | no test of its own: order 3 with the end one step earlier |
+| 3 | F half, R and X counted, F ends: breaks off, short, too long, disk fault, cancelled | **on a fault:** count at the size, file 1P; `damaged_zip`, each of the five | unchanged by F's end; `done` | T1 (breaks off, short, too long), T3 (disk, cancelled) |
+| 4 | as 3, but F's body goes on and arrives whole | **the loop:** F writes the same bytes again and gets `409`; `done` | the same | T1 (whole) |
+| 5 | F let in, R and X counted, only then F starts, and breaks off | **at the start:** count at the size, file 1P; `damaged_zip` | nothing is cut; `done` | T3: no way out of `write_piece` changes a byte outside the piece |
+| 6 | as 5, but F arrives whole | **at the start:** X's bytes are gone, file 2P; `damaged_zip` | `done` | T3 (whole) |
+| 7 | F half, R starts and has a quarter, F arrives whole and is counted, R breaks off, before or after X | **at the start:** R took F's half, so F counts a hole of a quarter piece; then the cut on the fault as well; `damaged_zip` | whole from F's count on; `done` | T2 |
+| 8 | as 7, but R arrives whole | spoilt from F's count to R's end, then whole; R gets `409`; `done` | whole from F's count on | T2 looks at the file while R is open |
+| 9 | the last piece: F written and in its `fsync`, R let in and started, F counted, the worker reads while R is open | **at the start:** the worker reads a file that ends in the middle of its last piece; `damaged_zip` | `done` | T2 looks at the whole file with R open, T3 |
+| 10 | F half, R a quarter, both break off, the upload goes on | `done` | `done` | order 1 twice |
+| 11 | X against F's writes | F writes in N to N + P, X from there on: no byte in common | the same | T1 (whole) |
+| 12 | X's cut at its start against F | takes nothing below N + P. Pieces of other lengths (F longer than R and X behind R): X cuts F's tail and writes it itself; F's own end then spoils the file as in 3 | no cut; `done` | no test: F's tail is the same bytes, and the case needs a sender that changes its piece size |
+
+Why (a) holds in every order, also those not listed, for requests that carry one file:
+
+1. No request makes the file shorter; the open makes it empty, and the import's end removes it whole.
+2. The count moves over a piece only by a request that wrote every byte of it at its place and synced it (`upload.py` 84-93, `import_repository.py` 71-73).
+3. A request writes only between its offset and its offset plus its length (`upload.py` 86, before the write), which is never past the size (`upload_router.py` 307).
+
+So a byte below the count was written, is never cut, and can only be written again with the same value. When the count is the size, the file is exactly as long as the size and every byte of it is counted.
+
+What bytes beyond the count can do until then (the brief's first risk): nothing reads them. The worker opens the file only after a claim, and an import still `uploading` is `not_queued` (`import_repository.py` 228; `test_an_import_that_is_not_queued_is_not_read`). The last piece makes the import `queued` only when the count is the size. An upload that never goes on loses its directory whole by the sweep, a cancel or the account's deletion. They cost at most one piece, 8 MiB, of disk per import; the file never passes the size it was opened with, which `HEALTH_IMPORT_TOTAL_BYTES` already counts.
+
+### 3. The fix, and what was set aside
+
+`write_piece` loses line 81 and lines 94-97; `lseek` stays, and so do every fault, status, code and log line. `upload_router.py` changes in its docstring alone (10-12), `import_repository.py` not at all. No API change, migration, setting, dependency or lock.
+
+| Way | Orders `done`, of 16 | Why not |
+| --- | --- | --- |
+| Today | 4 | |
+| **(a) No cut at all** | **16** | |
+| (b) No cut-back on a fault, the cut at the start stays | 11 | 5, 6, 7 and 9 stay. It would leave two of the existing tests and diagram 45 as they are |
+| The cut-back on a fault only while the count stands at the offset, under the row (QA's first suggestion) | 11 | the same four orders, and a database read in an error path |
+| (c) Both cuts only under the row while the count stands at the offset | 13 | 7 and 9 stay: F's bytes are written but not yet counted, so the count still stands at the offset and R's cut is let through. No look at the count can see them |
+| (d) A file of its own per request, moved under the row | not tried | closes S6 as well, but writes every byte twice, holds the row for 8 MiB and an `fsync`, and leaves files to clean up |
+| A lock per import, or "the newest request wins" | not tried | with a lock the retry waits for the dead connection, as long as the gateway keeps it; the other needs state shared by all requests. Neither is needed, since (a) closes the case |
+
+One more edit was tried because it looks tidy: cutting the file to the piece's *end* after its last byte. It spoils orders 4, 6 and 8 (13 of 16) and is a red edit below.
+
+### 4. The existing tests
+
+Read against (a); the changed assertions compare the whole file, as the old ones do. "Old" pinned the file to the counted bytes. "New" pins it to the counted bytes and exactly those that came, and then sends the piece again and compares with the whole: that second half is what the cut was for, and most of these tests did not have it.
+
+| Test | Line | What becomes of it |
+| --- | --- | --- |
+| I `test_a_write_that_fails_is_cut_back_and_counts_nothing` | 307 | renamed `test_a_write_that_fails_counts_nothing_and_the_upload_goes_on`. 342: `== DATA[:PIECE]` becomes `== DATA[:PIECE + 1000]` (the one chunk that was written). Added: the disk works again, the pieces from the count on, `queued`, the file `== DATA`. Status, code, count and log line unchanged. No weaker: the old test never showed that the upload goes on after a disk fault |
+| I `test_a_piece_that_breaks_off_counts_nothing_and_the_upload_goes_on` | 244 | 263: `== DATA[:PIECE]` becomes `== DATA[:PIECE + cut]`; the count and the end (265-267) unchanged; the docstring's "cut away again" |
+| I `test_a_count_that_fails_leaves_bytes_the_next_piece_cuts_away` | 354 | renamed `test_a_count_that_fails_leaves_bytes_the_next_pieces_write_over`. The uncounted piece gets bytes of its own (`b"x" * PIECE`), so that a leftover shows. 387: `== DATA[:1000]` becomes `== DATA[:1000] + b"x" * (PIECE - 1000)`; the end (`queued`, `== DATA`) unchanged and now stronger: before, the leftover was the right bytes already |
+| U `test_bytes_left_beyond_the_offset_are_cut_away_before_the_piece` | 58 | renamed `test_a_piece_leaves_what_stands_beyond_its_end_to_the_next_one`. 61: `== BEFORE + b"0123456789"` becomes that and the rest of the leftover; added: the next piece, longer than the rest, and the file has nothing of it |
+| U `test_a_piece_that_breaks_off_at_any_mib_leaves_the_file_as_it_was` (8 cases) | 71 | renamed `…_changes_nothing_before_it`. 76: `== BEFORE` becomes `BEFORE`, the bytes that came, and what stood behind them; then the piece whole, `== BEFORE + DATA` |
+| U `test_a_body_that_ends_before_its_length_is_no_piece` (3), `test_more_bytes_than_its_length_are_refused` (2) | 80, 88 | 84 and 92 in the same way; the second also shows that nothing is written past the length |
+| U `test_a_disk_that_fills_or_fails_leaves_the_file_as_it_was` (2) | 98 | renamed `test_a_disk_that_fills_or_fails_changes_nothing_before_the_piece`. 116 in the same way (three chunks were written) |
+
+Unchanged, the brief's among them: `test_a_file_sent_in_pieces_arrives_byte_for_byte`, `test_a_piece_sent_again_changes_nothing`, `test_a_piece_counted_meanwhile_is_told_where_the_upload_stands`, `test_a_body_longer_than_its_length_is_refused` (its one chunk is refused before it is written) and every other test of the two files; also `test_health_import_files.py`, `_open.py`, `_sweep.py`, `_read.py`, of which none looks at a cut file. The module docstring of `test_upload.py` (1-3) changes with them. This table was read from the code against (a) and not run ("Probes"): the implement run runs both files on (a) before it changes an assertion, and a red test that is not in this table stops it.
+
+### 5. The new tests
+
+**The first request held open.** `HeldPut` in `tests/support/health_imports.py`, beside `raw_put`, with the request's scope shared by both. It runs the app as a task whose `receive` waits on a queue. `part(data)` hands over a part and returns when the route asks for the next message, which it does only after that part was written; `end(*messages)` hands over the end and returns the status. No sleep; each wait is bounded by `BOUND_S` (`tests/support/apple_health.py`), so that a red run fails and does not hang.
+
+| Test | What it does | Its red edits, on a copy |
+| --- | --- | --- |
+| T1, I: `test_a_request_that_ends_after_its_piece_was_sent_again_takes_nothing_away`, cases `disconnect`, `short`, `longer`, `whole` | a made-up export in three pieces; F half; the piece sent again (`200`) and the last piece (`200`, `queued`); F ends by the case (`503`, `503`, `413`, `409`); the file byte for byte, the count, `run_read` gives `done`, the row says `done` | the cut-back on a fault put back: `disconnect`, `short`, `longer`. A cut to the piece's end before the `fsync`: `whole` |
+| T2, I: `test_a_piece_counted_while_it_is_sent_again_stays_whole` | F half, R a quarter, F whole (`200`): the file whole up to the count with R open; X (`queued`): the whole file with R open; R breaks off (`503`): the whole file, `done` | the cut at the start put back, alone: red at the first look at the file. The cut-back on a fault put back, alone: red at the last |
+| T3, U: `test_a_piece_changes_nothing_outside_its_own_bytes`, cases `whole`, `breaks off`, `short`, `longer`, `disk`, `cancelled` | `write_piece` over a file that already holds the piece and what comes after it; after each way out, the file byte for byte | the cut-back put back: the last five. The cut at the start put back: all six. The cut to the piece's end: `whole` |
+
+The changed tests get a red edit too: each piece appended at the file's end in place of at its offset, the mistake that leftovers make possible. T1 to T3 stand as drafts in the scratch folder and were not run. Which edit turns T1 and T2 red is read from the orders probe, which ran the same orders on the same edits; T3's is read from the code.
+
+### 6. The sentences
+
+`docs/architecture.md`, flow 1i, step 3:
+
+- 1100-1102: "Then the body is written into `<HEALTH_IMPORT_DIR>/<id>/upload.zip` at its offset as it comes, never held whole, **after the file was cut back to the offset, so that what a broken piece left beyond the count goes**; then `fsync`." Untrue. New: "…never held whole; then `fsync`. A piece never makes the file shorter: another request for the same piece can still be open (a retry after a break the server has not noticed), and a cut would take its bytes. What a broken piece left beyond the count is written over by the next pieces."
+- 1102-1104: "A fault of the disk **cuts it back again and** is `503`…" Untrue; the words go. The rest of the sentence stays true.
+- 1107-1108: "`503 not_stored`, and the bytes beyond `received` are **cut away by the next piece**." Untrue. New: "written over by the next pieces".
+
+`docs/architecture.md`, the failure table:
+
+- 2328: "a body that ends short **is cut back at once** (`503 not_stored`); bytes that a crash left beyond the count are **cut away by the next piece**." Untrue. New: "a body that ends short is `503 not_stored`; the bytes it left beyond the count are written over by the next pieces, and nothing reads the file before the last one is counted. A request that ends late, after its piece was sent again and counted, takes nothing away". Its tests: T1, T2 and T3 added, the renamed ones under their new names.
+- 2335 and 2329, with S3: "a write that fails all the same (`ENOSPC`) **is cut back,** counts nothing" and the two test names; "**Not tested**: two different pieces of one import written at the same moment" becomes "**Not caught before the read**: two requests with different bytes for one place, which nothing locks against each other…" (S6).
+
+`docs/apple-health-import.md`:
+
+- 104-105: "a piece that broke off counts for nothing, and one that arrived twice changes nothing." Untrue today, **true with the fix, unchanged**.
+- 243-244: "A piece that broke off counts for nothing, and one that comes twice changes nothing." The same.
+
+Docstrings: `upload.py` 5-7 ("cut back to the offset first … and cut back again on any fault"), 37 ("the file stands as it did before it"), 72-74 ("after the file is cut back"); `upload_router.py` 10-12 ("which the next piece cuts away"). All four untrue, all four changed.
+
+A search of the whole repository outside `docs/log/` for "cut back", "cut away", "cut-back" and "beyond the count" gave no other sentence on this, beside S2, S5, the tests of section 4 and two task specs that tell the history; `README.md` and `docs/operations.md` 637-640 stay true.
+
+### 7. Order of the implement run
+
+No contracts step: there is nothing to review in it.
+
+1. The log entry `docs/log/M8.md`, with the table of section 2.
+2. `HeldPut`, T1, T2, T3, run on the code as it is: red (T1 `whole` is green there, as order 4 says; its red edit is its own).
+3. `upload.py`; T1 to T3 green; the tests of section 4 changed.
+4. The red edits in one harness on a copy, in the verify image, each case read by name.
+5. The docstrings, `docs/architecture.md`, `scripts/prod_check.py` (S2). Each test name in the rows matched to a `def` by a few lines of Python; `ruff format --check` over the Markdown.
+6. Heavy checks, one at a time, after `docker ps`: `make verify-linux`; QA's case on a throwaway Compose project `m8` (own image tags, ports read from `netsh`), today's image and the fixed one, in the probe's three modes (the old connection closed before the second try, before the last piece, after it); `make prod-check`, whose project is called `trainsync-prodcheck` by the script itself.
+7. The log entry finished, one commit.
+
+Files: `upload.py`, `upload_router.py` (docstring), `tests/support/health_imports.py`, `test_upload.py`, `test_health_import_upload.py`, `docs/architecture.md`, `docs/log/M8.md`, and with S2 `scripts/prod_check.py`.
+
+### Probes of this run
+
+On mains, in `trainsync-verify:local` on a copy of `731a572`, with PostgreSQL 16.16 and Redis 7 in containers of their own (`m8-pg`, `m8-redis`, `m8-probe`); nothing of it is in the repository.
+
+- Sixteen orders (the table's twelve rows; row 3 is five runs, row 7 two, row 11 is part of row 4), on seven variants of `upload.py` and `upload_router.py`. `done` in 4 (today), 16 (a), 11 (b), 11 (the fault's cut under the row), 13 (c), 13 (a cut to the piece's end) and 6 (the cut at the start alone taken out). Every order that did not end `done` ended `failed`, `damaged_zip`.
+- Not shown: how often each order happens in production, and how long Caddy and the Funnel keep a dead connection. Orders 7 to 9 need F's whole body to arrive after its sender had given it up; orders 5 and 6 need R's count to fall within the few awaits between F's look-up and its start.
+- Not run: the two existing test files and the drafts of T1 to T3 on the variants. P9.20's `p920f1-web` started while the orders probe ran and still stood at 04:22 UTC, thirty minutes later, so nothing more was started and this task's containers were removed.
+
+Approved by: lead, under the Hevy delegation, 2026-12-23, with A1 to A9 under "Gate 1".
+
+## Gate 1
+
+Approved by: lead, under the Hevy delegation, 2026-12-23, with A1 to A9. Where they differ from the Plan, they count. Sources: the spec, ADR 0050 (point 1 and its update), `docs/architecture.md` flow 1i and the failure table, P9.3's Plan (Q1) as accepted at its Gate 1, the code of `upload.py`, `put_piece` and `count_piece` as the lead read it today, and the Plan's probe of sixteen orders. The plan was written on `731a572`; the lead read all of it and ran nothing.
+
+- A1. **S1: (a), a piece never makes the file shorter.** Both `ftruncate` calls go out of `write_piece` and nothing takes their place. The lead read the three reasons of the Plan's section 2 against the code: a piece is written only at an offset that was the count when the request was let in (`upload_router.py` 300), never past its length (`upload.py` 86) or the opened size (`upload_router.py` 307), and is counted only after every byte and the `fsync` (`upload.py` 90-93, `import_repository.py` 71-73); nothing reads the file while the import is `uploading`. The spec's scope item 1 names (b) and the cut under the row as ways the plan may take; the probe shows that both leave the goal unmet (11 of 16), so (a) is the one. No lock and no file per request.
+- A2. **S2: (i).** `scripts/prod_check.py` joins "In scope", `_Upload.break_off` and its docstring alone: the wait for "the half piece cut away" goes, the wait for the half on the disk stays, and the docstring says that the half is not counted and is written over. Holding the old connection open there (ii) is not taken: the spec does not ask for it, and T1 to T3 hold the case. Since the script changes, `make prod-check` joins the checks of the implement run and of QA.
+- A3. **S3: both rows into scope**, 2335 and 2329 of `docs/architecture.md`, those sentences and their test names alone.
+- A4. **S4: the five tests are renamed** as the Plan's section 4 says. None is removed, skipped or loosened; the log lists each old and new name and each changed assertion with why it is no weaker, and every test name in the failure table is matched to a `def`.
+- A5. **S5: neither sentence is changed in this task**, and not by the lead, who writes no code and no diagram: `docs/diagrams.md` 3093 (diagram 45) and the comment in `web/src/features/health/upload/sender.ts` 6 lie in the file set of P9.20's fix round. Both are carried to P9.10 (its spec, item 9), which the lead writes at this task's close; the log's "Open questions" names them.
+- A6. **S6 is accepted**, as P9.3's Gate 1 accepted it: two requests for one place with different bytes are not locked against each other; the zip's CRC-32 refuses such a file and nothing wrong is stored. Row 2329 goes on saying so. It is named for the owner at the checkpoint with ADR 0050.
+- A7. **S7: the note is in ADR 0050**, "Update", added by the lead in the commit of this section and accepted under the delegation; the owner reads ADR 0050 whole at the checkpoint (P9.10, item 7). The implement run reads it against the code as built and names a difference under "Open questions".
+- A8. **Heavy checks beside P9.20's fix round.** `p920f1-web` is that round's build container and may stand idle for its whole run, so its name alone no longer stops this task. (1) Steps 2 to 4 (single test files and the red-edit harness in the verify image) run while no `p920f1…` container other than `p920f1-web` runs; while another one runs (the e2e stack, Playwright), wait in short steps. Remove your own `m8…` containers as soon as a run of yours ends: P9.20's agent waits on that name and stops after thirty minutes. (2) Step 6 (`make verify-linux`, the Compose project `m8`, `make prod-check`) starts only when the fix round has ended: `git log -1 --format=%s adaptive-programs` starts with `P9.20 fix:` and no `p920f1…` container runs. Wait for that in short steps, up to ninety minutes after step 5 is done; then stop and report, with the work uncommitted and the log entry current. Mains power and free memory before each heavy check, as the lessons say.
+- A9. **One research file the brief did not cite**: `docs/research/large-uploads-through-funnel.md`, "Implications", Backend: Caddy has no timeout by default, so a stalled upload stays open unless the API or a route's timeout ends it. It is a reason beside the Plan's against a lock per import (the retry would wait on the dead connection) and changes nothing else in this task. That no gateway timeout ends a stalled piece is carried for the owner in the closing entry.
+
+Next: the implement run (`backend-deep`), the Plan's section 7 with A1 to A9, in the worktree on `upload-retry`; one commit, `M8 …`, with `docs/log/M8.md`.

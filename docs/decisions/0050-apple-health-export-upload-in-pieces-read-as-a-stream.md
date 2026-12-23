@@ -83,3 +83,13 @@ C2 in `docs/log/P9.3-brief.md`). Where they differ, this section counts.
   of the XML (`damaged_ios16`, `damaged`, `no_health_data`, `token_too_long`, `too_deep`) the samples read before it are
   written and no total; after `damaged_zip`, `ratio` or `xml_too_large` nothing is written, since a member's CRC-32 is
   known only at its end and what was read before cannot be trusted.
+
+## Update (M8, 2026-12-23)
+Accepted by the lead under the Hevy delegation (`docs/log/M8-brief.md`, Gate 1, A1 and A7); the owner reviews it at
+the checkpoint of Phase 9.
+- **Point 1, a broken piece.** A piece never shortens the file: what a broken one left beyond the count is written
+  over by the next pieces. A cut can take bytes of another request for the same piece, which the count holds or is
+  about to hold: the page's retry after a break that the server has not noticed is such a second request (P9.20's QA,
+  finding 1). Until M8 the file was cut back to a piece's offset before the piece was written and again on a fault.
+  Two requests for one place that carry different bytes are still not locked against each other; the zip's CRC-32
+  refuses such a file.
