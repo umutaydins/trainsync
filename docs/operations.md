@@ -296,7 +296,8 @@ scheme, host and port, as `.env.prod` has it for its links (no slash needed; a p
 `http`/`https` URL with a host, it allows no origin and the API logs `health_import_no_origin` at its start. A
 preview deployment has an origin of its own and gets no upload. `make prod-check` asks the rule through the
 gateway: a preflight of the web's origin on the upload's path is allowed, on another path and from another
-origin it is not. The page that sends from the web is P9.20's; until then `curl` sends, which needs no CORS.
+origin it is not. The web's page on `/me/health` sends from the browser (P9.20); the guide's `curl` walk needs no
+CORS.
 
 `make public-check` (`scripts/public_check.py`) builds its matrix from
 `deploy/gateway/routes.toml`: the URL must be https with a certificate that verifies, every
@@ -603,7 +604,8 @@ checks settle it. Tests A to F are the ones of
 Design: [ADR 0050](decisions/0050-apple-health-export-upload-in-pieces-read-as-a-stream.md), task
 [P9.3](tasks/P9.3-apple-health-export-import.md); flow 1i in [architecture.md](architecture.md) and
 [diagrams §45](diagrams.md#45-sequence--an-apple-health-export-from-the-computer-to-the-tables-p93-adr-0050).
-What a user does, by `curl` until P9.20 adds the web's page: [apple-health-import.md](apple-health-import.md).
+What a user does, on the web's page (Me → Apple Health, P9.20) or by `curl`:
+[apple-health-import.md](apple-health-import.md).
 
 - **Nothing to switch on.** With migration 0032 deployed any signed-in user can open an import
   (`POST /v1/me/apple-health/imports`), and its file comes in pieces to `https://<host>/v1/health/imports/<id>`
@@ -1161,7 +1163,7 @@ that command on the Mac.
 | 72 | Room for the imports on the Mac's disk (P9.3) | Docker Desktop → Settings → Resources → Advanced: the disk image's limit; `docker system df`; `scripts/mac-prod.sh compose exec worker df -h /var/lib/trainsync/imports`. The free space must hold `HEALTH_IMPORT_TOTAL_BYTES` (3 GiB by default) and the staging files of the reads (about 5 % of an unpacked XML); below it the alert `health_import_disk_low` fires. Write the limit and the free space | PENDING | | |
 | 73 | Test B: one raw line of five types (P9.3) | sends nothing. From the main XML of check 69: `unzip -p <file> '<folder>/<name>.xml' \| grep -m 1 'type="HKQuantityTypeIdentifierBodyMass"'`, and the same for `LeanBodyMass`, `BodyFatPercentage`, `RestingHeartRate` and `ActiveEnergyBurned`. Write the iPhone's region when it made the file (Settings, General, Language & Region), and each line as its form alone, `unit="kg" value="00.00"`: never a value, a date or a source's name. Then in check 70's `counts`, `left_out` holds no `unit` and no `value_form` for them | PENDING | | |
 | 74 | Test C: a weighing by the Shortcut and by the file (P9.3) | after checks 63 and 70, for a weighing that came by the Shortcut and is in the export: `ts_get "/v1/body/measurements?kind=weight&from=<day>&to=<day>"` for its day. Write one row or two, and if two, which part of the key differs, the source's name, the value or the second, as the form (`<name>` against `<name>'s iPhone`, `00.00` against `00.0`) | PENDING | | |
-| 75 | Test D: a day's total by the largest source, and the upload from the web (P9.3) | after check 70, on days with two devices (the iPhone and a watch): `ts_get "/v1/body/daily-totals?kind=steps&from=<day>&to=<day + 9>"` beside the Health app's own steps of the same ten days. Write each day as a share, "equal" or "8 % lower", never the numbers. Once P9.20 is deployed: an upload from the production web, whose pieces go to `PUBLIC_API_BASE_URL` and not to the web's own domain (the browser's network panel: the address of a `PUT …/pieces/…`), the spec's item 5 | PENDING | | |
+| 75 | Test D: a day's total by the largest source, and the upload from the web (P9.3) | after check 70, on days with two devices (the iPhone and a watch): `ts_get "/v1/body/daily-totals?kind=steps&from=<day>&to=<day + 9>"` beside the Health app's own steps of the same ten days. Write each day as a share, "equal" or "8 % lower", never the numbers. Then the upload from the production web (P9.20). On a computer, Me → Apple Health with the browser's network panel open: the pieces go to `PUBLIC_API_BASE_URL`, not to the web's own domain (the address of a `PUT …/pieces/…`; P9.3's spec, item 5). On the iPhone in Safari, with the file chosen from Files, the three things only the iPhone shows: whether the bar moves within a piece, whether the upload goes on after the screen locked and woke (else what the page shows then), and whether a second tab of the same Safari shows "This upload is being sent from another tab or window of this browser" while the first sends. Write the iOS version, each of the three as yes or no with what the page showed, and each import's `state` and `counts`. The same file sent again stores nothing twice; at most three imports can be opened in 24 hours | PENDING | | |
 
 ## Backups and restore
 

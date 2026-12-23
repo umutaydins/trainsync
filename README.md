@@ -53,10 +53,10 @@ log the gym and the food next to it in one place.
 - Apple Health by an iOS Shortcut that you build yourself (Phase 9): your weight, body fat, steps and so
   on arrive whenever you open an app you chose, without a native app. No one has tried the guide on a real
   iPhone yet ([Apple Health](#apple-health-phase-9))
-- Your Apple Health history from the Health app's export file (Phase 9): sent once from a terminal, in
-  pieces that go on after a break, read by the worker and deleted from the server when the import ends.
-  No one has tried it with a real iPhone or against the real server yet
-  ([Apple Health](#apple-health-phase-9))
+- Your Apple Health history from the Health app's export file (Phase 9): sent once from the web app's
+  Apple Health page, or from a terminal, in pieces straight to the API that go on after a break or a
+  reload, read by the worker and deleted from the server when the import ends. No one has tried it with
+  a real iPhone or against the real server yet ([Apple Health](#apple-health-phase-9))
 
 ## Screenshots
 From the Playwright run (`make web-e2e`) against the compose stack with fake Strava data.
@@ -108,8 +108,18 @@ full-page phone shot the fixed tab bar stands over the page where the screen end
 
 | Me → Apple Health | Me → Coach & reminders |
 |---|---|
-| ![Apple Health: the Shortcut with the guide's link, the health token with when it was made and when it last sent, Make a new token, Remove token](docs/img/review-health-375-light.png) | ![Coach & reminders: the Weekly review card with the switch for small program changes, and the digests' switch that covers proposals](docs/img/review-coach-375-light.png) |
+| ![Apple Health: the Shortcut with the guide's link, the health token with when it was made, Make a new token, Remove token, and the card of the Health history with the guide's link and the file field](docs/img/review-health-375-light.png) | ![Coach & reminders: the Weekly review card with the switch for small program changes, and the digests' switch that covers proposals](docs/img/review-coach-375-light.png) |
 | ![Apple Health in the dark theme](docs/img/review-health-375-dark.png) | ![Coach & reminders in the dark theme](docs/img/review-coach-375-dark.png) |
+
+The import of a Health export on a phone (375 px), from the screenshot test "Apple Health import screens"
+(`SCREENSHOTS_DIR` set; the files keep the names the test writes) for three made-up `e2e-…@example.com`
+accounts, whose imports were made through the API: two with the made-up export of `scripts/web_e2e.sh`, one
+with a file that is no zip.
+
+| An upload to go on | Read to its end | A file that is no zip |
+|---|---|---|
+| ![Your Health history: an upload under way, how much has arrived and until when it can go on, the bar, the file field, Go on and Cancel the import](docs/img/health-import-resume-375-light.png) | ![Your Health history: read to its end, what came in per kind, what a day's total can get wrong, the repeats, Import another file](docs/img/health-import-done-375-light.png) | ![Your Health history: the file could not be read to its end, why, and that nothing of it was stored; Import another file](docs/img/health-import-failed-375-light.png) |
+| ![An upload to go on in the dark theme](docs/img/health-import-resume-375-dark.png) | ![Read to its end in the dark theme](docs/img/health-import-done-375-dark.png) | ![A file that is no zip in the dark theme](docs/img/health-import-failed-375-dark.png) |
 
 ## Live demo
 `https://<project>-git-…vercel.app` (placeholder until the owner fills in the Vercel preview
@@ -268,9 +278,9 @@ sidebar layout on the desktop.
   first, and the way back to the target before by one tap), the targets card on Food (the estimate of what
   you burn or what it still needs, and what a target does not know), the workout screen's note on a
   suggested weight that comes from a proposal, Me (profile, security and sessions, coach and reminders with the
-  switch for small program changes, Strava, Hevy and Telegram connections, Apple Health with its token,
-  export and account deletion), Activities and Sync, plus the owner-only Admin (invites, accounts, reset
-  links), which is not-found for everyone else.
+  switch for small program changes, Strava, Hevy and Telegram connections, Apple Health with its token and
+  the import of a Health export, the data export and account deletion), Activities and Sync, plus the
+  owner-only Admin (invites, accounts, reset links), which is not-found for everyone else.
 - **Hevy** (P9.18; the card, the links page and the Sync block only while the API has
   `HEVY_ENABLED`): a card on Me → Connections to connect with your Hevy API key (the field is
   emptied as soon as you press Connect), the first import's pages, the workouts and the sets that
@@ -307,6 +317,9 @@ the BFF route `/api/ts/v1/*`, which forwards only allowlisted method + path pair
 account under `/v1/me`, owner-only `/v1/admin`, plus CSRF-checked JSON writes for training,
 nutrition, check-ins and the account)
 ([ADR 0011](docs/decisions/0011-server-side-bff.md), [ADR 0034](docs/decisions/0034-accounts-and-opaque-sessions.md)).
+One exception (P9.20, ADR 0011's update): the pieces of an Apple Health export, and the reads of
+how far its upload stands, go from the browser straight to the API's `/v1/health/imports/…`, under a
+token of that one import and without a cookie; the BFF forwards nothing of that path.
 Own route handlers: `/api/auth/{login,logout,register,registration,reset}`, `/api/strava/connect`,
 `/api/account` (delete) and `/api/account/export`. A 401 from the API clears the cookie and sends
 the browser to `/login`.
@@ -345,7 +358,11 @@ goals page reached from Progress and drawn on the weight chart, a program's hist
 Programs, its change and a revert), `proposals` (a seeded proposal of the weekly review reached from
 Progress, two of its three changes approved, the program's one new version with exactly those; a health
 token made on the Apple Health page reached from Me, accepted by the ingest and gone after Done and a
-reload), `isolation` (another user's ids give the not-found page; Admin only for the owner), `a11y` (axe and no sideways scroll on every page,
+reload), `health-import` (a made-up Health export of three pieces sent from the Apple Health page reached
+from Me straight to the API, a piece broken off and one whose answer was lost going on from the server's
+count, the read to its end with the API's counts; a reload going on with a new token; a second tab of the
+browser sending nothing; a file that is no zip; trying again, broken off and cancelled; the import's token
+nowhere after its end), `isolation` (another user's ids give the not-found page; Admin only for the owner), `a11y` (axe and no sideways scroll on every page,
 dark and light) and `screenshots` (only with `SCREENSHOTS_DIR`). `dashboard` and `training` also
 write the README images in `docs/img/`. Lighthouse (mobile) on Today, Workout, Food and Progress
 measured 91–98 performance and 100 accessibility (ADR 0039).
@@ -455,22 +472,31 @@ Health and posts them each time you open an app you chose (P9.2,
 **The history from the export file** (P9.3, [ADR 0050](docs/decisions/0050-apple-health-export-upload-in-pieces-read-as-a-stream.md), guide
 [docs/apple-health-import.md](docs/apple-health-import.md)). The Health app's "Export All Health Data" writes
 everything it holds into one zip, and trainsync reads it once, beside the last days that the Shortcut sends.
-Until the web's page for it (P9.20) the guide sends it with `curl`.
+You send it from the web app (Me → Apple Health, `/me/health`; P9.20), on the iPhone itself or on a computer,
+or with `curl` by the guide.
 
 - **The upload**: a signed-in user opens an import and gets, once, a token of that import alone. The file goes
   in pieces of up to 8 MiB straight to the API, never through the web's server, and after a break the sender
   asks how much is there and goes on from it; a piece sent twice changes nothing. A file of up to 1 GB, one
-  import at a time and at most three opened in 24 hours.
+  import at a time and at most three opened in 24 hours. The web's page sends one piece after another, from
+  one tab of a browser at a time (a browser that cannot keep its tabs apart does not send), tries again by
+  itself after a break, goes on after a reload with a new token when you choose the same file, and holds the
+  token in memory alone, never in the address, the browser's storage or a cookie.
 - **What comes in**: the same seven kinds, under a source of their own (`apple_health_export`). Each sample
   once: the same file again, or a newer export of the same history, stores nothing twice. A day's total is
   the source with the largest sum that day, never a sum over sources, so it can differ from the Health app;
-  its day is the local day in the account's time zone, and of two totals of a day the larger stays.
+  its day is the local day in the account's time zone, and of two totals of a day the larger stays. The page
+  says in English or Turkish what came in per kind, what was left out and why, and what a day's total can get
+  wrong.
 - **The file** is read by the worker as a stream, with a bound on everything it reads, and is deleted from
-  the server as soon as the import ends, however it ends; no backup holds it. A damaged file fails with a
-  code and words that say what to do; after a fault in the Health data the samples before it stay.
-- **Not tried yet**: the export of a real iPhone, and an upload through the real server. The guide marks each
-  such step with the owner check that settles it (68 to 75). Before its deploy the web's privacy page has to
-  name the export, what it reads, keeps and deletes, which is P9.20's (its spec, item 4): owner check 68.
+  the server as soon as the import ends, however it ends; it is in none of trainsync's backups. A damaged
+  file fails with a code and words that say what to do; after a fault in the Health data the samples before it
+  stay.
+- **Not tried yet**: the export of a real iPhone, an upload through the real server, and the web's page in
+  any browser but Chromium, Safari on an iPhone among them; the e2e runs it against the compose stack. The
+  guide marks each such step with the owner check that settles it (68 to 75). The web's privacy page names
+  the import, what it reads, keeps and deletes (P9.20); the web with it is deployed before the import, owner
+  check 68.
 
 The Shortcut needs no setting; the import's bounds are settings with defaults
 ([below](#configuration-added-for-the-apple-health-import-phase-9)). Running both:
@@ -1033,4 +1059,4 @@ workflow (manual dispatch) runs the same on a GitHub-hosted runner and uploads t
 - [x] Phase 6 — Strength training, programs and nutrition
 - [ ] Phase 7 — Deploy (Mac backend + Vercel web) — built and tested; waiting for the owner checks in [docs/operations.md](docs/operations.md#owner-checks) ([evidence](docs/phases/phase-7-deploy.md#evidence))
 - [x] Phase 8 — Multi-user (invite-only accounts, per-user data, Strava and Telegram) and progress statistics (P8.10 API, P8.11 bot `/stats` and weekly / monthly digests), and the new web UI (P8.12–P8.17: design tokens and primitives, tr/en, sign-up, onboarding, settings, admin, Today, Progress, Workout, Food, e2e + axe + Lighthouse gate, [ADR 0039](docs/decisions/0039-web-ui-stack.md)) — deployed together with Phase 7 once its owner checks pass
-- [ ] Phase 9 — Body composition, Apple Health and adaptive programs, and Hevy sync (workouts in, routines out; P9.11–P9.19, [ADR 0040](docs/decisions/0040-hevy-per-user-keys-event-sync-and-routine-push.md)) — Hevy (P9.11–P9.19) built and tested; waiting for the owner checks 39–54 in [docs/operations.md](docs/operations.md#owner-checks) ([evidence](docs/phases/phase-9-body-and-adaptive-programs.md#evidence)). Body measurements and goals (P9.1) and program versions (P9.4) done, the adaptive training engine (P9.5, [ADR 0045](docs/decisions/0045-weekly-proposals-from-fixed-rules.md)) built and tested, the adaptive nutrition targets (P9.6, [ADR 0046](docs/decisions/0046-calorie-targets-with-hard-limits.md)) built and tested, drafts and explanations by a language model (P9.7, [ADR 0047](docs/decisions/0047-llm-drafts-judged-by-the-rules.md)) built and tested against a fake model and off by default, the proposals with their buttons and the week's summary in the Telegram chat (P9.9, [ADR 0048](docs/decisions/0048-proposals-in-the-chat-one-weekly-message.md)) built and tested against a fake Telegram; Apple Health by an iOS Shortcut (P9.2, [ADR 0049](docs/decisions/0049-apple-health-by-shortcut-a-token-per-user.md), [guide](docs/apple-health-shortcut.md)) built and tested without an iPhone, its owner checks 55–67 open; the progress hub on the web (P9.8: body and strength charts, goals and program versions) built and tested; the web's proposals inbox, calorie and protein targets, Apple Health page and privacy page (P9.21) built and tested; the import of an Apple Health export (P9.3, [ADR 0050](docs/decisions/0050-apple-health-export-upload-in-pieces-read-as-a-stream.md), [guide](docs/apple-health-import.md)) built and tested without an iPhone or the real server, its owner checks 68–75 open; its upload on the web and the phase's gate (P9.20, P9.10) not started
+- [ ] Phase 9 — Body composition, Apple Health and adaptive programs, and Hevy sync (workouts in, routines out; P9.11–P9.19, [ADR 0040](docs/decisions/0040-hevy-per-user-keys-event-sync-and-routine-push.md)) — Hevy (P9.11–P9.19) built and tested; waiting for the owner checks 39–54 in [docs/operations.md](docs/operations.md#owner-checks) ([evidence](docs/phases/phase-9-body-and-adaptive-programs.md#evidence)). Body measurements and goals (P9.1) and program versions (P9.4) done, the adaptive training engine (P9.5, [ADR 0045](docs/decisions/0045-weekly-proposals-from-fixed-rules.md)) built and tested, the adaptive nutrition targets (P9.6, [ADR 0046](docs/decisions/0046-calorie-targets-with-hard-limits.md)) built and tested, drafts and explanations by a language model (P9.7, [ADR 0047](docs/decisions/0047-llm-drafts-judged-by-the-rules.md)) built and tested against a fake model and off by default, the proposals with their buttons and the week's summary in the Telegram chat (P9.9, [ADR 0048](docs/decisions/0048-proposals-in-the-chat-one-weekly-message.md)) built and tested against a fake Telegram; Apple Health by an iOS Shortcut (P9.2, [ADR 0049](docs/decisions/0049-apple-health-by-shortcut-a-token-per-user.md), [guide](docs/apple-health-shortcut.md)) built and tested without an iPhone, its owner checks 55–67 open; the progress hub on the web (P9.8: body and strength charts, goals and program versions) built and tested; the web's proposals inbox, calorie and protein targets, Apple Health page and privacy page (P9.21) built and tested; the import of an Apple Health export (P9.3, [ADR 0050](docs/decisions/0050-apple-health-export-upload-in-pieces-read-as-a-stream.md), [guide](docs/apple-health-import.md)) built and tested without an iPhone or the real server, its owner checks 68–75 open; its upload on the web's Apple Health page (P9.20) built and tested in Chromium against the compose stack, not yet on an iPhone (owner check 75); the phase's gate (P9.10) not started

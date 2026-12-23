@@ -260,7 +260,7 @@ upload and no other. The file lies in a volume that the API and the worker share
 
 ```mermaid
 flowchart TB
-    user(["The user<br/>(curl today; the web's page with P9.20)"])
+    user(["The user<br/>(the web's page or curl)"])
 
     subgraph api["API process (FastAPI)"]
         principal["CurrentUser"]
@@ -3064,7 +3064,8 @@ the database is a `503` with nothing stored: the next run sends the same days ag
 ## 45. Sequence — an Apple Health export from the computer to the tables (P9.3, ADR 0050)
 
 An export of the Health app on its way into `body_measurements` and `daily_totals`, as flow 1i of
-[architecture.md](architecture.md) has it. Until P9.20 builds the web's page the sender is `curl`, by the
+[architecture.md](architecture.md) has it. The sender is the web's page on `/me/health` (P9.20), which opens,
+cancels and asks for a new token through the web's BFF and sends the pieces from the browser, or `curl` by the
 guide [apple-health-import.md](apple-health-import.md); nobody has sent a real export through the real
 server yet (owner checks 68 to 75 in [operations.md](operations.md#owner-checks)). First the upload:
 

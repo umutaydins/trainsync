@@ -1,21 +1,27 @@
 # Importing your Apple Health history (Phase 9)
 
 <!-- For whoever edits this page: scripts/compose_smoke.sh cuts the blocks between the `cut` marks out of it and runs
-them, and tests/unit/modules/apple_health/test_import_guide.py compares its lines, tables and numbers with the code. -->
+them, tests/unit/modules/apple_health/test_import_guide.py compares its lines, tables and numbers with the code, and
+web/tests/health-import-words.test.ts reads two of its tables and the heading of section 3, which the web app's page
+links to: keep that heading, or change the link in web/src/features/health/types.ts with it. -->
 
 The Shortcut of [the other guide](apple-health-shortcut.md) sends your last days. For the years before, the Health
 app can write everything it holds into one file, and trainsync can read that file once. This guide makes the file
-on your iPhone, brings it to a computer and sends it from a terminal. The web app will get a page for it later;
-until then the terminal is the way.
+on your iPhone and sends it from trainsync's web app, on the iPhone itself or on a computer: Me → Apple Health,
+`/me/health`. Whoever prefers a terminal sends it with `curl` from a computer instead. Section 5 has both ways.
 
 The design is [ADR 0050](decisions/0050-apple-health-export-upload-in-pieces-read-as-a-stream.md). What is in the
 file comes from [this research](research/apple-health-export-file.md).
 
-**How sure each step is.** Nobody has done this with a real iPhone or against the real server yet. The blocks of
-commands are run by our own tests, in `bash` on Linux, against a trainsync on the same computer, with a made-up
-export whose upload breaks off in the middle. They were also tried by hand in `zsh` and in Git Bash on Windows, but
-not on a Mac **(untried, owner check 70)**. Every step that nobody has tried says **(untried)** with the number of
-the owner check that is to try it, and section 11 lists them.
+**How sure each step is.** Nobody has done this with a real iPhone or against the real server yet. The web app's
+page is run by our own end-to-end test in Chromium on Linux, against a trainsync on the same computer: with a
+made-up export of three pieces, a piece broken off and one stored whose answer was lost, a reload in the middle, a
+second tab and a cancel; and with a file that is no zip. Nobody has used the page in another browser, Safari on an
+iPhone among them **(untried, owner check 75)**. The blocks of commands are run by our own tests, in `bash` on Linux,
+against a trainsync on the same computer, with a made-up export whose upload breaks off in the middle. They were
+also tried by hand in `zsh` and in Git Bash on Windows, but not on a Mac **(untried, owner check 70)**. Every step
+that nobody has tried says **(untried)** with the number of the owner check that is to try it, and section 11 lists
+them.
 
 ## 1. What it does, and what it does not
 
@@ -50,10 +56,13 @@ the owner check that is to try it, and section 11 lists them.
 ## 2. What you need
 
 - An iPhone with data in the Health app.
-- A computer with a terminal: the Terminal app on a Mac, any terminal on Linux, Git Bash on Windows. It needs `curl`,
-  which all three have, and room for the file.
-- The address of your trainsync server, such as `https://trainsync.example.ts.net`. Its owner knows it.
-- A trainsync account, or as the owner of the server a key of `API_KEYS`.
+- A trainsync account.
+- For the web app: a current Safari, Chrome, Firefox or Edge, on the iPhone itself or on a computer, with the web
+  app open at its main address. A preview of the web app cannot send the file.
+- For the terminal: a computer with a terminal: the Terminal app on a Mac, any terminal on Linux, Git Bash on
+  Windows. It needs `curl`, which all three have, and room for the file. And the address of your trainsync server,
+  such as `https://trainsync.example.ts.net`, which its owner knows. As the owner of the server you can use a key of
+  `API_KEYS` in place of an account.
 
 ## 3. Make the file on the iPhone (untried, owner check 69)
 
@@ -68,6 +77,9 @@ send it as the Health app made it.
 
 ## 4. Bring it to the computer (untried, owner check 69)
 
+For the web app on the iPhone itself there is nothing to bring: save the file to Files in step 4 of section 3, and
+choose it there in the web app **(untried, owner check 75)**. For a computer:
+
 - With AirDrop to a Mac, it lands in Downloads.
 - Saved to iCloud Drive in Files, it comes to the computer through iCloud Drive (Finder on a Mac, iCloud for Windows,
   or icloud.com).
@@ -77,6 +89,40 @@ The file holds your whole Health history. Put it nowhere that others can read, a
 has ended.
 
 ## 5. Send it
+
+### From the web app
+
+- Open the web app at its main address, sign in, and open Me, then Apple Health. The card "Your Health history" is
+  below the Shortcut's and the token's.
+- Choose the file under "Health export (zip)"; the page shows its size. On the iPhone it is in Files, where step 4 of
+  section 3 saved it **(untried, owner check 75)**. Press "Send to trainsync".
+- The page opens an import and sends the file in pieces of up to 8 MiB, one after another, from the browser straight
+  to the server and not through the web app's own server. A bar shows how much is sent. Keep the page open while it
+  sends. Whether an upload from a phone goes on after its screen locked and woke again is not known yet
+  **(untried, owner check 75)**.
+- **If the connection breaks off**, the page tries again by itself, up to five times, after 2, 4, 8, 16 and 30
+  seconds, each time from what the server has: a piece that broke off counts for nothing, and one that arrived twice
+  changes nothing. Then it stops and says so; press "Go on" once the connection is back.
+- **If the page was closed or reloaded**, open it again before the upload's 24 hours have passed. It shows how much
+  has arrived and until when the upload can go on. Choose the same file and press "Go on": the page asks the server
+  for a new token, which stops the one before, and goes on from what the server has. A file of another size is
+  refused before anything is sent.
+- **One sender at a time.** Another tab or window of the same browser shows that the upload is sent from another tab,
+  and sends nothing. A browser that cannot keep its tabs apart sends nothing and says so. If another browser or
+  device goes on with the same import, it takes the upload over: at this page's next piece the server refuses its
+  token and the page says so. While the upload still takes pieces, "Go on here" takes it back; otherwise the page
+  shows the import's state.
+- The import's token stays in the page's memory while it sends, never in the address, the browser's storage or a
+  cookie, and is gone once the upload has ended.
+- With the last piece the whole file is there, and the page follows the read until it ends. Then it shows what came
+  in per kind, what was not stored and why, and beside the totals what a day's total can get wrong (section 1). For
+  a file that could not be read to its end it says why and what was stored before the fault (section 6, "Why an
+  import failed").
+- "Cancel the import" ends an import while it is sent or read (section 9 says what stays). Once an import has ended,
+  "Import another file" brings the field back.
+- Delete the file and every copy of it, on the iPhone and on the computer, unless you want to keep it.
+
+### From a terminal
 
 None of these commands puts your password, an API key or a token into the history of your shell, or prints a token.
 Paste each block whole, and press Enter after it.
@@ -230,6 +276,10 @@ Paste each block whole, and press Enter after it.
 
 ## 6. The answer
 
+The web app's page says an import's state in words, in English or Turkish, with the counts per kind, what was left
+out and why, and the words of a fault with what it kept. In the terminal the answer of step 8 of section 5 is the
+import itself, as this section shows it.
+
 A good answer, of a file of 100 MiB read to its end. All values on this page are made up:
 
 ```json
@@ -315,11 +365,14 @@ time inside another one.
 | `stopped_too_often` | Reading this file stopped three times, so it is not tried again. Export again; if the same happens, this file cannot be imported yet. |
 | `worker_stopped` | Reading this file stopped on the server and did not go on. Start the import again. |
 
-To try again after `failed`, open a new import (step 6 of section 5) and send the file again.
+To try again after `failed`, open a new import and send the file again: "Import another file" on the web app, or
+step 6 of section 5 in the terminal.
 
 ## 7. When a request is refused
 
-Then nothing of it is stored, and the answer has a `code` and a `detail`:
+Then nothing of it is stored. The web app's page tries again by itself after `wrong_offset` and `not_stored`, and
+says every other one, and those two when its tries run out, in words that say what to do. In the terminal the answer
+has a `code` and a `detail`:
 
 | `code` | Status | `detail` |
 | --- | --- | --- |
@@ -339,9 +392,9 @@ full; the block of step 7 then ends, and you paste it again an hour later.
 
 ## 8. Going on in a new window
 
-The token of the upload lives in the terminal window that opened the import. If you closed that window, or the token
-ran out, the import goes on with a new one, as long as it is `uploading` and the 24 hours since its open have not
-passed:
+On the web app, open the page again, choose the same file and press "Go on" (section 5). In the terminal, the token
+of the upload lives in the window that opened the import. If you closed that window, or the token ran out, the
+import goes on with a new one, as long as it is `uploading` and the 24 hours since its open have not passed:
 
 1. Do steps 1 to 5 of section 5 again. The answer lists your import with its `id`.
 2. Type `TS_ID=` and that number, and press Enter.
@@ -366,7 +419,8 @@ passed:
 
 ## 9. Cancel
 
-Paste this, with `TS_ID` set as in section 8:
+On the web app, press "Cancel the import" and confirm it. In the terminal, paste this, with `TS_ID` set as in
+section 8:
 
 <!-- cut: cancel -->
 ```sh
@@ -402,4 +456,8 @@ Only a real iPhone, a real export and the real server can show these. The number
 - whether the backup of the server's computer leaves the file out, as trainsync's own backups do (71);
 - the units and the form of the values in a real export (73);
 - whether a weighing that came by the Shortcut and by the file is stored once or twice (74);
-- how far the totals of a day are from the Health app's own numbers (75).
+- how far the totals of a day are from the Health app's own numbers (75);
+- whether the web app's page sends from Safari on an iPhone as it does from Chromium in our tests: the file chosen
+  from Files, the bar moving within a piece, the upload going on after the screen locked and woke, a second tab
+  showing that the upload is sent from another tab, and the pieces going to the server's address and not to the web
+  app's (75).

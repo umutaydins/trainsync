@@ -181,8 +181,9 @@ test("weekly review, targets and Apple Health screens", async ({ page, request }
 
 /**
  * P9.20: the import of a Health export on `/me/health`, for made-up users whose imports are made
- * through the API with the made-up export of `scripts/web_e2e.sh`: an upload with one piece (the page
- * offers to go on with the same file), one read to its end with its counts, and a file that is no zip.
+ * through the API: two with the made-up export of `scripts/web_e2e.sh`, an upload with one piece (the
+ * page offers to go on with the same file) and one read to its end with its counts, and one with a
+ * file that is no zip.
  */
 test("Apple Health import screens", async ({ page, request }) => {
   const file = readFileSync(healthExport().path);

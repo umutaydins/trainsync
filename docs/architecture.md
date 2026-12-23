@@ -41,8 +41,8 @@ rules judge what it drafts, and what stands is a proposal like any other (ADR 00
   Apple Health samples of a user's iOS Shortcut, with no job behind it (flow 1h, ADR 0049). Since P9.3
   the import of an Apple Health export (flow 1i, ADR 0050): a signed-in user opens one, and the file
   comes in pieces under that import's own token, never through the BFF, into a volume
-  (`HEALTH_IMPORT_DIR`) that the API and the worker share; today by the `curl` walk of
-  [apple-health-import.md](apple-health-import.md), from the web's page once P9.20 builds it. Those
+  (`HEALTH_IMPORT_DIR`) that the API and the worker share; from the web's page on `/me/health` (P9.20)
+  or by the `curl` walk of [apple-health-import.md](apple-health-import.md). Those
   two upload paths are the API's only CORS rule, for the web's origin alone (ADR 0011's update). Since P9.7
   it calls Anthropic's Messages API for a draft or an explanation of a proposal, within the user's
   request and only while `PROPOSALS_LLM_ENABLED` is on with a key (flow 7i, ADR 0047).
@@ -193,7 +193,7 @@ user's session token (ADR 0011, ADR 0034).
 | Folder | Holds |
 |---|---|
 | `app/` | routes only, each page a thin composition of a feature. Signed-in group `(app)/` (shell layout with sidebar and tab bar, `error.tsx`, `not-found.tsx`, a `template.tsx` for the CSS page entrance): `(today)/` → `/`, `training/` (start, `programs` with `programs/[id]/history`, `workout/[id]`, `history`, `history/[id]`, `progress` (lifts), `checkins`), `nutrition`, `progress` with `progress/goals`, `proposals`, `me/` (hub, `profile`, `security`, `coach`, `connections` with `connections/hevy/exercises`, `health`, `data`), `activities`, `activities/[id]`, `sync`, `onboarding`, `admin`. Public: `login`, `register`, `invite/[code]`, `forgot-password`, `reset-password` (`?token=` and `[token]`), `privacy`, `terms`, `offline`. Route handlers: `api/auth/{login,logout,register,registration,reset}`, `api/account` (+ `export`), `api/strava/connect`, `api/ts/[...path]` (the BFF), `api/health`, `api/backend-status`, `sw.js` (the service worker), `manifest.ts` |
-| `features/<domain>/` | components, loaders, API calls, hooks and types per domain: `activities`, `admin`, `auth`, `checkins`, `legal`, `nutrition` (with the targets card: the estimate or what it still needs, and what a target does not know; P9.21), `onboarding`, `progress` (the period's statistics and charts, the body charts from `/v1/body`, the goals with their bars and their page; P9.8), `settings`, `shell` (sidebar, tab bar, nav, theme switch, link pending bar, service-worker registration, load-failed and last-synced states), `sync`, `today`, `training` (with a program's version history and its changes in words, P9.8), `hevy` (the connection card with the routine push and the webhook block, the exercise links list, the "Hevy" badge and the skipped sets, the error codes' messages; P9.18), `health` (the Apple Health page: the Shortcut, its token shown once, when it last sent; P9.21), `proposals` (the inbox of the weekly review's proposals, approved all or in part or rejected, a target proposal's reasons with its limits and the way back by one tap, the language model's draft and explanation while the server has them on, and the "Weekly review" card of `/progress`; P9.21) |
+| `features/<domain>/` | components, loaders, API calls, hooks and types per domain: `activities`, `admin`, `auth`, `checkins`, `legal`, `nutrition` (with the targets card: the estimate or what it still needs, and what a target does not know; P9.21), `onboarding`, `progress` (the period's statistics and charts, the body charts from `/v1/body`, the goals with their bars and their page; P9.8), `settings`, `shell` (sidebar, tab bar, nav, theme switch, link pending bar, service-worker registration, load-failed and last-synced states), `sync`, `today`, `training` (with a program's version history and its changes in words, P9.8), `hevy` (the connection card with the routine push and the webhook block, the exercise links list, the "Hevy" badge and the skipped sets, the error codes' messages; P9.18), `health` (the Apple Health page: the Shortcut, its token shown once, when it last sent, P9.21; the import of a Health export, P9.20: `upload/` sends the file in pieces straight to the API from one tab at a time, the import's token held in memory alone, and goes on after a break or a reload, flow 1i step 11; every code of the import in words), `proposals` (the inbox of the weekly review's proposals, approved all or in part or rejected, a target proposal's reasons with its limits and the way back by one tap, the language model's draft and explanation while the server has them on, and the "Weekly review" card of `/progress`; P9.21) |
 | `components/ui/` | shadcn-style primitives on Radix and vaul, copied into the repo, variants with `class-variance-authority`: `button`, `card`, `input`, `field`, `switch`, `segmented`, `tabs`, `dialog`, `sheet` (vaul drawer on phones, dialog on desktop), `confirm-sheet`, `dropdown-menu`, `badge`, `skeleton`, `stat`, `count-up`, `change` (▲▼), `progress-ring`, `toast`, `page-header`, `states` (empty / error) |
 | `i18n/` | `config.ts` (locales `en` / `tr`, the `lang` / `tz` cookie names, `Accept-Language` negotiation), `request.ts` (next-intl request config), `messages/{en,tr}/<namespace>.json` with the namespaces `common`, `nav`, `auth`, `onboarding`, `legal`, `settings`, `admin`, `progress`, `today`, `training`, `workout`, `checkins`, `nutrition`, `activities`, `sync`, `hevy`, `health`, `proposals` |
 | `styles/` | `tokens.css` (colour for dark and light, radius, spacing, type scale, shadows, motion durations as CSS variables, mapped into Tailwind v4 with `@theme inline`), `globals.css` |
@@ -249,7 +249,12 @@ goals page reached from `/progress`, a program's history reached from `/training
 and a revert), the weekly review (P9.21: `scripts/web_e2e.sh` seeds two made-up users with a proposal each by
 queueing the review job; the inbox reached from `/progress`, two of three changes approved, the program's one new
 version with exactly those; the Apple Health page reached from Me, a token that the ingest takes and that is gone
-after "Done" and a reload), axe and no sideways scroll on every page in both themes). Lighthouse
+after "Done" and a reload), the import of a Health export (P9.20: `scripts/web_e2e.sh` makes a made-up export of
+three pieces with `tests/support/health_export.py` in the `api` container and gives the API's `DASHBOARD_PUBLIC_URL`
+the web's port; from Me, the pieces straight to the API with one broken off and one whose answer was lost, the read to
+its end with the API's counts, a reload going on with a new token, a second tab sending nothing, a file that is no
+zip, trying again, broken off and cancelled, the import's token nowhere after its end), axe and no sideways scroll on
+every page in both themes). Lighthouse
 (mobile) on Today, Workout, Food and Progress: 91–98 performance, 100 accessibility (P8.17, a manual
 run recorded in ADR 0039).
 
@@ -1060,7 +1065,8 @@ The Health app's "Export All Health Data" writes everything it holds into one zi
 gigabytes (`docs/research/apple-health-export-file.md`); trainsync reads it once, beside the last days that
 the Shortcut sends (flow 1h). No serverless function of the web takes such a file, so it goes in pieces
 straight to the API under a token of that one import (ADR 0011's update), and the worker reads it as a
-stream. A user's steps, by `curl` until P9.20 builds the web's page: [apple-health-import.md](apple-health-import.md).
+stream. A user sends it from the web's page on `/me/health` (step 11) or by the `curl` walk of
+[apple-health-import.md](apple-health-import.md).
 The code is `modules/apple_health`, the writes are `modules/body`'s; diagram 45.
 1. Open: `POST /v1/me/apple-health/imports` (signed in, the caller's own) with `{"size": <bytes>}`, a whole
    number above 0 (else `422`). In this order: a size above `HEALTH_IMPORT_MAX_BYTES` is `413 too_large`; an
@@ -1195,12 +1201,39 @@ The code is `modules/apple_health`, the writes are `modules/body`'s; diagram 45.
     import's state, `counts`, `error` and `error_text` are in `GET /v1/me/apple-health/imports/{id}`; the
     export of one's data holds the rows, without the hash. No line and no answer of the import holds a
     source's name, a member's name, a value or a date of the file, or a token.
+11. The web's page (P9.20), the third card of `/me/health` (`features/health`). The list, the open, one import's
+    read, its cancel and a new token go through the BFF, three rows of `RULES` (ADR 0011); a refusal comes back
+    as `{error, detail}` alone, and the page names its code by the route and the status, since each status of
+    those routes has one code in the API document. The pieces and the upload's `GET` go from the browser straight
+    to the open's `upload_url` with its `authorization`, without credentials (`XMLHttpRequest` for a piece, for its
+    progress; `fetch` for the state), one piece after another, each cut with `Blob.slice` at the server's count;
+    nothing of the zip is read in the browser. Across the tabs of one browser the Web Locks API holds a lock named
+    by the import's id (`ifAvailable`) for the whole send: another tab shows that the upload is sent elsewhere
+    and sends nothing, and a browser without the API sends nothing. A failed piece (no answer, `500`, `502`,
+    `503 not_stored`, `504`, or 60 s without progress once a piece of the run has shown progress) is tried again
+    after 2, 4, 8, 16 and 30 s, each time from the count of a `GET` first, and then the upload is broken off with
+    "Go on"; `409 wrong_offset` goes on from its `received`, and three in a row break it off; `401` drops the
+    token and reads the import (taken over while it is still `uploading`, else its state); `503 no_room` breaks
+    it off with its `Retry-After` said as a time. The token lives in a holder in memory, never in the page's HTML,
+    a storage, a URL, a cookie or a log line, and goes with the piece that makes the import `queued`, a cancel, a
+    `401`, a read that finds the import no longer `uploading` or sent from another tab, "Import another file" and
+    the page's unmount. After a reload the page takes the address from `GET /v1/me/apple-health`'s `url`, which
+    the API builds from the same `PUBLIC_API_BASE_URL` (its `/v1/health/ingest` replaced by
+    `/v1/health/imports/{id}`; a `url` that does not end so gives no address and leaves the cancel alone), asks for
+    a new token once the user has chosen a file of the import's size, and goes on from the server's count. While
+    the import has not ended and this tab is not sending (queued, read, sent from another tab, broken off, or after
+    a reload), the page reads it through the BFF every 5 s. Every refusal, state, fault (with what it keeps) and
+    `left_out` code has words in `en` and `tr`, and beside the totals the page says what a day's total by the
+    largest source can get wrong. The privacy page names the import: what it reads, keeps and deletes. Tests:
+    `web/tests/health-upload.test.ts` (the loop, the pieces, the address), `health-import.test.tsx` (every state,
+    one sender, the token after each end), `health-import-words.test.ts` (every code of the API document in both
+    languages), `bff-write.test.ts` (no rule for the upload's paths); `web/e2e/health-import.spec.ts` against the
+    compose stack.
 
 Left open: what a real export, a real iPhone and the real Funnel show, owner checks 68 to 75 in
-`docs/operations.md`; how far a day's total by the largest source lies from the Health app's own number
-(ADR 0050, "Consequences"); which of a typed and an imported weight counts, the owner's question as in flow
-1h. P9.20 builds the page on the web (`/me/health`), the words of the codes in both languages, and the
-privacy page's sentence on the export, what it reads, keeps and deletes (its spec, item 4).
+`docs/operations.md`, the web's page in Safari on an iPhone among them (check 75); how far a day's total by the
+largest source lies from the Health app's own number (ADR 0050, "Consequences"); which of a typed and an imported
+weight counts, the owner's question as in flow 1h.
 
 ### 2. Token refresh
 - Before each Strava call: if `expires_at - 5 min < now`, refresh.
@@ -1703,7 +1736,7 @@ The bot stays an API client (read and write, its service key acting as the linke
   has it (Data model, "Body and goals"). No screen shows active energy or writes through `/v1/body`; the
   health token is made on `/me/health` (P9.21, flow 1h). Hevy's measurements
   arrive since P9.16 (flow 1f), Apple Health's since P9.2 (flow 1h), and those of its export file since
-  P9.3 by the guide's `curl` walk (flow 1i), whose page on the web is P9.20; measurements and goals in the
+  P9.3 from the web's page on `/me/health` (P9.20) or by the guide's `curl` walk (flow 1i); measurements and goals in the
   demo seed come with P9.10.
 
 ### 7g. Adaptive training engine and proposals (Phase 9, P9.5, ADR 0045)
