@@ -1,6 +1,6 @@
 """Imports of an Apple Health export for tests (P9.3): a row written straight into the table, with
-the token of its upload, an import opened and sent through the API, and one queued for the
-worker's read with what the read needs."""
+the token of its upload, an import opened and sent through the API, a piece whose request stays open
+(M8), and one queued for the worker's read with what the read needs."""
 
 import asyncio
 from collections.abc import Awaitable, Callable
@@ -13,6 +13,7 @@ from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.support.accounts import Account, client, signed_in
+from tests.support.apple_health import BOUND_S
 from trainsync.core.security import new_token, token_hash
 from trainsync.core.settings import Settings
 from trainsync.modules.apple_health.import_job import HealthImportDeps
@@ -104,7 +105,22 @@ async def raw_put(
 ) -> int:
     """A `PUT` whose body comes as `messages` (a part, a break, an end) with a `Content-Length` of
     `length`: the status it was answered with."""
-    scope = {
+    answered: list[int] = []
+    waiting = list(messages)
+
+    async def receive() -> dict[str, Any]:
+        return waiting.pop(0) if waiting else {"type": "http.disconnect"}
+
+    async def send(message: dict[str, Any]) -> None:
+        if message["type"] == "http.response.start":
+            answered.append(int(message["status"]))
+
+    await app(_put_scope(authorization, path, length), receive, send)
+    return answered[0]
+
+
+def _put_scope(authorization: str, path: str, length: int) -> dict[str, Any]:
+    return {
         "type": "http",
         "asgi": {"version": "3.0"},
         "http_version": "1.1",
@@ -121,18 +137,49 @@ async def raw_put(
         "client": ("127.0.0.1", 1),
         "server": ("api", 80),
     }
-    answered: list[int] = []
-    waiting = list(messages)
 
-    async def receive() -> dict[str, Any]:
-        return waiting.pop(0) if waiting else {"type": "http.disconnect"}
 
-    async def send(message: dict[str, Any]) -> None:
+# What ends the body of a `HeldPut`: the connection goes, or the body stops where it is.
+BREAK: dict[str, Any] = {"type": "http.disconnect"}
+END: dict[str, Any] = {"type": "http.request", "body": b"", "more_body": False}
+
+
+class HeldPut:
+    """A `PUT` of `length` bytes that stays open while other requests are answered (M8): its body
+    comes when the test hands it over. Every wait has a bound, so that a hang fails."""
+
+    def __init__(self, app: FastAPI, authorization: str, path: str, length: int) -> None:
+        self._messages: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        self._asked = asyncio.Event()
+        self._answered: list[int] = []
+        scope = _put_scope(authorization, path, length)
+        self._request = asyncio.ensure_future(app(scope, self._receive, self._send))
+
+    async def _receive(self) -> dict[str, Any]:
+        self._asked.set()
+        return await self._messages.get()
+
+    async def _send(self, message: dict[str, Any]) -> None:
         if message["type"] == "http.response.start":
-            answered.append(int(message["status"]))
+            self._answered.append(int(message["status"]))
 
-    await app(scope, receive, send)
-    return answered[0]
+    async def part(self, data: bytes) -> None:
+        """Hands over a part of the body. It is written when this returns: the route asks for the
+        next message only then."""
+        async with asyncio.timeout(BOUND_S):
+            await self._asked.wait()
+            self._asked.clear()
+            self._messages.put_nowait({"type": "http.request", "body": data, "more_body": True})
+            await self._asked.wait()
+
+    async def end(self, *messages: dict[str, Any]) -> int:
+        """Hands over the rest of the body, up to its end or its break: the status of the
+        answer."""
+        for message in messages:
+            self._messages.put_nowait(message)
+        async with asyncio.timeout(BOUND_S):
+            await self._request
+        return self._answered[0]
 
 
 def files_of(app: FastAPI) -> Path:
