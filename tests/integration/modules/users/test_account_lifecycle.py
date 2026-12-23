@@ -156,7 +156,11 @@ async def _seed(
         assert saved.status_code == 200, saved.text
         goal = await api.post("/v1/goals", json={"kind": "weight", "target": 60 + user_id})
         assert goal.status_code == 201, goal.text
-        targets = await add_nutrition_proposal(sessionmaker, user_id, [protein_target(protein)])
+        # Dated on the day the approval judges it: from eight days after its date it is refused
+        # (ADR 0046). The accounts are in UTC, as the app's clock is.
+        targets = await add_nutrition_proposal(
+            sessionmaker, user_id, [protein_target(protein)], review_date=app.state.clock().date()
+        )
         decided = await api.post(f"/v1/proposals/{targets}/approve", json={})
         assert decided.status_code == 200, decided.text
         await api.post("/v1/nutrition/foods", json={"name": f"{email} bar", "kcal_100g": 400})

@@ -52,7 +52,9 @@ async def add_nutrition_proposal(
     *,
     review_date: date = SUNDAY,
 ) -> int:
-    """A pending proposal of these targets (`nutrition/targets.py`); returns its id."""
+    """A pending proposal of these targets (`nutrition/targets.py`); returns its id. An approval
+    refuses it from eight days after `review_date` on, by the app's clock on the user's local day:
+    an app that keeps the machine's clock needs a date taken from it."""
     async with sessionmaker.begin() as session:
         return (await ProposalRepository(session, user_id).add_nutrition(review_date, targets)).id
 
