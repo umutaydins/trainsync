@@ -305,6 +305,7 @@ flowchart TB
             worker["worker<br/>arq · metrics :9100"]
             migrate["migrate<br/>alembic upgrade head<br/>(one-shot)"]
             pg[("postgres:16<br/>volume pgdata")]
+            files[("volume health-imports<br/>in no backup (P9.3)")]
             rd[("redis:7<br/>volume redisdata")]
         end
     end
@@ -317,6 +318,8 @@ flowchart TB
     bot -- "http://api:8000 + service key + X-Acting-User" --> api
     migrate --> pg
     api --> pg
+    api --> files
+    worker --> files
     api --> rd
     worker --> pg
     worker --> rd

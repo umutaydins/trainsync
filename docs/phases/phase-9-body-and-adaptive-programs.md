@@ -150,9 +150,22 @@ Tasks. A file named whole holds tests of that task alone; of a file that several
 | M8 a piece sent again beside its broken-off request | `integration/modules/apple_health/test_health_import_upload.py::test_a_piece_counted_while_it_is_sent_again_stays_whole`, `::test_a_request_that_ends_after_its_piece_was_sent_again_takes_nothing_away`, `::test_a_write_that_fails_counts_nothing_and_the_upload_goes_on`, `::test_a_count_that_fails_leaves_bytes_the_next_pieces_write_over` | **PENDING**: 70 and 75 (a phone that changes networks) |
 | P9.10 gate | This section; diagrams 1, 2, 11, 44 and 45 and the ER diagram; ADR 0011's and ADR 0028's updates of 2026-12-23; owner check 70's reading of the worker's memory; README; the demo's goals, body fat and proposals: `integration/entrypoints/demo/test_demo_reset.py::test_each_day_the_rules_leave_one_pending_proposal_of_each_kind`, `::test_the_demo_api_shows_goals_body_fat_and_proposals_and_refuses_the_decision`; `unit/entrypoints/demo/test_demo_seed.py::test_the_facts_of_p9_10_move_no_draw`; `make demo-check` | the two tables under "For the owner at the checkpoint" |
 
-**The final gates' numbers: recorded in the task commit.** The last run of P9.10 runs the full gates once on the
-finished tree and writes their results here. Until then this paragraph holds no result, and the tests named above
-count as green only as each task's own log says.
+**The final gates** ran once, on 2026-12-23 from 10:51 to 11:57 UTC, on the owner's Windows machine, each on the
+tree of the task commit but for the text of this file and of the log, which no test reads (`docs/log/P9.10.md`,
+part 3). The stats budget test was red, everything else green:
+
+| Gate | Result |
+|---|---|
+| `make verify` (as `make verify-linux`) | **not green: one red test**, `test_three_years_summarise_within_budget` (426, 203, 222 and 212 ms of 300; M5, a question for the owner below). Lint, typecheck and coverage (98 %) green; unit 3780 passed; integration 1500 passed, that 1 failed |
+| `make test-fault` | 20 passed |
+| `make web-verify` (its steps in a `node:22-alpine` container) | lint, typecheck, 72 files with 1753 tests, build, `check:bundle`: green |
+| `make web-e2e` (through a container harness) | 27 passed, the 7 screenshot tests skipped |
+| `make demo-check`; the demo's `/progress`, `/proposals` and `/nutrition` in a browser | green; the pages open, and its buttons' words are a row under *Small faults left alone* |
+| `make compose-smoke`, `make prod-check`, `make shellcheck`, `make audit`, `make restore-check-ci` | green; the audit knows no vulnerability |
+
+Every test and test file named in the two tables above was in one of these suites and passed there. Not run, because it
+cannot run here: CI (the branch was never pushed), `make deploy` and `make public-check` (the owner's), a real
+iPhone, a real export, the real Hevy, Telegram and Anthropic accounts.
 
 ### Hevy
 
@@ -213,8 +226,11 @@ says "none", nobody recommended anything.
 | The rule choices of the training rules | ADR 0045, "Consequences" | none |
 | The deload on a high RPE also fires when the last session was lighter, where the progression suggests more weight | P9.6, S11 | none |
 | A workout whose sets of an exercise all have 0 reps is no session to the rules and a miss to the progression: after two good sessions the review can ask for more where the suggestion says less | P9.6, part 5 | none |
-| A change of a stalled lift shows the program's stored weight as its "before", not the last lifted one, which stands in the reason. The demo's bench press reads 60 to 63.75 kg with 72.5 kg lifted last, its back squat 70 to 85 kg. It reads so for every user | [P9.10's log](../log/P9.10.md), part 1; the brief, B4 (c) | none; it belongs to the rule choices of ADR 0045 |
-| How diagrams 41 and 42 look | [diagrams.md](../diagrams.md), sections 41 and 42 | none |
+| A change of a stalled lift's weight stores the program's start weight as its `before`, not the last lifted one, which stands in the reason: the demo's bench press holds 60 to 63.75 kg with 72.5 kg lifted last, its back squat 70 to 85 kg. The API answers so, and the program's version history shows a version's change so. The web's `/proposals` and the bot's message start from the last lifted weight: the demo's hip thrust, stored as 80 to 95 kg, read "load 105 kg → 95 kg" there in the gate's browser | [P9.10's log](../log/P9.10.md), parts 1 and 3; the brief, B4 (c), which took the stored form for what the page shows | none; it belongs to the rule choices of ADR 0045 |
+| How diagram 1 looks, redrawn at the gate. In its first picture no label is hidden any more, but 14 arrows still run behind a box they do not belong to (22 before), among them the Strava and the Hevy webhook behind the Hevy boxes | [diagrams.md](../diagrams.md), section 1; [P9.10's log](../log/P9.10.md), part 2 | none |
+| How diagrams 41 and 42 look. Rendered at the gate, unchanged. 41 can be read in all three parts, each label over its own arrow, with three small flaws: the title "Worker: cron schedule_program_reviews (:37)" runs a few pixels over its box, one label of the first part fills the whole gap between two lifelines, and a note of the third part is slightly wider than its box. 42 is clean | [diagrams.md](../diagrams.md), sections 41 and 42; [P9.10's log](../log/P9.10.md), part 2 | none |
+| **Which weight counts when one is typed by hand and a device reports another for the same day.** Today both rank equal and the later one counts, the typed one as of 12:00, so it loses to a weighing after noon. **To be answered before P9.2 is deployed** (owner check 55); after the answer it is one line in `src/trainsync/modules/body/daily.py` and a test | closing entries of [P9.9](../log/P9.9.md), "For the owner", (a), and [P9.2](../log/P9.2.md), item 1 | none in the closing entries; P9.2's brief ("Fixed by the lead", 4) recommends that the typed one counts |
+| The purge of a deleted account that meets a database error is not tried again: the account stays marked deleted with its rows still there. Older than Phase 9's body and program tasks | closing entry of [P9.5](../log/P9.5.md), "For the owner", (9); P9.5's brief, A46 | a task of its own (the closing entry) |
 | ADR 0046 whole: whom the app proposes calories to, and the risk it names first (someone who logs about three quarters of what they eat, and everything once a target is approved, reaches a real deficit of about 28 %) | ADR 0046 | calories under the line for a low BMI as a raise only, as built (P9.6, closing entry, a) |
 | Should the app speak up by itself when an approved lower target outlives its estimate or the goal? | ADR 0046, "Consequences" | yes, one sentence in the bot's weekly message, as a small task (P9.6, closing entry, b) |
 | Should a raise that the user took back rest like a no? Today it is asked again the next Sunday | ADR 0046, "Consequences" | none |
@@ -235,7 +251,7 @@ says "none", nobody recommended anything.
 | From Monday 00:00 to the reset at 03:00 UTC the demo's proposal for the target is eight days old and reads as stale | ADR 0028's update, "As built"; the brief, B4 (b) | none |
 
 *Small faults left alone*: a task of their own, or not. "Seen" means found in the code or the document at the gate;
-nothing here was called or run again.
+only the demo's buttons were pressed and the stats budget test was run.
 
 | Fault | From | At the gate |
 |---|---|---|
@@ -250,7 +266,7 @@ nothing here was called or run again.
 | The legal texts stand under no committed word check; checking them needs the exemptions that P9.21's brief names | P9.21, QA round 2 | not checked again |
 | `scripts/prod_check.py` imports `tests/support/health_export.py`, which `make verify` does not run as a part of the check | P9.3, QA round 1 | seen |
 | The failure table's rows of a damaged export and of a bound passed (`docs/architecture.md`) do not name which fault codes keep the samples read before them, as ADR 0050's update does | P9.3, QA round 3 | seen |
-| The stats budget test (`test_three_years_summarise_within_budget`, M5, the owner's question) was the one red test of both runs of M7; its `month` figure was 2181 ms in QA's run where the dev's had 124 ms, on a machine short of memory, and nobody looked for the cause. In M8's three full runs it read 342, 335 and 447 ms of 300. Recommended by P9.6's closing entry (d): M5, a task that finds out why | M7, QA "For the owner"; M8 | not run by this part of the gate |
+| The stats budget test (`test_three_years_summarise_within_budget`, M5, the owner's question) was the one red test of both runs of M7; its `month` figure was 2181 ms in QA's run where the dev's had 124 ms, on a machine short of memory, and nobody looked for the cause. In M8's three full runs it read 342, 335 and 447 ms of 300. Recommended by P9.6's closing entry (d): M5, a task that finds out why | M7, QA "For the owner"; M8 | run once in the gate's `make verify`: red again, `all` 426 ms, `year` 203, `12m` 222, `month` 212 |
 | The privacy page does not say that the samples and day totals Apple Health brings, by the Shortcut or by the import, stay until the account is deleted | P9.20, E2 | seen: it says how long for the file and for the import's record alone |
 | On the import's page, a cancel that fails while the first run still sends says "cannot reach trainsync's upload address" although pieces were answered | P9.20, N3 and QA round 2 | not checked again |
 | On the import's page, after a reload in the up to ten minutes between the end of an upload's 24 hours and the sweep, "Go on" says "This upload has ended already." above "It can go on until" a time that has passed | P9.20, N3 and QA round 2 | not checked again |
@@ -258,4 +274,5 @@ nothing here was called or run again.
 | Safari on an iPhone is untried. Owner checks 70 and 75 waited for M8, which is closed | P9.20 | owner check 75 |
 | `test_a_piece_counted_meanwhile_is_told_where_the_upload_stands` (P9.3's, in `tests/integration/modules/apple_health/test_health_import_upload.py`) sends a request from inside another's write without a bound, so it hangs in place of failing when a change makes that request wait | M8, D4 and QA round 2 | seen |
 | A real phone that changes networks in the middle of a piece is untried | M8 | owner checks 70 and 75 |
-| Approve and Reject on the demo's `/proposals`: ADR 0028 ("Consequences") promises "This is a read-only demo." there, and the page says "That did not work. Try again.", because `web/src/features/proposals/errors.ts` does not know the demo's refusal. The lead recommends a small frontend task before the demo is deployed | the gate's plan, S10; Gate 1, A10 | read in the code, not yet pressed in a browser |
+| Sections 9, 17, 18 and 22 of `docs/diagrams.md` do not parse with mermaid 11, so where that version draws them they show an error in place of a picture. Older than this task (first noted at P9.15) | the gate's log, part 2; [the brief](../log/P9.10-brief.md), C4 | seen: `mermaid.parse` 11.17.2 fails on the four, and on them alone |
+| Approve and Reject on the demo's `/proposals`: ADR 0028 ("Consequences") promises "This is a read-only demo." there, and the page says "That did not work. Try again.", because `web/src/features/proposals/errors.ts` does not know the demo's refusal. The lead recommends a small frontend task before the demo is deployed | the gate's plan, S10; Gate 1, A10 | pressed in a browser on a throwaway demo: both buttons, on both proposals, get the API's 403 and show "That did not work. Try again." (Approve under the card's buttons, Reject in its dialog, which stays open); the proposals still wait |
