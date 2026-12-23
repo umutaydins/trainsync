@@ -2,9 +2,11 @@
 directory per import, named by its id and by nothing else, which holds `upload.zip` and, while the
 file is read, its staging file. No name from the zip is ever a path here.
 
-A piece is written at its offset as it comes, never held whole: the file is cut back to the
-offset first, so that the bytes of a piece that broke off go, and cut back again on any fault.
-Only the count in the database says how much of the file is there.
+A piece is written at its offset as it comes, never held whole, and never makes the file shorter:
+another request for the same piece can be open beside it (a retry after a break the server has not
+noticed), and a cut would take bytes that request stored (M8, ADR 0050). What a piece that broke off
+left beyond the count is written over by the next pieces. Only the count in the database says how
+much of the file is there.
 """
 
 import asyncio
@@ -34,7 +36,7 @@ class PieceFault(StrEnum):
 
 
 class PieceNotStoredError(Exception):
-    """A piece that was not stored: the file stands as it did before it."""
+    """A piece that was not stored. The part of it that came may stand in its place in the file."""
 
     def __init__(self, fault: PieceFault, error: str | None = None) -> None:
         super().__init__(fault.value)
@@ -71,14 +73,14 @@ def free_bytes(root: Path) -> int:
 async def write_piece(path: Path, offset: int, length: int, chunks: AsyncIterator[bytes]) -> None:
     """Writes the `length` bytes of `chunks` into `path` at `offset`, as they come, and makes the
     disk keep them. The file is never created here: an import whose file is gone has ended. An
-    error of the body (the connection went) is passed on as it is, after the file is cut back."""
+    error of the body (the connection went) is passed on as it is. However it ends, no byte before
+    `offset` or from `offset + length` on is changed or cut away."""
     try:
         handle = os.open(path, os.O_WRONLY | _BINARY)
     except FileNotFoundError:
         raise PieceNotStoredError(PieceFault.GONE) from None
     try:
         with _disk():
-            os.ftruncate(handle, offset)
             os.lseek(handle, offset, os.SEEK_SET)
         written = 0
         async for chunk in chunks:
@@ -91,10 +93,6 @@ async def write_piece(path: Path, offset: int, length: int, chunks: AsyncIterato
             raise PieceNotStoredError(PieceFault.BROKEN)
         with _disk():
             await asyncio.to_thread(os.fsync, handle)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.ftruncate(handle, offset)
-        raise
     finally:
         os.close(handle)
 

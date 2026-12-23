@@ -317,7 +317,8 @@ class _Upload:
 
     def break_off(self, offset: int, piece: bytes) -> None:
         """The head of a piece and half its body, then the connection closes, as a browser's
-        when the network drops: the half reaches the API's file, is not counted and is cut away."""
+        when the network drops: the half reaches the API's file and is not counted. It stays there
+        until the piece, sent again, is written over it."""
         address = urlsplit(BASE)
         host, port = address.hostname or "127.0.0.1", address.port or 80
         head = (
@@ -329,7 +330,6 @@ class _Upload:
         with socket.create_connection((host, port), timeout=10) as connection:
             connection.sendall(head.encode() + piece[:half])
             _until(lambda: self.size_on_disk() == offset + half, "the half piece on the disk")
-        _until(lambda: self.size_on_disk() == offset, "the half piece cut away")
 
 
 def _send_with_faults(upload: _Upload, export: bytes) -> None:

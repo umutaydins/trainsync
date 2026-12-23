@@ -8,8 +8,8 @@ before the body is read. The body of a piece is never declared as a parameter: t
 as it comes, and no answer of the framework can repeat it.
 
 A piece is written to the import's file as it comes and counted afterwards, under the import's
-row: a crash in between leaves bytes beyond the count, which the next piece cuts away. With the last
-piece the import is `queued` and its read is queued (`tasks.py`).
+row: a crash in between leaves bytes beyond the count, and the next pieces are written over them.
+With the last piece the import is `queued` and its read is queued (`tasks.py`).
 """
 
 from dataclasses import dataclass

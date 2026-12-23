@@ -3,9 +3,11 @@ stopped, and a piece sent twice changes nothing. A piece is written at the byte 
 stands and counted after it is stored; every other piece is refused with what to do, and nothing
 of it counts. The last piece queues the read (part 3 runs it).
 
-A made-up file of random bytes: nothing reads it in this part.
+A made-up file of random bytes: nothing reads it here. The tests of a request that is still open
+while its piece is sent again (M8) send a made-up export and read it, as the worker would.
 """
 
+import asyncio
 import errno
 import random
 from collections.abc import AsyncIterator
@@ -22,8 +24,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.integration.modules.apple_health.conftest import Clock
 from tests.support.accounts import Account, client, signed_in
+from tests.support.apple_health import BOUND_S
+from tests.support.health_export import MadeUp
 from tests.support.health_imports import (
+    BREAK,
+    END,
+    HeldPut,
     files_of,
+    import_deps,
     open_through_api,
     piece_path,
     put_piece,
@@ -33,6 +41,7 @@ from tests.support.health_imports import (
     upload_path,
 )
 from trainsync.modules.apple_health import upload, upload_router
+from trainsync.modules.apple_health.import_job import run_read
 from trainsync.modules.apple_health.import_schemas import (
     CREDENTIAL_REFUSED,
     FREE_BYTES_KEPT,
@@ -60,6 +69,12 @@ async def row_of(sessionmaker: async_sessionmaker[AsyncSession], import_id: int)
 
 def file_of(app: FastAPI, import_id: int) -> bytes:
     return (files_of(app) / str(import_id) / "upload.zip").read_bytes()
+
+
+@pytest.fixture(scope="module")
+def export(tmp_path_factory: pytest.TempPathFactory) -> bytes:
+    """A made-up export, which the read takes to its end only if no byte of it is wrong."""
+    return MadeUp(600).write(tmp_path_factory.mktemp("exports") / "export.zip").read_bytes()
 
 
 def received_metric() -> float:
@@ -248,8 +263,8 @@ async def test_a_piece_that_breaks_off_counts_nothing_and_the_upload_goes_on(
     cut: int,
     how: str,
 ) -> None:
-    """The connection goes after `cut` bytes, or the body ends there: the bytes that came are cut
-    away again, and the same piece sent whole goes on from the count."""
+    """The connection goes after `cut` bytes, or the body ends there: the bytes that came stay
+    beyond the count, and the same piece sent whole is written over them."""
     import_id, token = await open_through_api(app, alice, len(DATA))
     await put_piece(app, token, import_id, 0, DATA[:PIECE])
     end = (
@@ -260,7 +275,7 @@ async def test_a_piece_that_breaks_off_counts_nothing_and_the_upload_goes_on(
     part = {"type": "http.request", "body": DATA[PIECE : PIECE + cut], "more_body": True}
     status = await raw_put(app, token, piece_path(import_id, PIECE), [part, *end], PIECE)
     assert status == 503
-    assert file_of(app, import_id) == DATA[:PIECE]
+    assert file_of(app, import_id) == DATA[: PIECE + cut]
     assert (await row_of(sessionmaker, import_id)).received_bytes == PIECE
     answers = await send_all(app, token, import_id, DATA, PIECE)
     assert [a.status_code for a in answers] == [200] * 4
@@ -304,7 +319,7 @@ async def test_a_piece_keeps_256_mib_of_the_disk_free(
         (errno.EIO, 503, {"code": "not_stored", "detail": NOT_STORED}),
     ],
 )
-async def test_a_write_that_fails_is_cut_back_and_counts_nothing(
+async def test_a_write_that_fails_counts_nothing_and_the_upload_goes_on(
     app: FastAPI,
     sessionmaker: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
@@ -313,7 +328,7 @@ async def test_a_write_that_fails_is_cut_back_and_counts_nothing(
     status: int,
     answer: dict[str, str],
 ) -> None:
-    """The disk fills, or fails, halfway through a piece."""
+    """The disk fills, or fails, after the first part of a piece; later it takes the piece."""
     import_id, token = await open_through_api(app, alice, len(DATA))
     await put_piece(app, token, import_id, 0, DATA[:PIECE])
     real = upload._write_all
@@ -339,7 +354,7 @@ async def test_a_write_that_fails_is_cut_back_and_counts_nothing(
                 headers={"Content-Length": str(PIECE)},
             )
     assert (failed.status_code, failed.json()) == (status, answer)
-    assert file_of(app, import_id) == DATA[:PIECE]
+    assert file_of(app, import_id) == DATA[: PIECE + 1000]
     assert (await row_of(sessionmaker, import_id)).received_bytes == PIECE
     reason = "no_room" if code == errno.ENOSPC else "disk"
     assert {
@@ -349,16 +364,24 @@ async def test_a_write_that_fails_is_cut_back_and_counts_nothing(
         "reason": reason,
         "error": "OSError",
     } in logs
+    monkeypatch.setattr(upload, "_write_all", real)
+    rest = [
+        await put_piece(app, token, import_id, at, DATA[at : at + PIECE])
+        for at in range(PIECE, len(DATA), PIECE)
+    ]
+    assert rest[-1].json()["state"] == "queued"
+    assert file_of(app, import_id) == DATA
 
 
-async def test_a_count_that_fails_leaves_bytes_the_next_piece_cuts_away(
+async def test_a_count_that_fails_leaves_bytes_the_next_pieces_write_over(
     app: FastAPI,
     sessionmaker: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
     alice: Account,
 ) -> None:
-    """The piece is on the disk but the database did not count it: sent again, it is written
-    again over what stood beyond the count."""
+    """The piece is on the disk but the database did not count it: the next pieces are written
+    over what stands beyond the count, also when the first of them is shorter. The bytes that were
+    not counted are other bytes than the file's, so that one left behind shows."""
     import_id, token = await open_through_api(app, alice, len(DATA))
     real = upload_router.count_piece
 
@@ -367,12 +390,12 @@ async def test_a_count_that_fails_leaves_bytes_the_next_piece_cuts_away(
 
     monkeypatch.setattr(upload_router, "count_piece", failing)
     with structlog.testing.capture_logs() as logs:
-        failed = await put_piece(app, token, import_id, 0, DATA[:PIECE])
+        failed = await put_piece(app, token, import_id, 0, b"x" * PIECE)
     assert (failed.status_code, failed.json()) == (
         503,
         {"code": "not_stored", "detail": NOT_STORED},
     )
-    assert file_of(app, import_id) == DATA[:PIECE]  # beyond the count
+    assert file_of(app, import_id) == b"x" * PIECE  # beyond the count
     assert (await row_of(sessionmaker, import_id)).received_bytes == 0
     assert {
         "event": "health_import_piece_failed",
@@ -384,7 +407,7 @@ async def test_a_count_that_fails_leaves_bytes_the_next_piece_cuts_away(
     monkeypatch.setattr(upload_router, "count_piece", real)
     shorter = await put_piece(app, token, import_id, 0, DATA[:1000])
     assert shorter.json()["received"] == 1000
-    assert file_of(app, import_id) == DATA[:1000]
+    assert file_of(app, import_id) == DATA[:1000] + b"x" * (PIECE - 1000)
     rest = [
         await put_piece(app, token, import_id, at, DATA[at : at + PIECE])
         for at in range(1000, len(DATA), PIECE)
@@ -522,3 +545,73 @@ async def test_a_piece_is_counted_under_the_import_s_row_and_nothing_else(
     assert " FOR " not in looked_up
     assert counted.endswith(" FOR NO KEY UPDATE OF health_imports")
     assert [s.split()[0] for s in statements if " FOR " in s] == ["SELECT"]
+
+
+@pytest.mark.parametrize(
+    ("how", "status"), [("disconnect", 503), ("short", 503), ("longer", 413), ("whole", 409)]
+)
+async def test_a_request_that_ends_after_its_piece_was_sent_again_takes_nothing_away(
+    app: FastAPI,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    clock: Clock,
+    alice: Account,
+    export: bytes,
+    how: str,
+    status: int,
+) -> None:
+    """M8: the network drops in the middle of the second piece and the server does not notice. The
+    page sends the piece again and goes on to the last one; only then the first request ends,
+    however it ends."""
+    piece = -(-len(export) // 3)
+    half = piece + piece // 2
+    import_id, token = await open_through_api(app, alice, len(export))
+    await put_piece(app, token, import_id, 0, export[:piece])
+    late = HeldPut(app, token, piece_path(import_id, piece), piece)
+    await late.part(export[piece:half])
+    async with asyncio.timeout(BOUND_S):  # neither waits for the request that is still open
+        again = await put_piece(app, token, import_id, piece, export[piece : 2 * piece])
+        assert (again.status_code, again.json()["received"]) == (200, 2 * piece)
+        last = await put_piece(app, token, import_id, 2 * piece, export[2 * piece :])
+        assert (last.status_code, last.json()["state"]) == (200, "queued")
+    rest = {"type": "http.request", "body": export[half : 2 * piece], "more_body": True}
+    more = {"type": "http.request", "body": b"more", "more_body": False}
+    ends = {"disconnect": [BREAK], "short": [END], "longer": [rest, more], "whole": [rest, END]}
+    assert await late.end(*ends[how]) == status
+    assert file_of(app, import_id) == export
+    assert (await row_of(sessionmaker, import_id)).received_bytes == len(export)
+    deps = import_deps(sessionmaker, app.state.settings, clock)
+    assert await run_read(deps, import_id) == "done"
+    assert (await row_of(sessionmaker, import_id)).state == "done"
+
+
+async def test_a_piece_counted_while_it_is_sent_again_stays_whole(
+    app: FastAPI,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    clock: Clock,
+    alice: Account,
+    export: bytes,
+) -> None:
+    """M8, the other way round: the piece is being sent again when the first request arrives whole
+    after all and is counted. Neither the start of the second request nor its end takes a byte of
+    what the first one stored."""
+    piece = -(-len(export) // 3)
+    half, quarter = piece + piece // 2, piece + piece // 4
+    import_id, token = await open_through_api(app, alice, len(export))
+    await put_piece(app, token, import_id, 0, export[:piece])
+    first = HeldPut(app, token, piece_path(import_id, piece), piece)
+    await first.part(export[piece:half])
+    again = HeldPut(app, token, piece_path(import_id, piece), piece)
+    await again.part(export[piece:quarter])
+    rest = {"type": "http.request", "body": export[half : 2 * piece], "more_body": False}
+    assert await first.end(rest) == 200
+    assert (await row_of(sessionmaker, import_id)).received_bytes == 2 * piece
+    assert file_of(app, import_id) == export[: 2 * piece]
+    async with asyncio.timeout(BOUND_S):  # it does not wait for the request that is still open
+        last = await put_piece(app, token, import_id, 2 * piece, export[2 * piece :])
+    assert (last.status_code, last.json()["state"]) == (200, "queued")
+    assert file_of(app, import_id) == export  # the read may start now
+    assert await again.end(BREAK) == 503
+    assert file_of(app, import_id) == export
+    deps = import_deps(sessionmaker, app.state.settings, clock)
+    assert await run_read(deps, import_id) == "done"
+    assert (await row_of(sessionmaker, import_id)).state == "done"
