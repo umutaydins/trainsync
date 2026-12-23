@@ -4,7 +4,10 @@
 - Commit described: `f0af9c9` on `adaptive-programs`. The last change to code, tests or migrations is
   in `43bf316`; every later commit changes documents alone.
 - Written by: the technical writer, from the code, in a fresh session: yes
-- Owner's go: waiting
+- Owner's go: 2026-12-24 (01:15 in the owner's time, 22:15 UTC of 2026-12-23). The owner's word after the lead's
+  report at the checkpoint was "devam" (go on), and then "Gidebildigin kadar yap tum gece acik birakicam" (do as
+  much as you can, I will leave it on all night). The six questions under "Questions for the owner" were not
+  answered one by one; how the lead reads the go is in `docs/conventions/agent-workflow.md`, "Owner delegation".
 
 This guide closes the part of Phase 9 that came after the Hevy checkpoint
 ([checkpoint-hevy.md](checkpoint-hevy.md)): P9.1 to P9.9, P9.20, P9.21, M7, M8 and the gate P9.10.
