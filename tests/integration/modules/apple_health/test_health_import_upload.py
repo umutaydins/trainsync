@@ -7,6 +7,7 @@ A made-up file of random bytes: nothing reads it here. The tests of a request th
 while its piece is sent again (M8) send a made-up export and read it, as the worker would.
 """
 
+import asyncio
 import errno
 import random
 from collections.abc import AsyncIterator
@@ -23,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.integration.modules.apple_health.conftest import Clock
 from tests.support.accounts import Account, client, signed_in
+from tests.support.apple_health import BOUND_S
 from tests.support.health_export import MadeUp
 from tests.support.health_imports import (
     BREAK,
@@ -566,10 +568,11 @@ async def test_a_request_that_ends_after_its_piece_was_sent_again_takes_nothing_
     await put_piece(app, token, import_id, 0, export[:piece])
     late = HeldPut(app, token, piece_path(import_id, piece), piece)
     await late.part(export[piece:half])
-    again = await put_piece(app, token, import_id, piece, export[piece : 2 * piece])
-    assert (again.status_code, again.json()["received"]) == (200, 2 * piece)
-    last = await put_piece(app, token, import_id, 2 * piece, export[2 * piece :])
-    assert (last.status_code, last.json()["state"]) == (200, "queued")
+    async with asyncio.timeout(BOUND_S):  # neither waits for the request that is still open
+        again = await put_piece(app, token, import_id, piece, export[piece : 2 * piece])
+        assert (again.status_code, again.json()["received"]) == (200, 2 * piece)
+        last = await put_piece(app, token, import_id, 2 * piece, export[2 * piece :])
+        assert (last.status_code, last.json()["state"]) == (200, "queued")
     rest = {"type": "http.request", "body": export[half : 2 * piece], "more_body": True}
     more = {"type": "http.request", "body": b"more", "more_body": False}
     ends = {"disconnect": [BREAK], "short": [END], "longer": [rest, more], "whole": [rest, END]}
@@ -603,7 +606,8 @@ async def test_a_piece_counted_while_it_is_sent_again_stays_whole(
     assert await first.end(rest) == 200
     assert (await row_of(sessionmaker, import_id)).received_bytes == 2 * piece
     assert file_of(app, import_id) == export[: 2 * piece]
-    last = await put_piece(app, token, import_id, 2 * piece, export[2 * piece :])
+    async with asyncio.timeout(BOUND_S):  # it does not wait for the request that is still open
+        last = await put_piece(app, token, import_id, 2 * piece, export[2 * piece :])
     assert (last.status_code, last.json()["state"]) == (200, "queued")
     assert file_of(app, import_id) == export  # the read may start now
     assert await again.end(BREAK) == 503
