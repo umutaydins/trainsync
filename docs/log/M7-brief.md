@@ -1,6 +1,6 @@
 # Task M7: The account tests' targets proposal no longer dated against the machine's clock
 
-Status: approved (Gate 1, 2026-12-23, under the Hevy delegation)
+Status: done (Gate 1 and Gate 2, 2026-12-23, under the Hevy delegation; closing entry in `docs/log/M7.md`)
 
 ## Goal
 
