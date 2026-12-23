@@ -97,3 +97,95 @@ The rules of `CLAUDE.md`, by their subject.
 - Not tried: a real phone that changes networks in the middle of a piece (owner checks 70 and 75).
 - Judgement calls by QA: finding 1 as minor, since the tests are red on the fault they are for; finding 2 as minor, since the ADR states the main point (the samples are kept) and the case is A6's.
 - Beside the checks: P9.20's QA started its e2e stack in the same seconds as QA's second probe run (06:57 UTC), and the two ran side by side for eleven minutes until QA stopped its own. No timing was read from that run.
+
+## Round 2
+
+- Commits reviewed: `440c411` (`M8 fix: …`), on `fc38680`; of `fc38680` ADR 0050's M8 update. `7ace4ad` on top is the lead's change of the brief alone.
+- Date: 2026-12-23, 08:39 to 09:14 UTC
+- Fresh session, without the dev session's transcript: yes
+
+### Verdict (round 2)
+
+PASS WITH NOTES
+
+Finding 1 of round 1 is closed: four changes of QA's own that make a later request wait for the one held open each fail T1 and T2 at a bound, in about 31 s a case, and the run goes on to its end. One new minor finding, one sentence of ADR 0050 (the lead's); nothing in code or tests.
+
+### Checks (round 2)
+
+On a `git clone --no-hardlinks` checked out at `440c411`, on mains, 7.3 GB or more free before each harness run.
+
+| Command | Result | Note |
+| --- | --- | --- |
+| `make verify` | in part: lint, typecheck and unit green; the whole integration suite and coverage **not run by QA on this commit** | `make verify-linux VERIFY_LINUX_TARGETS="lint typecheck test-unit"`, 09:05 to 09:13 UTC: OK, 4 contracts kept, unit 3776 passed. Between `581de72`, on which QA ran all of `make verify`, and `440c411` one test file and documents differ (`git diff --stat`), and QA ran that file whole. The dev's full run on the final tree is cited, not checked: green but for the stats budget test (all 447 ms of 300) |
+| The two test files, unedited | 28 and 38 passed | in the verify image, 1.0 and 30.3 s |
+| Red run, QA's own edits (08:41 to 09:05 UTC) | as expected | the table below |
+| Probe of ADR 0050's sentence on bytes outside the health data | the sentence does not hold | finding 3 |
+| `make prod-check`, the Compose case, the random orders, round 1's fifteen red edits | not run again | round 1's results stand: `src/`, `scripts/`, `migrations/`, `web/`, `tests/support/` and `tests/unit/` are the same in both commits |
+
+The red run. On `440c411` the four cases of T1, T2 and `test_a_piece_sent_again_changes_nothing` (five cases) ran in **one** pytest process, with an outer limit of 330 s: so it also shows that a request left open by a failed test, with its lock, does not hang the clean-up or the next test. On the test file of `fc38680` T1 `disconnect` and T2 ran alone, stopped at 75 s.
+
+| Edit of the code | `440c411`: T1, four cases | `440c411`: T2 | `fc38680`'s file: T1 `disconnect` | `fc38680`'s file: T2 |
+| --- | --- | --- | --- | --- |
+| ROW: the import's row held `FOR UPDATE` while a piece is written | red at 572, the piece sent again, 30.7 to 31.0 s | red at 604, `HeldPut.part`, bounded before | hangs | red at 601, the same line |
+| THREAD: `flock` on the file, waited for in a thread | red at 572, 30.7 to 31.0 s | red at 604 | hangs | red at 601 |
+| SHARED: the last piece takes an advisory lock alone, every other piece shares it | red at 574, the last piece, 30.7 to 31.0 s | red at 610, the last piece, 30.8 s | hangs | hangs |
+| READ: the last piece is answered only when no other request of the import writes | red at 574, 30.7 to 31.0 s | red at 610, 30.9 s | hangs | hangs |
+
+Each red is a `TimeoutError` at the line named, and the five cases after T1 and T2 passed under each edit. So 572, 574 and 610 are each reached by two edits, and without the fix the same edits hang there.
+
+**What no such bound can catch.** A lock that blocks the event loop itself (`fcntl.flock` called in `write_piece` without a thread) still hangs T1 (stopped at 75 s): the timeout is a task of the loop that stands still. This is not a finding: C1 asked for this bound, and only a limit outside the process (a pytest timeout, a new dependency) or CI's job limit, which is set, ends such a run.
+
+### Acceptance coverage (round 2)
+
+| Acceptance criterion | Test or command that proves it | Fails without the change | Result |
+| --- | --- | --- | --- |
+| Finding 1: a change that makes a later request wait fails T1 and T2 and does not hang them | the red run above | yes: with `fc38680`'s file the same edits hang | ok, closed |
+| No assertion weakened, no test removed, skipped or renamed | the diff; the `assert`, `parametrize`, `skip` and `xfail` lines and the test names of both versions compared | not applicable | ok: identical, 38 cases before and after; `test_upload.py` (28) is untouched |
+| The other criteria of the spec | round 1 | round 1 | round 1's results stand, for the reason in "Checks" |
+
+### Rule check (round 2)
+
+| Rule | Result | Note |
+| --- | --- | --- |
+| Design first: the code follows `docs/architecture.md` and the decision records; a design change has its record | ok | no design change; finding 3 on the record's text |
+| Layers: the import contracts hold and none was loosened | ok | 4 kept |
+| Outbound calls only through the provider's client in `integrations/`; one shared HTTP client; explicit timeouts | not applicable | |
+| Repeatable writes are idempotent | not applicable | no code changed |
+| A webhook handler only validates, persists and enqueues | not applicable | |
+| Tokens and keys are encrypted at rest; no secret in a log line, a response, an export or an error text | not applicable | |
+| Settings come from the environment; no hard-coded URL except a default | not applicable | |
+| Tests never reach a real provider | ok | |
+| Schema changes only through migrations | not applicable | |
+| Time-dependent code takes an injected clock or sleep; no real sleep in a test | ok | the bound is a limit for a red run; a green run waits on nothing |
+| Functions are small and typed; no `Any` in a public signature | ok | |
+| Documents and diagrams changed with the behaviour | not applicable | no behaviour changed |
+
+### Scope check (round 2)
+
+- Files changed outside the task brief: none. `440c411` changes the test file and `docs/log/M8.md`.
+- Checks weakened (tests deleted, skipped or loosened; lint or type rules relaxed; an import contract loosened): none.
+- Documents updated with the behaviour: none needed.
+- Abstractions, flags or extension points the task did not require: none.
+- Domain code in `core/`, or logic copied from another module: none.
+- Design and log rules in `docs/conventions/design-rules.md` (one owning module per rule, no import upward, per-user scoping tested with two users, fixed event names, no secret or personal data in a log line): ok, nothing under them changed.
+- Lessons in `docs/conventions/lessons.md` that the change repeats: none. T1 and T2 now follow "give a test with a barrier a bound".
+- **D4: QA agrees that it lies outside this task.** `test_a_piece_counted_meanwhile_is_told_where_the_upload_stands` is P9.3's, was not changed by M8, and passes. It has the same fault: under ROW it hangs (stopped at 75 s); under THREAD it passes, since its first request has closed the file by then. Carrying it to P9.10 is right.
+
+### Findings (round 2)
+
+Finding 1 of round 1: closed. Finding 2 of round 1: its two sentences are corrected in `fc38680`, and what the update now says on the kept value agrees with round 1's runs. The correction brought one new sentence that says more than the code does:
+
+| # | Severity | File and line | What is wrong | Suggested fix |
+| --- | --- | --- | --- | --- |
+| 3 | minor | `docs/decisions/0050-apple-health-export-upload-in-pieces-read-as-a-stream.md` 94-95 (`fc38680`, the lead's) | "Where the bytes differ outside the health data, the import ends `done` and nothing is read from there." True for a member the read does not take, as the route QA tried in round 1, whose wording ("outside the health data") was too wide as well. Not true for the zip's member list, which lies outside the health data and is read first. QA sent the health data of one export, and for the last piece, which held the list alone, two requests with the lists of two exports of one size: `failed`, `damaged_zip`. The control, the same file's list twice, ended `done`. The error is on the safe side: nothing was stored | "Where the bytes differ in a member the read does not take (a route), the import ends `done`. Where they differ in the zip's member list, it can fail (`damaged_zip`)." |
+
+### Lessons (round 2)
+
+- A bound inside the event loop catches a wait and not a block: a synchronous lock stops the timeout as well.
+- Run the red cases of a held request in one process with a normal test behind them: only that shows that the clean-up does not hang on what the failed test left open.
+
+### For the owner (round 2)
+
+- Unchanged from round 1: A6 with the stored value of finding 2, how long the gateway keeps a dead connection, and a real phone that changes networks. Nothing new to look at by hand.
+- Judgement calls by QA: no second run of the whole integration suite, for the reason in "Checks"; finding 3 as minor, a sentence in a record whose case fails safely; the hang under a blocking lock as no finding.
+- From about 09:06 UTC containers of another project (`m119r2-…`) ran beside QA's lint, type check and unit run. No timing was read from it.

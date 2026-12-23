@@ -1,6 +1,6 @@
 # Task M8: A piece sent again beside its broken-off request no longer spoils the import's file
 
-Status: in review (Gate 1, 2026-12-23, under the Hevy delegation; QA round 1 on `581de72`, round 2 on `440c411`)
+Status: done (Gate 1 and Gate 2, 2026-12-23, under the Hevy delegation; closing entry in `docs/log/M8.md`)
 
 ## Goal
 
@@ -262,3 +262,12 @@ Next: the implement run (`backend-deep`), the Plan's section 7 with A1 to A9, in
 - D4. **One older test has the same fault and is not changed in this task**: `test_a_piece_counted_meanwhile_is_told_where_the_upload_stands` (P9.3's, 494) sends its second request from inside the first one's write (512) without a bound and hangs under edit A. It is not a test of M8, QA's finding 1 names T1 and T2, and C1 said no other test. It is carried to P9.10's spec (item 8, small faults found and not fixed) at the close.
 
 Next: QA round 2 on `440c411`, on a clone of `upload-retry`: the fix, its red run by QA's own edits, and whether round 1's runs stand for the rest. No other heavy check runs on the machine.
+
+## QA round 2 and Gate 2, read by the lead
+
+`docs/log/M8-qa.md`, "Round 2", on `440c411`: **PASS WITH NOTES**. Finding 1 of round 1 is closed: four edits of QA's own that make a later request wait each fail T1 and T2 at a bound in about 31 s, where the test file of `fc38680` hangs; no assertion, parameter or test name changed. One new minor finding (3), a sentence of ADR 0050's M8 update, the lead's. The lead read the report and QA's entry and ran no suite. Decided by the lead under the Hevy delegation, with E1 to E4.
+
+- E1. **Finding 3 is the lead's and is corrected** in the closing commit: the update now says that bytes which differ in a member the read does not take end `done`, and that bytes which differ in the zip's member list can end `damaged_zip` with nothing stored. It is the third correction of that paragraph; each time the sentence said what no run had shown.
+- E2. **Gate 2: M8 is accepted on `440c411`.** `make verify-linux` on that tree is the dev's run (green but for the stats budget test alone, `all` 447 ms of 300); QA's own full run was on `581de72` (the same but for `all` 335 ms), and on `440c411` QA ran lint, typecheck, unit (3776 passed) and the changed test file whole. Between the two commits one test file and documents differ. Taken as green on the reviewed commit, as P9.20's round 2 was; `make prod-check`, the Compose case and the random orders are round 1's.
+- E3. **No further round.** The finding left is in a record the lead writes, and nothing in code or tests is open. A lock that blocks the event loop itself would still hang T1 (QA, no finding): no bound inside the loop can catch it, and CI's job limit ends such a run.
+- E4. **Carried at the close**: to P9.10's spec, item 7 (A6 with the wrong value, ADR 0050's point 11 and the M8 update, for the owner's decision; no gateway timeout ends a stalled piece), item 8 (the older test of D4; a real phone that changes networks) and item 9 (diagram 45's line, the comment in `sender.ts`, the comment above `KEEPS_SAMPLES`); the lessons into `docs/conventions/lessons.md` on `adaptive-programs` after the merge.

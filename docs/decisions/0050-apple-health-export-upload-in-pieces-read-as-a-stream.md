@@ -92,14 +92,15 @@ the checkpoint of Phase 9.
   about to hold: the page's retry after a break that the server has not noticed is such a second request (P9.20's QA,
   finding 1). Until M8 the file was cut back to a piece's offset before the piece was written and again on a fault.
   Two requests for one place that carry different bytes are still not locked against each other. Where the bytes
-  differ outside the health data, the import ends `done` and nothing is read from there. Where they lie in the health
-  data, the read fails: by the zip's CRC-32 (`damaged_zip`), or, when the XML breaks before the member's end is
-  reached, by a fault of the XML, after which the samples read before it are kept (point 11 of the update above). A
-  value that neither file holds can be among them: QA stored a weight of 81.20 kg from two exports of exactly the same
-  size, with the XML stored unpacked in the zip, of which one holds 71.20 and the other 84.90; the import ended
-  `failed`, `damaged`, and the value stayed (`docs/log/M8-qa.md`, finding 2). With deflated zips it was not seen in 600
-  made-up files (M8's log). It needs a sender that goes on with another file of exactly the same size while its first
-  request for the piece is still open. In one such order (the first request counted while the second is under way,
-  which then breaks off) the cuts spoiled the file before M8 (`not_a_zip`, nothing stored), and the value is stored
-  since. Whether point 11 stays, or the requests of one import are locked against each other, is the owner's to decide
-  at the checkpoint of Phase 9.
+  differ in a member that the read does not take (a route), the import ends `done` and nothing is read from there.
+  Where they differ in the zip's member list, which is read first, the import can fail (`damaged_zip`) with nothing
+  stored (`docs/log/M8-qa.md`, finding 3). Where they lie in the health data, the read fails: by the zip's CRC-32
+  (`damaged_zip`), or, when the XML breaks before the member's end is reached, by a fault of the XML, after which the
+  samples read before it are kept (point 11 of the update above). A value that neither file holds can be among them:
+  QA stored a weight of 81.20 kg from two exports of exactly the same size, with the XML stored unpacked in the zip,
+  of which one holds 71.20 and the other 84.90; the import ended `failed`, `damaged`, and the value stayed
+  (`docs/log/M8-qa.md`, finding 2). With deflated zips it was not seen in 600 made-up files (M8's log). It needs a
+  sender that goes on with another file of exactly the same size while its first request for the piece is still open.
+  In one such order (the first request counted while the second is under way, which then breaks off) the cuts spoiled
+  the file before M8 (`not_a_zip`, nothing stored), and the value is stored since. Whether point 11 stays, or the
+  requests of one import are locked against each other, is the owner's to decide at the checkpoint of Phase 9.
