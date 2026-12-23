@@ -91,5 +91,8 @@ the checkpoint of Phase 9.
   over by the next pieces. A cut can take bytes of another request for the same piece, which the count holds or is
   about to hold: the page's retry after a break that the server has not noticed is such a second request (P9.20's QA,
   finding 1). Until M8 the file was cut back to a piece's offset before the piece was written and again on a fault.
-  Two requests for one place that carry different bytes are still not locked against each other; the zip's CRC-32
-  refuses such a file.
+  Two requests for one place that carry different bytes are still not locked against each other. Such a file fails
+  when it is read: by the zip's CRC-32 (`damaged_zip`), or, when the XML breaks before the member's end is reached, by
+  a fault of the XML, after which the samples read before it are kept (point 11 of the update above). In 600 made-up
+  files with a third of the zip replaced every read failed and none gave a sample its export did not hold (M8's log);
+  that it cannot happen is not shown.

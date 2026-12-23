@@ -1,6 +1,6 @@
 # Task M8: A piece sent again beside its broken-off request no longer spoils the import's file
 
-Status: approved (Gate 1, 2026-12-23, under the Hevy delegation)
+Status: in review (Gate 1, 2026-12-23, under the Hevy delegation; QA round 1 on `581de72`)
 
 ## Goal
 
@@ -233,3 +233,12 @@ Approved by: lead, under the Hevy delegation, 2026-12-23, with A1 to A9. Where t
 - A9. **One research file the brief did not cite**: `docs/research/large-uploads-through-funnel.md`, "Implications", Backend: Caddy has no timeout by default, so a stalled upload stays open unless the API or a route's timeout ends it. It is a reason beside the Plan's against a lock per import (the retry would wait on the dead connection) and changes nothing else in this task. That no gateway timeout ends a stalled piece is carried for the owner in the closing entry.
 
 Next: the implement run (`backend-deep`), the Plan's section 7 with A1 to A9, in the worktree on `upload-retry`; one commit, `M8 …`, with `docs/log/M8.md`.
+
+## The implement run, read by the lead
+
+`581de72` (`M8 …`), on `upload-retry` from `ee172a6`. In the dev's run `make verify-linux` was green but for the stats budget test alone (05:02 to 05:44 UTC, on a clone of the final tree: unit 3776 passed, integration 1489 passed and 1 failed, `all` 342 ms of 300, coverage 98 %), `make prod-check` was OK, and QA's case on a throwaway Compose project ended `done` in all three modes on the fixed image where two of them ended `failed` before the fix. The new tests were red on the code before the fix as the Plan says, and ten red edits were read by case. The lead read the report, the entry and the diff of `upload.py`, `upload_router.py` and `scripts/prod_check.py`, confirmed the file set (eight files, all in "In scope" with A2 and A3) and that nothing under `web/`, `migrations/`, `docs/openapi.json` or `docs/diagrams.md` changed, and ran no suite. Accepted for QA, with B1 to B4.
+
+- B1. **The run's additions are accepted**: four more red edits, the 103 neighbouring import tests, the probe of `read_export`, the stack probe and `make prod-check` before `make verify-linux`, and the completed sentence of the failure table's row on a piece sent twice.
+- B2. **A6 and A7 said more than the code does, and are corrected.** A file with two requests' different bytes is not always refused by the zip's CRC-32: with an XML larger than one read the broken XML can be met first, the import then fails with a fault of the XML, and the samples read before the fault are kept (`KEEPS_SAMPLES`, ADR 0050's update, point 11). "Nothing wrong is stored" is therefore not shown, only not seen: in the run's probe of 600 files every read failed and none gave a sample its export did not hold. The lead corrected the ADR's M8 update in the commit of this section. A6 stands as a decision (no lock, as P9.3 accepted), with this as its stated risk: it is named for the owner at the checkpoint with ADR 0050's point 11, which P9.10's item 7 already holds. The comment above `KEEPS_SAMPLES` (`export_read.py` 31-43, "the zip was whole and the bytes read were its own") lies outside this task and is carried to P9.10, item 9.
+- B3. **A5's two sentences** (`docs/diagrams.md` 3093, the comment in `web/src/features/health/upload/sender.ts` 6) are untrue from this commit on and are carried to P9.10, item 9, at the close.
+- B4. **Next: QA, round 1, on `581de72`**, on a clone of `upload-retry`. QA makes its own `make verify-linux`, `make prod-check` and the case on a Compose project, and its red edits as one harness call. P9.20's QA round 2 runs at the same time in the main working copy: heavy checks one at a time, each run waiting on the other's named work.
