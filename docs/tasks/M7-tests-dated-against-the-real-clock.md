@@ -46,7 +46,7 @@ lead's note of 2026-12-22). A backend task, test code only.
 - [ ] The five tests are green in the verify image, and the plan's way of showing that they do not depend on the day
       is carried out (a second run with the judged day moved by at least eight days, or a clock the test sets).
 - [ ] They still reach the staleness check: with the proposal dated eight days back from the day the route judges, each
-      of the five is red again at the same line (the red run, on a copy).
+      of the five is red again at the same assertion, the approval in `_seed` (the red run, on a copy).
 - [ ] No assertion of `test_account_lifecycle.py` is removed or loosened, and no test is skipped or deleted: what the
       export and the purge are compared with holds the approved targets proposal as before.
 - [ ] The list of scope item 2 is in the log, each line with its verdict.
