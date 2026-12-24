@@ -12,7 +12,9 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Only stops a job that hangs. One tree took 23 minutes on one runner and a projected 33 to 34
+    # on three others (docs/log/M12.md), so the limit stands well above both.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v9.0.0
