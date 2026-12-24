@@ -97,8 +97,8 @@ class ChangeSource(StrEnum):
     """Who made a program version (P9.4, ADR 0043)."""
 
     USER = "user"  # the user: create, edit, revert
-    ENGINE = "engine"  # an approved proposal of the adaptive engine (P9.5)
-    LLM = "llm"  # an approved proposal of the LLM layer (P9.7)
+    ENGINE = "engine"  # a proposal of the weekly review, approved or applied as minor (P9.5)
+    LLM = "llm"  # a draft of the language model that the user approved (P9.7, ADR 0047)
 
 
 # A version's free text, and the stored snapshot's size in bytes of its JSON text (P9.4).
@@ -246,7 +246,7 @@ class ProgramVersion(Base):
     # `ProgramSnapshot` of `program_snapshot.py` as JSON: format 1, no ids.
     snapshot: Mapped[dict[str, Any]]
     change_source: Mapped[str] = mapped_column(String(16))
-    # The user's or the engine's words: never logged.
+    # The user's words, or the ids of the rules an applied proposal came from: never logged.
     reason: Mapped[str | None] = mapped_column(Text)
     # A revert: the number whose content it restored.
     restored_version: Mapped[int | None] = mapped_column(Integer)

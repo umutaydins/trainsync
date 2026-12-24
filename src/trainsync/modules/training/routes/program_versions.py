@@ -68,7 +68,8 @@ async def _content(repo: ProgramRepository, program_id: int, number: int) -> Pro
     description=(
         "Every version of the program, newest first, keyset-paginated by number: pass "
         "`next_before` back as `before`. Each change of the program's content is one version: "
-        "its creation, an edit that changed something, a revert (ADR 0043)."
+        "its creation, an edit that changed something, a revert (ADR 0043), or an approved or "
+        "automatically applied proposal (ADR 0045)."
     ),
     response_model=ProgramVersionPage,
     responses={**UNAUTHORIZED, 404: NOT_FOUND},

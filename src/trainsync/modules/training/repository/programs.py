@@ -6,10 +6,11 @@ programs locks the program rows it changes before its first write, in id order, 
 `user_data_versions` row (ADR 0038) while it waits for another writer of the same user. A writer
 of the user's Hevy workouts holds them `FOR KEY SHARE` first (`hold_shared`, P9.17)."""
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from trainsync.modules.training.models import (
@@ -48,6 +49,16 @@ class WrittenVersion:
     created: bool
 
 
+@dataclass(frozen=True, slots=True)
+class ChangedProgram:
+    """The program of a day, its place in it, and when the first version of some sources was
+    written."""
+
+    program_id: int
+    day_index: int
+    first_change: datetime
+
+
 class ProgramRepository:
     def __init__(self, session: AsyncSession, user_id: int) -> None:
         self._session = session
@@ -56,6 +67,17 @@ class ProgramRepository:
     async def get(self, program_id: int) -> Program | None:
         return await self._session.scalar(
             select(Program).where(Program.id == program_id, Program.user_id == self._user_id)
+        )
+
+    async def locked(self, program_id: int) -> Program | None:
+        """The user's program as it is now, its row locked until the transaction ends. `change`
+        takes this lock itself; a caller that makes the new content from the current one (an
+        approval, P9.5) takes it before it reads."""
+        return await self._session.scalar(
+            select(Program)
+            .where(Program.id == program_id, Program.user_id == self._user_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
 
     async def all(self) -> list[Program]:
@@ -139,6 +161,43 @@ class ProgramRepository:
             )
         )
 
+    async def versions_since(self, program_id: int, since: datetime) -> list[ProgramVersion]:
+        """The version in force when `since` came, if there was one, and every later one, oldest
+        first. A version written at that very moment is a later one. The first is what the second
+        is compared with; what it holds has stood since it was written, or longer."""
+        mine = and_(
+            ProgramVersion.program_id == program_id, ProgramVersion.user_id == self._user_id
+        )
+        in_force = (
+            select(func.max(ProgramVersion.version))
+            .where(mine, ProgramVersion.created_at < since)
+            .scalar_subquery()
+        )
+        stmt = (
+            select(ProgramVersion)
+            .where(mine, ProgramVersion.version >= func.coalesce(in_force, 1))
+            .order_by(ProgramVersion.version)
+        )
+        return list(await self._session.scalars(stmt))
+
+    async def changed_by(
+        self, program_day_id: int, sources: Collection[ChangeSource]
+    ) -> ChangedProgram | None:
+        """The day's program when one of these sources wrote a version of it; None otherwise, as
+        for most programs: asked before any version is read."""
+        stmt = (
+            select(ProgramDay.program_id, ProgramDay.day_index, func.min(ProgramVersion.created_at))
+            .join(ProgramVersion, ProgramVersion.program_id == ProgramDay.program_id)
+            .where(
+                ProgramDay.id == program_day_id,
+                ProgramDay.user_id == self._user_id,
+                ProgramVersion.change_source.in_(sources),
+            )
+            .group_by(ProgramDay.id)
+        )
+        row = (await self._session.execute(stmt)).one_or_none()
+        return None if row is None else ChangedProgram(*row)
+
     async def add(
         self, program: Program, days: Sequence[tuple[ProgramDay, Sequence[ProgramExercise]]]
     ) -> Program:
@@ -179,12 +238,7 @@ class ProgramRepository:
         version numbered `current_version + 1` records the content, its source, its reason and,
         for a revert, the number it restored. A content without days that differs from the
         current one raises `ProgramWithoutDaysError` before anything is written."""
-        program = await self._session.scalar(
-            select(Program)
-            .where(Program.id == program_id, Program.user_id == self._user_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
+        program = await self.locked(program_id)
         if program is None:
             return None
         days = await self._days(program_id)

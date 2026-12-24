@@ -2,10 +2,11 @@
 
 import { CheckCircle2 } from "lucide-react";
 import { useTranslations } from "next-intl";
+import Link from "next/link";
 import { useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, Failure } from "@/components/ui/states";
 import { isBackendDown } from "@/features/shell/components/load-failed";
@@ -20,7 +21,8 @@ import { post, put } from "@/lib/mutate";
 type Problem = { kind: "draft"; errors: DraftError[] } | { kind: "api"; status: number };
 
 /** `/training/programs`: list, generate → preview → edit → save, activate (P6.6). */
-export function ProgramBuilder({ initial, exercises }: { initial: ProgramSummary[]; exercises: Exercise[] }) {
+/** `waiting`: the programs a proposal of the weekly review waits for (P9.21); each row then links to `/proposals`. */
+export function ProgramBuilder({ initial, exercises, waiting = [] }: { initial: ProgramSummary[]; exercises: Exercise[]; waiting?: readonly number[] }) {
   const t = useTranslations("training.programs");
   const states = useTranslations("common.states");
   const [programs, setPrograms] = useState(initial);
@@ -107,7 +109,7 @@ export function ProgramBuilder({ initial, exercises }: { initial: ProgramSummary
         />
       ) : null}
 
-      <ProgramList programs={programs} busy={busy !== null} onEdit={(id) => void edit(id)} onActivate={(id) => void activate(id)} />
+      <ProgramList programs={programs} waiting={waiting} busy={busy !== null} onEdit={(id) => void edit(id)} onActivate={(id) => void activate(id)} />
 
       {draft ? (
         <ProgramEditor
@@ -138,11 +140,13 @@ export function ProgramBuilder({ initial, exercises }: { initial: ProgramSummary
 
 function ProgramList({
   programs,
+  waiting,
   busy,
   onEdit,
   onActivate,
 }: {
   programs: ProgramSummary[];
+  waiting: readonly number[];
   busy: boolean;
   onEdit: (id: number) => void;
   onActivate: (id: number) => void;
@@ -165,8 +169,20 @@ function ProgramList({
                   {p.name} {p.active ? <Badge tone="ok">{t("active")}</Badge> : null}
                 </p>
                 <p className="text-sm text-muted">{t("meta", { goal: goals(p.goal), days: p.days_per_week, weeks: p.weeks })}</p>
+                {waiting.includes(p.id) ? (
+                  <Link href="/proposals" className="text-sm font-semibold text-accent-ink hover:underline" data-testid="proposal-waits">
+                    {t("proposalWaits")}
+                  </Link>
+                ) : null}
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
+                <Link
+                  href={`/training/programs/${p.id}/history`}
+                  className={buttonVariants({ variant: "ghost" })}
+                  aria-label={t("historyLabel", { name: p.name })}
+                >
+                  {t("history")}
+                </Link>
                 <Button variant="secondary" onClick={() => onEdit(p.id)} disabled={busy} aria-label={t("editLabel", { name: p.name })}>
                   {t("edit")}
                 </Button>

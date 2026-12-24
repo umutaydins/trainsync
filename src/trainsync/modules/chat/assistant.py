@@ -27,11 +27,12 @@ from trainsync.core.clock import Clock
 from trainsync.core.logging import get_logger
 from trainsync.core.settings import BotProfanity
 from trainsync.integrations.anthropic.planner import Planner
+from trainsync.integrations.anthropic.quota import Asker, DailyQuota
 from trainsync.integrations.anthropic.tools import (
     MAX_LIST_LIMIT,
     TOOLS,
 )
-from trainsync.modules.chat.assistant_limits import Asker, DailyQuota, RateLimiter, RedisRateLimiter
+from trainsync.modules.chat.assistant_limits import RateLimiter, RedisRateLimiter
 from trainsync.modules.chat.assistant_prompt import system_prompt
 from trainsync.modules.chat.read_api import ReadApi, ReadApiError
 from trainsync.modules.coach.guardrails import violations

@@ -18,6 +18,7 @@ PACK = MessagePack(
             "/last: son aktivite\n"
             "/stats [week|month|3m|6m|year|all]: önceki döneme göre ilerleme\n"
             "/stats 12w run: toplamlar ve en iyi hafta (4w|12w|52w, her spor)\n"
+            "/progress: bu hafta, planın ve hedeflerin\n"
             "/status: senkron durumu\n"
             "/today: bugünkü planlı antrenman\n"
             "/log bench 80x5x3: set kaydet (80x5,5,4 ya da bw x12x3 de olur)\n"
@@ -67,6 +68,14 @@ PACK = MessagePack(
         Key.PROGRESS_NONE: ("Bu dönemde kayıt yok.",),
         Key.PROGRESS_RECOVERY: (
             "Bu dönemde hasta ya da sakattın. Önce iyileş; rakamlar bekleyebilir.",
+        ),
+        Key.PROGRESS_NO_TRAINING: ("Bu dönemde kayıtlı antrenman ya da aktivite yok.",),
+        Key.PROGRESS_RUNNING: ("👟 Koşu: {distance}",),
+        Key.PROGRESS_PLAN: (
+            "🗓️ Programının şimdiki hâline göre: {done} yapıldı, {planned} planlandı",
+        ),
+        Key.PROGRESS_PLAN_SO_FAR: (
+            "🗓️ Programının şimdiki hâline göre, bugüne kadar: {done} yapıldı, {planned} planlandı",
         ),
         # Neutral reports numbers only: no verdict line.
         Key.PROGRESS_UP: ("",),
@@ -188,5 +197,15 @@ PACK = MessagePack(
         Key.COACH_ACTION_PLANNED: ("Bugün: {day}, {time}.",),
         Key.COACH_ACTION_FALLBACK: ("Bugün: 20 dakika yürüyüş, şimdi.",),
         Key.COACH_FREE_WORKOUT: ("serbest antrenman",),
+        Key.PROPOSAL_TITLE: ("Haftalık değerlendirme: programın için önerilen değişiklikler",),
+        Key.PROPOSAL_APPLIED: (
+            "Haftalık değerlendirme: ayarlarında yazdığı gibi programına işlenen küçük "
+            "değişiklikler",
+        ),
+        Key.PROPOSAL_FOOTER: (
+            "Sen onaylayana kadar hiçbir şey değişmez. Onaylarsan hepsi birden uygulanır.",
+        ),
+        Key.PROPOSAL_APPROVED: ("Onaylandı. Değişiklikler programında.",),
+        Key.PROPOSAL_REJECTED: ("Reddedildi. Programın olduğu gibi kalıyor.",),
     },
 )

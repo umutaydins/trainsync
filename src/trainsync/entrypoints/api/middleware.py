@@ -1,12 +1,14 @@
-"""ASGI middleware: request id assignment, log correlation, request latency metrics and the
-read-only demo guard."""
+"""ASGI middleware: request id assignment, log correlation, request latency metrics, the
+read-only demo guard and the CORS rule of an import's upload."""
 
 import json
 import time
 import uuid
+from urllib.parse import urlsplit
 
 import structlog
 from starlette.datastructures import MutableHeaders
+from starlette.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from trainsync.core.metrics import HTTP_REQUEST_DURATION
@@ -111,3 +113,64 @@ class DemoReadOnlyMiddleware:
             }
         )
         await send({"type": "http.response.body", "body": body})
+
+
+# The two routes of an import's upload (P9.3, ADR 0011's update): `GET {id}` and
+# `PUT {id}/pieces/{offset}`. Nothing else of the API starts with it.
+UPLOAD_PREFIX = "/v1/health/imports/"
+DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def origin_of(url: str) -> str | None:
+    """The origin a browser sends from a page under `url`: its scheme, host and port, the port
+    left out where it is the scheme's own. `None` for anything that is not an `http` or `https`
+    URL with a host, which allows no origin."""
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:  # a port that is no number, or out of range
+        return None
+    # `urlsplit` gives the scheme and the host in lower case.
+    scheme, host = parts.scheme, parts.hostname
+    if scheme not in DEFAULT_PORTS or not host:
+        return None
+    if ":" in host:  # an IPv6 address
+        host = f"[{host}]"
+    return (
+        f"{scheme}://{host}"
+        if port in (None, DEFAULT_PORTS[scheme])
+        else f"{scheme}://{host}:{port}"
+    )
+
+
+class ImportUploadCors:
+    """CORS for the upload of an import alone (P9.3, ADR 0011's update): a page of the web app's
+    own origin may send the file straight to the API, under the import's token and without
+    cookies. Every other path goes past untouched, so no other route answers a foreign origin.
+    Without an origin nothing is allowed. It stands outside the demo's guard, so that a write the
+    demo refuses reaches the page with its `403`."""
+
+    def __init__(self, app: ASGIApp, origin: str | None) -> None:
+        self.app = app
+        self.cors: ASGIApp | None = None
+        if origin is not None:
+            self.cors = CORSMiddleware(
+                app,
+                allow_origins=[origin],
+                allow_methods=["GET", "PUT"],
+                allow_headers=["Authorization", "Content-Type"],
+                allow_credentials=False,
+                # The page reads how long to wait after a `503 no_room` (contract check, B2).
+                expose_headers=["Retry-After"],
+                max_age=600,
+            )
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if (
+            self.cors is not None
+            and scope["type"] == "http"
+            and scope["path"].startswith(UPLOAD_PREFIX)
+        ):
+            await self.cors(scope, receive, send)
+            return
+        await self.app(scope, receive, send)

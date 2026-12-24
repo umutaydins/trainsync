@@ -6,8 +6,10 @@ workflow `.github/workflows/public-check.yml`) against the Funnel URL:
 1. TLS: the URL must be https and the certificate must verify (a normal HTTPS request).
 2. Every allowlisted route in deploy/gateway/routes.toml is forwarded (each of its probes is
    neither 404 nor a 5xx); routes behind `when_env` are expected off, like in `make prod-check`.
-3. Every blocked probe (`/metrics`, `/docs`, `/`, ...) is 404.
-4. `/health/live` is 200 and carries the gateway's security headers.
+3. Every path a route `refuses` answers its method with a made-up token with 401 and nothing
+   else: a POST to the ingest of health samples (P9.2), a PUT of a piece of an import (P9.3).
+4. Every blocked probe (`/metrics`, `/docs`, `/`, ...) is 404.
+5. `/health/live` is 200 and carries the gateway's security headers.
 
 A run that reaches the Mac through the tailnet proves nothing about the public internet: when
 the host resolves into Tailscale's address range (100.64.0.0/10, fd7a:115c:a1e0::/48, i.e.
@@ -39,6 +41,8 @@ TAILNET_RANGES = (
     ipaddress.ip_network("fd7a:115c:a1e0::/48"),
 )
 TAILNET_HEADER = "tailscale-user-login"
+# Sent to the paths a route refuses: a token nobody was given.
+MADE_UP_CREDENTIAL = "public-check-not-a-token"
 
 
 @dataclass
@@ -75,6 +79,14 @@ def tailnet_addresses(addresses: list[str]) -> list[str]:
 def _get(client: httpx.Client, path: str) -> httpx.Response | str:
     try:
         return client.get(path)
+    except httpx.HTTPError as exc:
+        return f"{type(exc).__name__}: {exc}"
+
+
+def _send_made_up_token(client: httpx.Client, method: str, path: str) -> int | str:
+    headers = {"Authorization": f"Bearer {MADE_UP_CREDENTIAL}"}
+    try:
+        return client.request(method, path, headers=headers, json={}).status_code
     except httpx.HTTPError as exc:
         return f"{type(exc).__name__}: {exc}"
 
@@ -124,6 +136,9 @@ def run(
             status = response if isinstance(response, str) else response.status_code
             forwarded = isinstance(status, int) and status != 404 and status < 500
             report.check(forwarded, f"{route.name}: {probe} forwarded ({status})")
+        for entry, (method, path) in zip(route.refuses, route.refusals(), strict=True):
+            status = _send_made_up_token(client, method, path)
+            report.check(status == 401, f"{route.name}: {entry} refuses a made-up token ({status})")
 
     for path in gateway.blocked_probes:
         response = _get(client, path)

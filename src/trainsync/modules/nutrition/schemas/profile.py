@@ -18,7 +18,7 @@ PROFILE_IN_EXAMPLE: dict[str, Any] = {
 }
 PROFILE_EXAMPLE: dict[str, Any] = {
     **PROFILE_IN_EXAMPLE,
-    "bmr_kcal": 1795.0,
+    "bmr_kcal": 1755.0,
     "weight_kg": 80.0,
     "weight_date": "2026-10-12",
     "estimate_unavailable_reason": None,

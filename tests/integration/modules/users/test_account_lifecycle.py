@@ -12,17 +12,28 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, async_sessionmaker
 
 from tests.support.accounts import API_KEY, PASSWORD, Account, client, create_user, signed_in
+from tests.support.apple_health import REFUSED, new_token, ok, send
 from tests.support.factories import create_athlete, strava_activity
+from tests.support.health_imports import files_of, open_through_api, put_piece
 from tests.support.hevy_connections import connect_hevy, connection_of, hevy_rows
 from tests.support.hevy_links import builtin_id, link_template
 from tests.support.hevy_workouts import hevy_workout_json, store_hevy_workout
 from tests.support.linked import link_chat
+from tests.support.proposals import (
+    add_nutrition_proposal,
+    add_proposal,
+    draft_reason,
+    protein_target,
+    sets_change,
+    volume_reason,
+)
 from trainsync.core.crypto import TokenCipher
 from trainsync.core.jobs import ArqJobQueue
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.api.app import create_app
 from trainsync.modules.activities.repository import ActivityRepository
 from trainsync.modules.hevy.models import HevyRoutine, LinkOrigin
+from trainsync.modules.proposals.models import Proposal, ProposalSource
 from trainsync.modules.training.models import Equipment, Muscle, ProgramDay, ProgramVersion
 from trainsync.modules.training.repository import ExerciseRepository, SetValues
 from trainsync.modules.users.export import INTERNAL_COLUMNS, SECRET_COLUMNS, owned_tables
@@ -72,6 +83,16 @@ async def _rows_of(sessionmaker: async_sessionmaker[AsyncSession], user_id: int)
     return counts
 
 
+async def _phone(app: FastAPI, account: Account) -> str:
+    """P9.2: a health token of the account, which brought two totals of one day; the header value
+    to send."""
+    authorization = await new_token(app, account)
+    steps = f"steps | {8000 + account.id} | count | 2026-10-18"
+    energy = "active energy | 412.3 | kcal | 2026-10-18"
+    assert (await ok(await send(app, authorization, steps, energy)))["inserted"] == 2
+    return authorization
+
+
 async def _seed(
     app: FastAPI, sessionmaker: async_sessionmaker[AsyncSession], account: Account
 ) -> bytes:
@@ -107,8 +128,43 @@ async def _seed(
             },
         )
         assert edited.status_code == 200, edited.text
+        # P9.5: three proposals: one rejected with the user's note, one approved (version 3) and
+        # one pending, the program's last. P9.7: that one is a draft the user asked for.
+        for sets, decision, body in (
+            (4, "reject", {"note": f"note {user_id}"}),
+            (4, "approve", {}),
+            (5, None, None),
+        ):
+            source = ProposalSource.RULES if decision else ProposalSource.LLM
+            proposal = await add_proposal(
+                sessionmaker,
+                user_id,
+                program.json()["id"],
+                [sets_change(bench, sets, sets + 1)],
+                [volume_reason() if decision else draft_reason(bench)],
+                base_version=2 if decision else 3,
+                source=source,
+            )
+            if decision:
+                decided = await api.post(f"/v1/proposals/{proposal}/{decision}", json=body)
+                assert decided.status_code == 200, decided.text
+        # P9.6: the protein target the user typed, and the one of a proposal they approved toward
+        # their weight goal.
+        typed = {"sex": "male", "birth_year": 1991, "height_cm": 180, "activity_baseline": "light"}
+        protein = 100 + user_id
+        saved = await api.put("/v1/nutrition/profile", json={**typed, "protein_target_g": protein})
+        assert saved.status_code == 200, saved.text
+        goal = await api.post("/v1/goals", json={"kind": "weight", "target": 60 + user_id})
+        assert goal.status_code == 201, goal.text
+        # Dated on the day the approval judges it: from eight days after its date it is refused
+        # (ADR 0046). The accounts are in UTC, as the app's clock is.
+        targets = await add_nutrition_proposal(
+            sessionmaker, user_id, [protein_target(protein)], review_date=app.state.clock().date()
+        )
+        decided = await api.post(f"/v1/proposals/{targets}/approve", json={})
+        assert decided.status_code == 200, decided.text
         await api.post("/v1/nutrition/foods", json={"name": f"{email} bar", "kcal_100g": 400})
-        await api.patch("/v1/me/settings", json={"lang": "tr"})
+        await api.patch("/v1/me/settings", json={"lang": "tr", "auto_apply_minor": True})
         # P9.1: a sample and a day entry.
         await api.put(
             "/v1/body/measurements",
@@ -185,6 +241,10 @@ async def test_export_has_every_row_of_mine_and_no_secret(
     bob = await create_user(sessionmaker, "bob@example.com")
     alice_hevy = await _seed(app, sessionmaker, alice)
     await _seed(app, sessionmaker, bob)
+    alice_phone, _ = await _phone(app, alice), await _phone(app, bob)
+    # P9.3: an import of an Apple Health export each, uploading.
+    alices_import, alice_upload = await open_through_api(app, alice, 1024)
+    await open_through_api(app, bob, 2048)
     async with signed_in(app, alice) as api:
         response = await api.get("/v1/me/export")
     assert response.status_code == 200
@@ -235,7 +295,11 @@ async def test_export_has_every_row_of_mine_and_no_secret(
                 .order_by(ProgramVersion.version)
             )
         )
-    assert [v.version for v in mine] == [1, 2]
+    assert [(v.version, v.change_source) for v in mine] == [
+        (1, "user"),
+        (2, "user"),
+        (3, "engine"),  # P9.5: the approval
+    ]
     assert sorted(
         (r["id"], r["program_id"], r["version"], r["change_source"], r["snapshot"])
         for r in document["tables"]["program_versions"]
@@ -243,14 +307,65 @@ async def test_export_has_every_row_of_mine_and_no_secret(
     assert [r["id"] for r in document["tables"]["programs"]] == [mine[0].program_id]
     assert workouts["app"]["program_version_id"] == mine[0].id
     assert workouts["hevy"]["program_version_id"] is None
+    # P9.5: Alice's proposals as stored, with her note, and her choice on minor changes.
+    async with sessionmaker() as session:
+        proposals = list(
+            await session.scalars(
+                select(Proposal).where(Proposal.user_id == alice.id).order_by(Proposal.id)
+            )
+        )
+    assert [
+        (r["id"], r["status"], r["note"], r["applied_version"], r["applied_changes"])
+        for r in document["tables"].get("proposals", [])
+    ] == [
+        (proposals[0].id, "rejected", f"note {alice.id}", None, None),
+        (proposals[1].id, "approved", None, 3, [0]),
+        (proposals[2].id, "pending", None, None, None),
+        (proposals[3].id, "approved", None, None, [0]),
+    ]
+    # P9.7: which of them the user asked a language model for.
+    assert [r["source"] for r in document["tables"]["proposals"]] == [
+        "rules",
+        "rules",
+        "llm",
+        "rules",
+    ]
+    # P9.6: the last is the one record of the target the approval replaced (A8).
+    (change,) = proposals[3].payload
+    assert (proposals[3].kind, change["change"]["before"]) == ("nutrition", 100 + alice.id)
+    (profile,) = document["tables"]["nutrition_profile"]
+    assert profile["protein_target_g"] == change["change"]["after"] == 130
+    assert [(r["payload"], r["reasons"]) for r in document["tables"]["proposals"]] == [
+        (p.payload, p.reasons) for p in proposals
+    ]
+    assert [r["auto_apply_minor"] for r in document["tables"]["user_settings"]] == [True]
     # P9.1: the body measurements, Alice's own; the old table is gone.
     measured = {(r["kind"], r["source"]) for r in document["tables"].get("body_measurements", [])}
     assert measured == {("body_fat_pct", "manual"), ("weight", "manual")}
     assert "body_metrics" not in document["tables"]
-    # P9.1: the goals, Alice's own, on her own exercise.
+    # P9.1: the goals, Alice's own, one of them on her own exercise.
     own_exercises = {row["id"] for row in document["tables"]["exercises"]}
     goals = document["tables"].get("goals", [])
-    assert [(r["kind"], r["exercise_id"] in own_exercises) for r in goals] == [("e1rm", True)]
+    assert [(r["kind"], r["exercise_id"] in own_exercises) for r in goals] == [
+        ("weight", False),
+        ("e1rm", True),
+    ]
+    # P9.2: what her phone sent and when, and that she has a token: not what it is, nor its hash.
+    totals = document["tables"]["daily_totals"]
+    assert sorted((r["kind"], r["date"], r["value"], r["source"]) for r in totals) == [
+        ("active_kcal", "2026-10-18", 412.3, "apple_health"),
+        ("steps", "2026-10-18", 8000.0 + alice.id, "apple_health"),
+    ]
+    (token,) = document["tables"]["health_ingest_tokens"]
+    assert set(token) == {"user_id", "created_at", "last_request_at", "last_data_at"}
+    assert token["last_request_at"] == token["last_data_at"] > token["created_at"]
+    assert alice_phone.removeprefix("Bearer ") not in response.text
+    # P9.3: her import, as it stands, without its token's hash.
+    (health_import,) = document["tables"]["health_imports"]
+    assert (health_import["id"], health_import["state"]) == (alices_import, "uploading")
+    assert health_import["size_bytes"] == 1024
+    assert "token_hash" not in health_import
+    assert alice_upload.removeprefix("Bearer ") not in response.text
     assert hevy_key(alice.id) not in response.text
     assert alice_hevy.decode() not in response.text
 
@@ -262,12 +377,20 @@ async def test_delete_ends_access_at_once_and_the_purge_removes_everything(
     bob = await create_user(sessionmaker, "bob@example.com")
     await _seed(app, sessionmaker, alice)
     await _seed(app, sessionmaker, bob)
+    alice_phone, bob_phone = await _phone(app, alice), await _phone(app, bob)
+    # P9.3: an import each, uploading, with its file.
+    alices_import, alice_upload = await open_through_api(app, alice, 1024)
+    bobs_import, _ = await open_through_api(app, bob, 2048)
     bob_rows = await _rows_of(sessionmaker, bob.id)
-    # P9.1: both have measurements and a goal, so the purge below has them to remove.
+    # P9.1: both have measurements and goals, so the purge below has them to remove.
     for rows in (bob_rows, await _rows_of(sessionmaker, alice.id)):
-        assert {"body_measurements": 2, "goals": 1}.items() <= rows.items()
-        # P9.4: a program with its two versions, and a workout started under the first.
-        assert {"programs": 1, "program_versions": 2, "workouts": 2}.items() <= rows.items()
+        assert {"body_measurements": 2, "goals": 2}.items() <= rows.items()
+        # P9.4: a program with its versions, and a workout started under the first. P9.5: three
+        # proposals, one of them approved (the third version). P9.6: one of a protein target.
+        assert {"programs": 1, "program_versions": 3, "workouts": 2}.items() <= rows.items()
+        assert {"proposals": 4, "nutrition_profile": 1}.items() <= rows.items()
+        assert {"health_ingest_tokens": 1, "daily_totals": 2}.items() <= rows.items()  # P9.2
+        assert rows["health_imports"] == 1  # P9.3
     async with signed_in(app, alice) as api:
         assert (
             await api.request("DELETE", "/v1/me", json={"password": "wrong!"})
@@ -278,17 +401,32 @@ async def test_delete_ends_access_at_once_and_the_purge_removes_everything(
     queue: ArqJobQueue = app.state.job_queue
     jobs = [(j.function, j.args) for j in await queue.pool.queued_jobs()]
     assert ("purge_user", (alice.id,)) in jobs
-    assert "telegram_chats" not in await _rows_of(sessionmaker, alice.id)  # unlinked at once
+    left = await _rows_of(sessionmaker, alice.id)
+    assert "telegram_chats" not in left  # unlinked at once
+    # P9.2: so is her phone, whose totals the purge removes; Bob's still sends.
+    assert ("health_ingest_tokens" in left, left["daily_totals"]) == (False, 2)
+    refused = await send(app, alice_phone, "steps | 9000 | count | 2026-10-18")
+    assert (refused.status_code, refused.content) == (401, REFUSED)
+    # P9.3: her import is cancelled and its file gone at once, its token with it; Bob's stays.
+    async with sessionmaker() as session:
+        states = dict(
+            (await session.execute(text("SELECT id, state FROM health_imports ORDER BY id"))).all()
+        )
+    assert states == {alices_import: "cancelled", bobs_import: "uploading"}
+    assert sorted(p.name for p in files_of(app).iterdir()) == [str(bobs_import)]
+    late = await put_piece(app, alice_upload, alices_import, 0, b"PK\x03\x04")
+    assert late.status_code == 401
 
     strava = Strava()
-    assert await purge(sessionmaker, strava, alice.id) == "purged"
+    assert await purge(sessionmaker, strava, alice.id, imports_dir=files_of(app)) == "purged"
     assert strava.deauthorized  # Strava was told while the tokens still existed
     assert await _rows_of(sessionmaker, alice.id) == {}
     assert await _rows_of(sessionmaker, bob.id) == bob_rows  # nobody else lost anything
+    assert (await ok(await send(app, bob_phone, "steps | 9000 | count | 2026-10-18")))["updated"]
     # `hevy_api_keys` is a secret table, which `_rows_of` leaves out.
     assert await hevy_rows(sessionmaker, alice.id) == (0, 0)
     assert await hevy_rows(sessionmaker, bob.id) == (1, 1)
-    assert await purge(sessionmaker, strava, bob.id) == "not_deleted"
+    assert await purge(sessionmaker, strava, bob.id, imports_dir=files_of(app)) == "not_deleted"
     # The email is free again.
     async with client(app, **{"X-API-Key": API_KEY}) as owner:
         code = (await owner.post("/v1/admin/invites", json={})).json()["code"]
@@ -361,9 +499,10 @@ async def test_the_purge_passes_whichever_key_was_created_first(
             in_outer = async_sessionmaker(
                 bind=conn, expire_on_commit=False, join_transaction_mode="create_savepoint"
             )
-            assert await purge(in_outer, Strava(), alice.id) == "purged"
+            purged = await purge(in_outer, Strava(), alice.id, imports_dir=files_of(app))
+            assert purged == "purged"
             assert await _counts(conn, alice.id) == {"goals": 0, "body_measurements": 0}
-            assert await _counts(conn, bob.id) == {"goals": 1, "body_measurements": 2}
+            assert await _counts(conn, bob.id) == {"goals": 2, "body_measurements": 2}
             assert await conn.scalar(COUNT_USERS, {"user": alice.id}) == 0
         finally:
             await outer.rollback()

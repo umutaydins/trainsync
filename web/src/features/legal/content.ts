@@ -11,7 +11,7 @@ export interface LegalSection {
 }
 
 /** When the wording last changed (shown at the top; update with the messages). */
-export const LEGAL_UPDATED = "2026-12-13";
+export const LEGAL_UPDATED = "2026-12-20";
 
 export const LEGAL_SECTIONS: Record<LegalDoc, readonly LegalSection[]> = {
   privacy: [
@@ -19,10 +19,22 @@ export const LEGAL_SECTIONS: Record<LegalDoc, readonly LegalSection[]> = {
     {
       id: "stored",
       paragraphs: ["body"],
-      items: ["account", "sessions", "training", "nutrition", "strava", "hevy", "telegram", "settings"],
+      items: [
+        "account",
+        "sessions",
+        "training",
+        "nutrition",
+        "health",
+        "healthExport",
+        "strava",
+        "hevy",
+        "telegram",
+        "settings",
+      ],
     },
     { id: "strava", paragraphs: ["body", "control"] },
     { id: "hevy", paragraphs: ["body", "webhook", "push", "leaving", "bodyRead"] },
+    { id: "healthExport", paragraphs: ["file", "record"] },
     { id: "services", paragraphs: ["body"] },
     { id: "export", paragraphs: ["body"] },
     { id: "retention", paragraphs: ["body"] },

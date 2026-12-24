@@ -7,8 +7,9 @@ from the spec, so a new route with a path parameter fails here until it is class
 
 import uuid
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 import httpx
@@ -20,14 +21,25 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.conftest import TEST_FERNET_KEY
 from tests.support.accounts import Account, create_user, signed_in
+from tests.support.apple_health import MINE, TOKEN, new_token, rows_of, send
 from tests.support.factories import create_athlete, strava_activity
 from tests.support.hevy_connections import connect_hevy, connection_of, key_of
 from tests.support.hevy_links import link_template, links_of
 from tests.support.hevy_workouts import hevy_workout_json, store_hevy_workout
+from tests.support.llm import FakeAnthropic, says
+from tests.support.proposals import (
+    add_nutrition_proposal,
+    add_proposal,
+    protein_target,
+    sets_change,
+    volume_reason,
+)
 from trainsync.core.crypto import TokenCipher
 from trainsync.core.settings import Settings
 from trainsync.entrypoints.api.app import create_app
 from trainsync.modules.activities.repository import ActivityRepository
+from trainsync.modules.body.models import TotalKind, TotalSource
+from trainsync.modules.body.totals import DailyTotalRepository, DayTotal
 from trainsync.modules.hevy.models import LinkOrigin
 
 CIPHER = TokenCipher(SecretStr(TEST_FERNET_KEY))
@@ -50,6 +62,10 @@ NOT_USER_DATA = {
     "/v1/admin/users/{user_id}/reset-link": "owner only (403 for users)",
     "/v1/telegram/chats/{chat_id}": "service key only",
     "/v1/telegram/chats/{chat_id}/link": "service key only",
+    # P9.3: the import's own token alone opens these two, a session never (401):
+    # test_health_import_token_scope.py.
+    "/v1/health/imports/{import_id}": "the import's token only",
+    "/v1/health/imports/{import_id}/pieces/{offset}": "the import's token only",
 }
 # PUTs keyed by a client id or a day create the caller's own row: B gets their own, A's is
 # untouched (checked below).
@@ -76,20 +92,36 @@ class Owned:
     session_id: int
     measurement_id: int
     goal_id: int  # an `e1rm` goal on A's own exercise
+    proposal_id: int  # pending, for A's active program
+    nutrition_proposal_id: int  # pending, of a protein target (P9.6)
+    import_id: int  # an upload of an Apple Health export (P9.3)
 
 
 @pytest.fixture
 def settings(integration_settings: Settings) -> Settings:
     # Hevy on, so `/v1/me/hevy` answers (P9.12); its address points nowhere, nothing calls it.
+    # Drafts and explanations on (P9.7): switched off, they answer 404 to everybody.
     return integration_settings.model_copy(
-        update={"hevy_enabled": True, "hevy_api_base_url": "http://hevy.invalid"}
+        update={
+            "hevy_enabled": True,
+            "hevy_api_base_url": "http://hevy.invalid",
+            "proposals_llm_enabled": True,
+            "anthropic_api_key": SecretStr("sk-test"),
+        }
     )
 
 
 @pytest.fixture
-async def app(settings: Settings) -> AsyncIterator[FastAPI]:
+def model() -> FakeAnthropic:
+    """In place of Anthropic (P9.7), with a text that names no number."""
+    return FakeAnthropic(says("One set more."))
+
+
+@pytest.fixture
+async def app(settings: Settings, model: FakeAnthropic) -> AsyncIterator[FastAPI]:
     app = create_app(settings)
     async with LifespanManager(app):
+        app.state.llm = model.model(settings)
         yield app
 
 
@@ -158,6 +190,12 @@ async def _create_everything(
         ),
         201,
     )
+    async with sessionmaker.begin() as session:  # P9.2: what her phone sent
+        await DailyTotalRepository(session, alice.id).put(
+            [DayTotal(TotalKind.STEPS, STARTED.date(), Decimal(8214))],
+            TotalSource.APPLE_HEALTH,
+            STARTED,
+        )
     goal = await _ok(
         await api.post(
             "/v1/goals", json={"kind": "e1rm", "target": 60, "exercise_id": custom["id"]}
@@ -191,6 +229,21 @@ async def _create_everything(
         hevy_workout_json("6a5b4c3d-0000-4000-8000-00000000000a", template_id=HEVY_TEMPLATE),
         skipped={"untracked": 1},
     )
+    # P9.5: one more set of the bench press, proposed for the program's version 2.
+    proposal_id = await add_proposal(
+        sessionmaker,
+        alice.id,
+        program["id"],
+        [sets_change(bench_id, 3, 4)],
+        [volume_reason()],
+        base_version=2,
+    )
+    # P9.6: a protein target, where A has none.
+    nutrition = await add_nutrition_proposal(sessionmaker, alice.id, [protein_target(None)])
+    # P9.3: an import of an Apple Health export, uploading.
+    opened = await api.post("/v1/me/apple-health/imports", json={"size": 1024})
+    assert opened.status_code == 201, opened.text
+    import_id = opened.json()["id"]
     sessions = await _ok(await api.get("/v1/me/sessions"))
     return Owned(
         program_id=program["id"],
@@ -205,6 +258,9 @@ async def _create_everything(
         session_id=sessions["items"][0]["id"],
         measurement_id=measurement["id"],
         goal_id=goal["id"],
+        proposal_id=proposal_id,
+        nutrition_proposal_id=nutrition,
+        import_id=import_id,
     )
 
 
@@ -224,6 +280,8 @@ def _path_values(owned: Owned, method: str, path: str) -> dict[str, object]:
         "template_id": HEVY_TEMPLATE,
         "measurement_id": owned.measurement_id,
         "goal_id": owned.goal_id,
+        "proposal_id": owned.proposal_id,
+        "import_id": owned.import_id,
     }
 
 
@@ -258,6 +316,8 @@ def _body(method: str, path: str, owned: Owned) -> dict[str, Any] | None:
         return {"active": False}
     if path == "/v1/training/programs/{program_id}/revert":  # A's version 1 exists (P9.4)
         return {"version": 1}
+    if path == "/v1/proposals/{proposal_id}/reject":  # P9.5; approve takes the empty body below
+        return {"note": "x"}
     return {"name": "stolen"} if method == "PATCH" else {}
 
 
@@ -278,7 +338,7 @@ def _user_routes(spec: dict[str, Any]) -> list[tuple[str, str]]:
 
 
 async def test_user_b_gets_404_on_every_one_of_user_a_s_ids(
-    app: FastAPI, sessionmaker: async_sessionmaker[AsyncSession]
+    app: FastAPI, sessionmaker: async_sessionmaker[AsyncSession], model: FakeAnthropic
 ) -> None:
     alice = await create_user(sessionmaker, "alice@example.com")
     bob = await create_user(sessionmaker, "bob@example.com")
@@ -287,8 +347,13 @@ async def test_user_b_gets_404_on_every_one_of_user_a_s_ids(
     routes = _user_routes(app.openapi())
     assert len(routes) >= 20  # the walk really covers the API
     async with signed_in(app, bob) as as_bob:
-        for method, template in routes:
-            values = _path_values(owned, method, template)
+        # P9.6: each route of a proposal once more, with the id of the other kind.
+        targets = replace(owned, proposal_id=owned.nutrition_proposal_id)
+        walk = [(owned, *route) for route in routes]
+        walk += [(targets, *route) for route in routes if "{proposal_id}" in route[1]]
+        assert len(walk) == len(routes) + 4
+        for ids, method, template in walk:
+            values = _path_values(ids, method, template)
             path = template.format(**values)
             response = await as_bob.request(
                 method, path, json=_body(method, template, owned), params=_params(template)
@@ -299,6 +364,9 @@ async def test_user_b_gets_404_on_every_one_of_user_a_s_ids(
             assert response.status_code == 404, (method, path, response.status_code, response.text)
 
     async with signed_in(app, alice) as as_alice:  # A's rows are all still A's and unchanged
+        # P9.3: B could neither cancel A's import nor give it a new token.
+        mine = await _ok(await as_alice.get(f"/v1/me/apple-health/imports/{owned.import_id}"))
+        assert mine["state"] == "uploading"
         # P9.4: B could neither edit nor revert A's program: versions 1 and 2, as A made them.
         program_url = f"/v1/training/programs/{owned.program_id}"
         versions = await _ok(await as_alice.get(f"{program_url}/versions"))
@@ -331,6 +399,26 @@ async def test_user_b_gets_404_on_every_one_of_user_a_s_ids(
             60.0,
             True,
         )
+        # P9.5: B could neither approve nor reject A's proposal.
+        proposal = await _ok(await as_alice.get(f"/v1/proposals/{owned.proposal_id}"))
+        assert (proposal["status"], proposal["stale"], proposal["note"]) == ("pending", False, None)
+        assert [c["change"] for c in proposal["changes"]] == [
+            sets_change(owned.bench_id, 3, 4)["change"]
+        ]
+        # P9.7: nothing of hers was sent to the model for B, and to her both are explained: the
+        # 404 above is about whose they are.
+        assert model.requests == []
+        for proposal_id, source in (
+            (owned.proposal_id, "llm"),
+            (owned.nutrition_proposal_id, "rules"),
+        ):
+            explained = await _ok(await as_alice.post(f"/v1/proposals/{proposal_id}/explanation"))
+            assert explained["source"] == source
+        # P9.6: nor the one of her protein, which stays as it was.
+        proposal = await _ok(await as_alice.get(f"/v1/proposals/{owned.nutrition_proposal_id}"))
+        assert (proposal["status"], proposal["note"]) == ("pending", None)
+        profile = await _ok(await as_alice.get("/v1/nutrition/profile"))
+        assert (profile["kcal_target"], profile["protein_target_g"]) == (2100, None)
     link = (await links_of(sessionmaker, alice.id))[HEVY_TEMPLATE]
     assert (link["origin"], link["exercise_id"]) == ("builtin", owned.bench_id)
 
@@ -344,7 +432,13 @@ async def test_lists_never_show_another_user_s_rows(
         owned = await _create_everything(as_alice, sessionmaker, alice)
         mine = await _ok(await as_alice.get("/v1/sync/status"))
         assert (mine["hevy"]["workouts"], mine["hevy"]["skipped_sets"]) == (1, {"untracked": 1})
+        # P9.2: her steps are there, so Bob's empty days below are about whose they are.
+        steps = {"kind": "steps", "to": DAY}
+        totals = await _ok(await as_alice.get("/v1/body/daily-totals", params=steps))
+        assert totals["days"] == [{"date": DAY, "value": 8214.0}]
     async with signed_in(app, bob) as as_bob:
+        totals = await _ok(await as_bob.get("/v1/body/daily-totals", params=steps))
+        assert totals["days"] == []
         empty_lists = {
             "/v1/training/programs": "items",
             "/v1/training/workouts": "items",
@@ -354,6 +448,7 @@ async def test_lists_never_show_another_user_s_rows(
             "/v1/checkins": "items",
             "/v1/body/measurements": "items",  # P9.1
             "/v1/goals": "items",  # P9.1
+            "/v1/proposals": "items",  # P9.5
         }
         for path, key in empty_lists.items():
             params = {"from": "2026-10-01", "to": "2026-10-31"} if "checkins" in path else None
@@ -442,6 +537,32 @@ async def test_user_b_cannot_see_or_remove_user_a_s_hevy_connection(
     async with signed_in(app, alice) as as_alice:
         mine = await _ok(await as_alice.get("/v1/me/hevy"))
     assert (mine["username"], mine["status"]) == (f"lifter_{alice.id}", "active")
+
+
+async def test_user_b_cannot_see_replace_or_remove_user_a_s_health_token(
+    app: FastAPI, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    """P9.2: `/v1/me/apple-health` has no path parameter, so the walk above does not reach it."""
+    alice = await create_user(sessionmaker, "alice@example.com")
+    bob = await create_user(sessionmaker, "bob@example.com")
+    authorization = await new_token(app, alice)
+    lines = [f"weight | 64.2 | kg | {DAY}T07:00:00Z | Scale", f"steps | 8214 | count | {DAY}"]
+    await _ok(await send(app, authorization, *lines))
+    hers = await rows_of(sessionmaker, alice)
+    assert hers.token is not None
+    assert hers.token.last_data_at is not None
+    async with signed_in(app, bob) as as_bob:
+        seen = await _ok(await as_bob.get(MINE))
+        assert (seen["token_set"], seen["token_created_at"], seen["last_data_at"]) == (
+            False,
+            None,
+            None,
+        )
+        his = (await _ok(await as_bob.post(TOKEN), 201))["authorization"]
+        assert (await _ok(await send(app, his, *lines)))["inserted"] == 2  # the same, as his own
+        assert (await as_bob.delete(TOKEN)).status_code == 204
+    assert await rows_of(sessionmaker, alice) == hers
+    assert (await _ok(await send(app, authorization, *lines)))["duplicate"] == 2
 
 
 async def test_the_same_client_ids_and_days_are_independent_per_user(

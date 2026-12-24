@@ -83,6 +83,9 @@
     "meta": "{goal} · {days} gün · {weeks} hafta",
     "edit": "Düzenle",
     "editLabel": "{name} programını düzenle",
+    "history": "Geçmiş",
+    "historyLabel": "{name} programının sürüm geçmişi",
+    "proposalWaits": "Haftalık değerlendirmenin bir önerisi bekliyor",
     "activate": "Etkinleştir",
     "activateLabel": "{name} programını etkinleştir",
     "activated": "Program etkinleştirildi. Bugün sekmesinden bir gün başlat.",
@@ -194,6 +197,77 @@
       "entriesCaption": "Vücut ağırlığı kayıtları",
       "date": "Tarih",
       "weightColumn": "Ağırlık"
+    }
+  },
+  "versions": {
+    "title": "Sürüm geçmişi",
+    "back": "Programlar",
+    "loadFailed": "Geçmiş yüklenemedi",
+    "current": "Programın {version}. sürümde. Her değişiklik yeni bir sürümdür; birine geri dönmek de yeni bir sürümdür.",
+    "list": "{name} sürümleri",
+    "version": "{version}. sürüm",
+    "now": "Şimdi",
+    "by": {
+      "created": "Oluşturuldu",
+      "user": "Sen",
+      "engine": "Haftalık değerlendirme",
+      "llm": "İstediğin ve onayladığın bir taslak"
+    },
+    "restored": "{version}. sürüme dönüldü",
+    "why": "Neden:",
+    "rules": {
+      "deload": "zorlaşan antrenmanlardan sonra daha hafif",
+      "deload_end": "hafif dönemden sonra set geri",
+      "stalled_lift": "ilerlemesi duran bir kaldırış",
+      "overperformance": "planın epey üstünde tekrar",
+      "low_adherence": "daha az planlı gün yapıldı",
+      "goal_volume_cut": "kuvvet düştü, set azaldı",
+      "template_switch": "kas gelişimi programında kuvvet hedefi",
+      "volume_rebalance": "bir kasın haftalık setleri",
+      "llm_draft": "istediğin değişiklikler"
+    },
+    "showChanges": "Değişiklikleri göster",
+    "hideChanges": "Değişiklikleri gizle",
+    "loadingChanges": "Değişiklikler yükleniyor",
+    "revert": "Bu sürüme dön",
+    "revertLabel": "{version}. sürüme dön",
+    "revertTitle": "{version}. sürüme dönülsün mü?",
+    "revertBody": "Programın {version}. sürümdeki haline döner, yeni bir sürüm olarak; geçmiş her şeyi saklar.",
+    "reverted": "Programın yeniden {version}. sürüm gibi, {now}. sürüm olarak.",
+    "already": "Programın zaten {version}. sürüm gibi.",
+    "older": "Daha eski sürümler",
+    "errors": {
+      "cannotRevert": "Bu sürüm geri getirilemez: bir egzersizi yok ya da hiç günü yok.",
+      "notFound": "Bu sürüm yok.",
+      "failed": "Bu olmadı. Yeniden dene."
+    }
+  },
+  "changes": {
+    "none": "İçerikte değişiklik yok.",
+    "place": "{name}, {day}. gün: {parts}",
+    "day": "{day}. gün: {what}",
+    "sets": "set {before} → {after}",
+    "reps": "tekrar {before} → {after}",
+    "rest": "dinlenme {before} → {after} sn",
+    "load": "yük {before} → {after}",
+    "loadNew": "yük {after}",
+    "loadNone": "başlangıç yükü yok",
+    "progression": "öteki ilerleme türü",
+    "swap": "{before} → {after}, {plan}",
+    "add": "yeni: {name}, {plan}",
+    "remove": "çıkıyor: {name}",
+    "order": "egzersizlerin sırası değişiyor",
+    "dayAdd": "yeni gün, {name}, egzersiz: {count}",
+    "dayRemove": "gün kalkıyor, {name}",
+    "dayName": "{before} → {after}",
+    "dayTime": "haftanın günü ya da başlama saati değişiyor",
+    "name": "Ad: {before} → {after}",
+    "goal": "Amaç: {before} → {after}",
+    "weeks": "Hafta: {before} → {after}",
+    "aim": {
+      "strength": "kuvvet",
+      "hypertrophy": "kas gelişimi",
+      "general": "genel kondisyon"
     }
   }
 }

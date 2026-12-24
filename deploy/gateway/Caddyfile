@@ -80,6 +80,23 @@
 		reverse_proxy api:8000
 	}
 
+	@health-import {
+		path /v1/health/imports/*
+	}
+	handle @health-import {
+		rate_limit {
+			zone health-import {
+				key {client_ip}
+				events 240
+				window 1m
+			}
+		}
+		request_body {
+			max_size 9MB
+		}
+		reverse_proxy api:8000
+	}
+
 	@api {
 		path /v1/*
 	}

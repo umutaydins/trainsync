@@ -385,6 +385,41 @@
         "title": "AdherenceOut",
         "type": "object"
       },
+      "AdherenceWeek": {
+        "description": "One ISO week of the adherence (ADR 0020), as the review counted it (ADR 0045).",
+        "examples": [
+          {
+            "done": 1,
+            "planned": 4,
+            "week_start": "2026-12-07"
+          }
+        ],
+        "properties": {
+          "done": {
+            "description": "Trained days, at most `planned`: days with a check-in `done` or `partial`, and days without a check-in that have a logged workout",
+            "title": "Done",
+            "type": "integer"
+          },
+          "planned": {
+            "description": "Planned days, without the sick and injured ones",
+            "title": "Planned",
+            "type": "integer"
+          },
+          "week_start": {
+            "description": "Its Monday",
+            "format": "date",
+            "title": "Week Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "week_start",
+          "planned",
+          "done"
+        ],
+        "title": "AdherenceWeek",
+        "type": "object"
+      },
       "AdminUserList": {
         "examples": [
           {
@@ -446,6 +481,111 @@
           "created_at"
         ],
         "title": "AdminUserOut",
+        "type": "object"
+      },
+      "AppleHealthOut": {
+        "description": "Whether you have a health token and when it was last used; never the token itself.",
+        "examples": [
+          {
+            "last_data_at": "2026-12-19T05:28:40Z",
+            "last_request_at": "2026-12-20T05:31:12Z",
+            "token_created_at": "2026-12-17T18:00:00Z",
+            "token_set": true,
+            "url": "https://trainsync.example.ts.net/v1/health/ingest"
+          }
+        ],
+        "properties": {
+          "last_data_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When a request with this token last brought a sample or a total that could be used, new or known; null if none has. One that failed in trainsync (a 5xx answer) does not count. A phone that has been locked for a while cannot read Health, so a run on it changes nothing here.",
+            "title": "Last Data At"
+          },
+          "last_request_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When a request with this token last arrived, whatever came of it; null if none has. One over the hourly limit does not count, nor one that failed in trainsync (a 5xx answer).",
+            "title": "Last Request At"
+          },
+          "token_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When this token was made; null without one. If that was not you, make a new one",
+            "title": "Token Created At"
+          },
+          "token_set": {
+            "description": "Whether you have a token; the token itself is never shown again",
+            "title": "Token Set",
+            "type": "boolean"
+          },
+          "url": {
+            "description": "Where the Shortcut sends the samples: `<PUBLIC_API_BASE_URL>/v1/health/ingest`",
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "token_set",
+          "token_created_at",
+          "last_request_at",
+          "last_data_at"
+        ],
+        "title": "AppleHealthOut",
+        "type": "object"
+      },
+      "ApproveIn": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "changes": [
+              0,
+              2
+            ]
+          }
+        ],
+        "properties": {
+          "changes": {
+            "anyOf": [
+              {
+                "items": {
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "maxItems": 1000,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The `index` of each change to apply, none twice; null or left out: all of them. The changes of a reason with `atomic` go together",
+            "title": "Changes"
+          }
+        },
+        "title": "ApproveIn",
         "type": "object"
       },
       "AthleteSync": {
@@ -833,6 +973,7 @@
             "display_name": "Runner",
             "role": "user",
             "settings": {
+              "auto_apply_minor": false,
               "checkin_enabled": true,
               "checkin_reminder_minutes": 90,
               "checkin_time": "21:00:00",
@@ -1460,6 +1601,81 @@
         "title": "CurrentRecord",
         "type": "object"
       },
+      "DailyTotalOut": {
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "value": {
+            "description": "The day's total, the highest that trainsync could use for that day: the one your phone worked out, or an import's sum of the source that counted most that day",
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "date",
+          "value"
+        ],
+        "title": "DailyTotalOut",
+        "type": "object"
+      },
+      "DailyTotalsOut": {
+        "examples": [
+          {
+            "days": [
+              {
+                "date": "2026-10-16",
+                "value": 9800.0
+              },
+              {
+                "date": "2026-10-17",
+                "value": 12345.0
+              },
+              {
+                "date": "2026-10-18",
+                "value": 8214.0
+              }
+            ],
+            "from": "2026-10-12",
+            "kind": "steps",
+            "to": "2026-10-18"
+          }
+        ],
+        "properties": {
+          "days": {
+            "description": "One per day with a total in `from`..`to`, oldest first",
+            "items": {
+              "$ref": "#/components/schemas/DailyTotalOut"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "from": {
+            "format": "date",
+            "title": "From",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/TotalKind",
+            "description": "`steps`, a count, or `active_kcal`, in kcal"
+          },
+          "to": {
+            "format": "date",
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "from",
+          "to",
+          "days"
+        ],
+        "title": "DailyTotalsOut",
+        "type": "object"
+      },
       "DayAdded": {
         "description": "A place only on the `after` side; its exercises have no entries of their own.",
         "examples": [
@@ -1740,16 +1956,16 @@
             ],
             "activity_baseline": "light",
             "balance_complete": true,
-            "balance_kcal": -707.6,
-            "baseline_kcal": 2468.1,
-            "bmr_kcal": 1795.0,
+            "balance_kcal": -652.6,
+            "baseline_kcal": 2413.1,
+            "bmr_kcal": 1755.0,
             "carbs_g": 270.0,
             "date": "2026-10-14",
             "entry_count": 9,
             "exercise_complete": true,
             "exercise_kcal": 650.0,
             "exercise_unknown_count": 0,
-            "expenditure_kcal": 3118.1,
+            "expenditure_kcal": 3063.1,
             "fat_g": 80.4,
             "free_sugars_g": 18.0,
             "intake_kcal": 2410.5,
@@ -2010,6 +2226,290 @@
         "title": "DeleteAccountIn",
         "type": "object"
       },
+      "DeloadEndReason": {
+        "description": "A deload was trained and its sets are still off: they come back.",
+        "examples": [
+          {
+            "atomic": false,
+            "exercise_id": 1,
+            "proposal_id": 9,
+            "rule": "deload_end"
+          }
+        ],
+        "properties": {
+          "atomic": {
+            "description": "Its changes can only be approved together: true for `low_adherence` and `llm_draft`",
+            "title": "Atomic",
+            "type": "boolean"
+          },
+          "exercise_id": {
+            "description": "The planned exercise it judged",
+            "title": "Exercise Id",
+            "type": "integer"
+          },
+          "proposal_id": {
+            "description": "The proposal that held the deload",
+            "title": "Proposal Id",
+            "type": "integer"
+          },
+          "rule": {
+            "const": "deload_end",
+            "title": "Rule",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule",
+          "atomic",
+          "exercise_id",
+          "proposal_id"
+        ],
+        "title": "DeloadEndReason",
+        "type": "object"
+      },
+      "DeloadReason": {
+        "description": "Two sessions that got harder (the e1RM fell at a high RPE), or that both had a working set\nbelow the planned minimum of reps.",
+        "examples": [
+          {
+            "atomic": false,
+            "average_rpe": 9.5,
+            "e1rm_kg": [
+              116.67,
+              113.33
+            ],
+            "exercise_id": 1,
+            "from_kg": 100.0,
+            "rep_min": 3,
+            "reps": [
+              [
+                5,
+                5,
+                5
+              ],
+              [
+                4,
+                4,
+                4
+              ]
+            ],
+            "rule": "deload",
+            "to_kg": 90.0,
+            "trigger": "rpe"
+          }
+        ],
+        "properties": {
+          "atomic": {
+            "description": "Its changes can only be approved together: true for `low_adherence` and `llm_draft`",
+            "title": "Atomic",
+            "type": "boolean"
+          },
+          "average_rpe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Over the two sessions' sets that carry one; null when none does",
+            "title": "Average Rpe"
+          },
+          "e1rm_kg": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The best e1RM of the two sessions, the earlier one first; null when one of them has none",
+            "title": "E1Rm Kg"
+          },
+          "exercise_id": {
+            "description": "The planned exercise it judged",
+            "title": "Exercise Id",
+            "type": "integer"
+          },
+          "from_kg": {
+            "description": "The weight of the later session",
+            "title": "From Kg",
+            "type": "number"
+          },
+          "rep_min": {
+            "description": "The planned minimum of reps",
+            "title": "Rep Min",
+            "type": "integer"
+          },
+          "reps": {
+            "description": "The reps of the working sets of the two sessions, the earlier one first",
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "title": "Reps",
+            "type": "array"
+          },
+          "rule": {
+            "const": "deload",
+            "title": "Rule",
+            "type": "string"
+          },
+          "to_kg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The lighter weight proposed; null when none above 0 is left",
+            "title": "To Kg"
+          },
+          "trigger": {
+            "description": "`rpe`: the e1RM fell while the average RPE was 9 or more; `missed_rep_min`: both sessions had a working set below the planned minimum of reps",
+            "enum": [
+              "rpe",
+              "missed_rep_min"
+            ],
+            "title": "Trigger",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule",
+          "atomic",
+          "exercise_id",
+          "trigger",
+          "rep_min",
+          "reps",
+          "from_kg"
+        ],
+        "title": "DeloadReason",
+        "type": "object"
+      },
+      "DraftIn": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "request": "Thursday has to be shorter, and I would like more for my back."
+          }
+        ],
+        "properties": {
+          "request": {
+            "description": "What you want changed, in your own words. This text is sent to Anthropic, an AI provider",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Request",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request"
+        ],
+        "title": "DraftIn",
+        "type": "object"
+      },
+      "DraftOut": {
+        "examples": [
+          {
+            "left_out": [
+              {
+                "code": "weekly_sets_below",
+                "day_index": 2,
+                "exercise_name": "Bench Press",
+                "position": 0,
+                "type": "sets"
+              }
+            ],
+            "proposal": {
+              "base_version": 4,
+              "changes": [
+                {
+                  "applied": false,
+                  "change": {
+                    "after": 4,
+                    "before": 3,
+                    "day_index": 1,
+                    "exercise_id": 32,
+                    "position": 1,
+                    "type": "sets_changed"
+                  },
+                  "index": 0,
+                  "minor": false,
+                  "reason": 0
+                }
+              ],
+              "created_at": "2026-12-16T18:20:11Z",
+              "exercises": [
+                {
+                  "equipment": "barbell",
+                  "id": 32,
+                  "is_custom": false,
+                  "movement_pattern": "horizontal_pull",
+                  "name": "Barbell Row",
+                  "primary_muscle": "back",
+                  "secondary_muscles": [
+                    "biceps",
+                    "forearms"
+                  ],
+                  "slug": "barbell-row"
+                }
+              ],
+              "id": 14,
+              "kind": "program",
+              "program_id": 3,
+              "reasons": [
+                {
+                  "atomic": true,
+                  "exercise_id": 32,
+                  "muscle": "back",
+                  "rule": "llm_draft",
+                  "weekly_sets_after": 13,
+                  "weekly_sets_before": 12
+                }
+              ],
+              "review_date": "2026-12-16",
+              "source": "llm",
+              "stale": false,
+              "status": "pending"
+            }
+          }
+        ],
+        "properties": {
+          "left_out": {
+            "description": "The changes the model asked for that the rules took out, in its order. Only this answer names them",
+            "items": {
+              "$ref": "#/components/schemas/LeftOutChange"
+            },
+            "title": "Left Out",
+            "type": "array"
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProposalOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new pending proposal with every change that stood; null when none did, and then nothing was stored"
+          }
+        },
+        "required": [
+          "left_out"
+        ],
+        "title": "DraftOut",
+        "type": "object"
+      },
       "EffortOut": {
         "properties": {
           "activity_id": {
@@ -2129,6 +2629,130 @@
           "average_heartrate"
         ],
         "title": "EnduranceTotalsOut",
+        "type": "object"
+      },
+      "EnergyTargetReason": {
+        "description": "The calorie target toward the active weight goal, within the limits of ADR 0046.",
+        "examples": [
+          {
+            "aimed_kcal": 2082.2,
+            "atomic": false,
+            "bmr_kcal": 1755.0,
+            "goal_id": 7,
+            "goal_kg": 75.0,
+            "limits": [
+              "step"
+            ],
+            "mean_intake_kcal": 2290.0,
+            "planned_kg_per_week": -0.25,
+            "rule": "energy_target",
+            "tdee_kcal": 2522.2,
+            "trend_kg": 80.0,
+            "weight_kg": 80.0
+          }
+        ],
+        "properties": {
+          "aimed_kcal": {
+            "description": "What the goal asks for: the pace its date needs, a loss at most 0.75 % of the trend weight a week and a gain at most 115 % of `tdee_kcal` (`limits` names `weekly_loss` or `surplus` when the goal asked for more); without a date, or once it has passed, 0.5 % a week for a loss and 0.25 % for a gain, which is 150 kcal a day at least; `tdee_kcal` once the goal is reached",
+            "title": "Aimed Kcal",
+            "type": "number"
+          },
+          "atomic": {
+            "description": "Its changes can only be approved together: true for `low_adherence` and `llm_draft`",
+            "title": "Atomic",
+            "type": "boolean"
+          },
+          "bmr_kcal": {
+            "description": "The estimated BMR (Mifflin-St Jeor), in kcal a day",
+            "title": "Bmr Kcal",
+            "type": "number"
+          },
+          "goal_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The date to reach it; null when the goal has none",
+            "title": "Goal Date"
+          },
+          "goal_id": {
+            "description": "The active `weight` goal",
+            "title": "Goal Id",
+            "type": "integer"
+          },
+          "goal_kg": {
+            "description": "The goal's target",
+            "title": "Goal Kg",
+            "type": "number"
+          },
+          "limits": {
+            "description": "Each limit that moved the number between the goal's pace and the proposed target (ADR 0046); empty when none did. At least: `bmr` (`bmr_kcal`), `least_intake` (1200 kcal for female, 1500 for male), `deficit` (75 % of `tdee_kcal`), `weekly_loss` (a loss of 0.75 % of the trend weight a week), `no_deficit` (`tdee_kcal`, while the trend weight or the goal lies under the line of ADR 0046). At most: `surplus` (115 % of `tdee_kcal`), `step` (150 kcal from the present target, or from `mean_intake_kcal` without one)",
+            "items": {
+              "enum": [
+                "bmr",
+                "least_intake",
+                "deficit",
+                "weekly_loss",
+                "no_deficit",
+                "surplus",
+                "step"
+              ],
+              "type": "string"
+            },
+            "title": "Limits",
+            "type": "array"
+          },
+          "mean_intake_kcal": {
+            "description": "The mean intake of the logged days in that estimate's latest window",
+            "title": "Mean Intake Kcal",
+            "type": "number"
+          },
+          "planned_kg_per_week": {
+            "description": "What the proposed target means for the weight: its distance from `tdee_kcal` divided by 1100; negative for a loss",
+            "title": "Planned Kg Per Week",
+            "type": "number"
+          },
+          "rule": {
+            "const": "energy_target",
+            "title": "Rule",
+            "type": "string"
+          },
+          "tdee_kcal": {
+            "description": "The estimated daily expenditure, as `GET /v1/nutrition/tdee` gives it for the day before the review",
+            "title": "Tdee Kcal",
+            "type": "number"
+          },
+          "trend_kg": {
+            "description": "The trend weight on the day before the review, as `GET /v1/nutrition/tdee` gives it for that day",
+            "title": "Trend Kg",
+            "type": "number"
+          },
+          "weight_kg": {
+            "description": "The weight `bmr_kcal` is computed with: the higher of the trend weight and the latest weight",
+            "title": "Weight Kg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "rule",
+          "atomic",
+          "goal_id",
+          "goal_kg",
+          "trend_kg",
+          "weight_kg",
+          "bmr_kcal",
+          "tdee_kcal",
+          "mean_intake_kcal",
+          "aimed_kcal",
+          "planned_kg_per_week",
+          "limits"
+        ],
+        "title": "EnergyTargetReason",
         "type": "object"
       },
       "Equipment": {
@@ -2677,6 +3301,46 @@
           "after"
         ],
         "title": "ExercisesReordered",
+        "type": "object"
+      },
+      "ExplanationOut": {
+        "examples": [
+          {
+            "lang": "en",
+            "source": "llm",
+            "text": "Bench Press stayed at 80 kg for 3 sessions without more reps. The proposal goes to 4 sets of 8 at 72.5 kg, so that the next sessions can add reps again."
+          }
+        ],
+        "properties": {
+          "lang": {
+            "description": "The language of `text`: the `lang` of `/v1/me/settings`",
+            "enum": [
+              "en",
+              "tr"
+            ],
+            "title": "Lang",
+            "type": "string"
+          },
+          "source": {
+            "description": "Who wrote `text`: `llm`, the language model; `rules`, a fixed text with the numbers of the proposal's reasons, as for every proposal of `kind` `nutrition`",
+            "enum": [
+              "llm",
+              "rules"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "lang",
+          "source"
+        ],
+        "title": "ExplanationOut",
         "type": "object"
       },
       "FoodGroup": {
@@ -3682,7 +4346,7 @@
                 "type": "null"
               }
             ],
-            "description": "When the line reaches the target; null with `insufficient_data` or without a line (fewer than 2 points), when the line is flat or points away from the target, and once achieved",
+            "description": "When the line reaches the target; null with `insufficient_data` or without a line (fewer than 2 points), when the line is flat or points away from the target, when it is so nearly flat that it would reach the target only after 9999-12-31, the last day a date can name, and once achieved",
             "title": "Projected Date"
           },
           "projected_value": {
@@ -3774,6 +4438,61 @@
         "title": "GoalStatus",
         "type": "string"
       },
+      "GoalVolumeCutReason": {
+        "description": "Strength fell fast while the user's goal is a lower weight.",
+        "examples": [
+          {
+            "atomic": false,
+            "goal_id": 7,
+            "rule": "goal_volume_cut",
+            "strength_change_pct": -5.9,
+            "target_kg": 75.0,
+            "trend_kg": 80.0
+          }
+        ],
+        "properties": {
+          "atomic": {
+            "description": "Its changes can only be approved together: true for `low_adherence` and `llm_draft`",
+            "title": "Atomic",
+            "type": "boolean"
+          },
+          "goal_id": {
+            "description": "The active `weight` goal",
+            "title": "Goal Id",
+            "type": "integer"
+          },
+          "rule": {
+            "const": "goal_volume_cut",
+            "title": "Rule",
+            "type": "string"
+          },
+          "strength_change_pct": {
+            "description": "The median change of the compound lifts' best e1RM from the first two of the last four weeks to the other two, in percent",
+            "title": "Strength Change Pct",
+            "type": "number"
+          },
+          "target_kg": {
+            "description": "The goal's target",
+            "title": "Target Kg",
+            "type": "number"
+          },
+          "trend_kg": {
+            "description": "The trend weight on the day of the review",
+            "title": "Trend Kg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "rule",
+          "atomic",
+          "goal_id",
+          "trend_kg",
+          "target_kg",
+          "strength_change_pct"
+        ],
+        "title": "GoalVolumeCutReason",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "examples": [
           {
@@ -3800,6 +4519,33 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HealthTokenOut": {
+        "description": "What to put into the Shortcut. Shown once: only the token's SHA-256 is stored.",
+        "examples": [
+          {
+            "authorization": "Bearer EXAMPLE-not-a-real-health-token-00000000000",
+            "url": "https://trainsync.example.ts.net/v1/health/ingest"
+          }
+        ],
+        "properties": {
+          "authorization": {
+            "description": "The value of the Authorization header: `Bearer ` and the token (43 characters). Shown once; make a new one if it is lost",
+            "title": "Authorization",
+            "type": "string"
+          },
+          "url": {
+            "description": "Where the Shortcut sends the samples: `<PUBLIC_API_BASE_URL>/v1/health/ingest`",
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "authorization"
+        ],
+        "title": "HealthTokenOut",
         "type": "object"
       },
       "HeatmapDayOut": {
@@ -4631,6 +5377,677 @@
         "title": "HevyWebhookSecretOut",
         "type": "object"
       },
+      "ImportCounts": {
+        "description": "What a read stored and left out; never a name, a value or a date from the file. Each field\nhas a default: a field added later breaks no reader.",
+        "properties": {
+          "left_out": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Records that were not stored, by why",
+            "propertyNames": {
+              "$ref": "#/components/schemas/LeftOutCode"
+            },
+            "title": "Left Out",
+            "type": "object"
+          },
+          "repeats": {
+            "default": 0,
+            "description": "Records of steps and active energy that repeated another one exactly, apart from the device, and were counted once",
+            "title": "Repeats",
+            "type": "integer"
+          },
+          "samples": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SampleCounts"
+            },
+            "description": "Per kind of sample: weight, body fat, lean body mass, height and resting heart rate",
+            "propertyNames": {
+              "$ref": "#/components/schemas/MeasurementKind"
+            },
+            "title": "Samples",
+            "type": "object"
+          },
+          "totals": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TotalCounts"
+            },
+            "description": "Per kind of a day's total: steps and active energy",
+            "propertyNames": {
+              "$ref": "#/components/schemas/TotalKind"
+            },
+            "title": "Totals",
+            "type": "object"
+          }
+        },
+        "title": "ImportCounts",
+        "type": "object"
+      },
+      "ImportFault": {
+        "description": "Why an import failed: the file, or the system (the last two). The texts are in\n`import_schemas.py`.",
+        "enum": [
+          "not_a_zip",
+          "encrypted",
+          "too_many_members",
+          "no_health_file",
+          "several_health_files",
+          "xml_too_large",
+          "ratio",
+          "damaged_zip",
+          "damaged_ios16",
+          "damaged",
+          "no_health_data",
+          "token_too_long",
+          "too_deep",
+          "stopped_too_often",
+          "worker_stopped"
+        ],
+        "title": "ImportFault",
+        "type": "string"
+      },
+      "ImportListOut": {
+        "examples": [
+          {
+            "imports": [
+              {
+                "attempts": 1,
+                "counts": {
+                  "left_out": {
+                    "date_range": 1,
+                    "unit": 2
+                  },
+                  "repeats": 41230,
+                  "samples": {
+                    "body_fat_pct": {
+                      "inserted": 1452,
+                      "known": 12
+                    },
+                    "height_cm": {
+                      "inserted": 3,
+                      "known": 1
+                    },
+                    "lean_mass_kg": {
+                      "inserted": 1452,
+                      "known": 0
+                    },
+                    "resting_hr": {
+                      "inserted": 2810,
+                      "known": 0
+                    },
+                    "weight": {
+                      "inserted": 1460,
+                      "known": 12
+                    }
+                  },
+                  "totals": {
+                    "active_kcal": {
+                      "days": 3020,
+                      "inserted": 2990,
+                      "updated": 4
+                    },
+                    "steps": {
+                      "days": 3650,
+                      "inserted": 3610,
+                      "updated": 6
+                    }
+                  }
+                },
+                "created_at": "2026-12-20T09:00:00Z",
+                "expires_at": "2026-12-21T09:00:00Z",
+                "finished_at": "2026-12-20T09:07:19Z",
+                "id": 12,
+                "read": 104857600,
+                "received": 104857600,
+                "size": 104857600,
+                "started_at": "2026-12-20T09:06:42Z",
+                "state": "done",
+                "uploaded_at": "2026-12-20T09:06:41Z"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "imports": {
+            "description": "Newest first",
+            "items": {
+              "$ref": "#/components/schemas/ImportOut"
+            },
+            "title": "Imports",
+            "type": "array"
+          }
+        },
+        "required": [
+          "imports"
+        ],
+        "title": "ImportListOut",
+        "type": "object"
+      },
+      "ImportOpenIn": {
+        "description": "The file that is to come.",
+        "examples": [
+          {
+            "size": 104857600
+          }
+        ],
+        "properties": {
+          "size": {
+            "description": "The bytes of the file, as the browser's `File.size` gives them",
+            "exclusiveMinimum": 0.0,
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "size"
+        ],
+        "title": "ImportOpenIn",
+        "type": "object"
+      },
+      "ImportOpenedOut": {
+        "description": "Where to send the file, and the credential to send it with. Shown once: only the token's\nSHA-256 is stored.",
+        "examples": [
+          {
+            "authorization": "Bearer EXAMPLE-not-a-real-import-token-00000000000",
+            "expires_at": "2026-12-21T09:00:00Z",
+            "id": 12,
+            "piece_bytes": 8388608,
+            "received": 0,
+            "size": 104857600,
+            "state": "uploading",
+            "upload_url": "https://trainsync.example.ts.net/v1/health/imports/12"
+          }
+        ],
+        "properties": {
+          "authorization": {
+            "description": "The value of the Authorization header for those two routes: `Bearer ` and the token (43 characters). Shown once; `POST /v1/me/apple-health/imports/<id>/token` makes a new one",
+            "title": "Authorization",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "When the upload and its token end: 24 hours after the open",
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "piece_bytes": {
+            "description": "The bytes of one piece at most",
+            "title": "Piece Bytes",
+            "type": "integer"
+          },
+          "received": {
+            "description": "The bytes the server has: 0",
+            "title": "Received",
+            "type": "integer"
+          },
+          "size": {
+            "description": "The bytes of the file, as opened",
+            "title": "Size",
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ImportState",
+            "description": "`uploading`"
+          },
+          "upload_url": {
+            "description": "`<PUBLIC_API_BASE_URL>/v1/health/imports/<id>`: `GET` it for how much has arrived, and send each piece to `PUT <upload_url>/pieces/<offset>`",
+            "title": "Upload Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "size",
+          "received",
+          "piece_bytes",
+          "upload_url",
+          "authorization",
+          "expires_at"
+        ],
+        "title": "ImportOpenedOut",
+        "type": "object"
+      },
+      "ImportOut": {
+        "description": "One import: where it stands, and what it stored.",
+        "examples": [
+          {
+            "attempts": 1,
+            "counts": {
+              "left_out": {
+                "date_range": 1,
+                "unit": 2
+              },
+              "repeats": 41230,
+              "samples": {
+                "body_fat_pct": {
+                  "inserted": 1452,
+                  "known": 12
+                },
+                "height_cm": {
+                  "inserted": 3,
+                  "known": 1
+                },
+                "lean_mass_kg": {
+                  "inserted": 1452,
+                  "known": 0
+                },
+                "resting_hr": {
+                  "inserted": 2810,
+                  "known": 0
+                },
+                "weight": {
+                  "inserted": 1460,
+                  "known": 12
+                }
+              },
+              "totals": {
+                "active_kcal": {
+                  "days": 3020,
+                  "inserted": 2990,
+                  "updated": 4
+                },
+                "steps": {
+                  "days": 3650,
+                  "inserted": 3610,
+                  "updated": 6
+                }
+              }
+            },
+            "created_at": "2026-12-20T09:00:00Z",
+            "expires_at": "2026-12-21T09:00:00Z",
+            "finished_at": "2026-12-20T09:07:19Z",
+            "id": 12,
+            "read": 104857600,
+            "received": 104857600,
+            "size": 104857600,
+            "started_at": "2026-12-20T09:06:42Z",
+            "state": "done",
+            "uploaded_at": "2026-12-20T09:06:41Z"
+          },
+          {
+            "attempts": 1,
+            "counts": {
+              "left_out": {},
+              "repeats": 0,
+              "samples": {
+                "weight": {
+                  "inserted": 410,
+                  "known": 0
+                }
+              },
+              "totals": {}
+            },
+            "created_at": "2026-12-20T09:00:00Z",
+            "error": "damaged_ios16",
+            "error_text": "This export cannot be read to its end: iOS 16.0 and 16.1 write a damaged file. Update iOS and export again. The samples read before the fault are stored; the totals of days are not.",
+            "expires_at": "2026-12-21T09:00:00Z",
+            "finished_at": "2026-12-20T09:07:19Z",
+            "id": 11,
+            "read": 31457280,
+            "received": 104857600,
+            "size": 104857600,
+            "started_at": "2026-12-20T09:06:42Z",
+            "state": "failed",
+            "uploaded_at": "2026-12-20T09:06:41Z"
+          }
+        ],
+        "properties": {
+          "attempts": {
+            "description": "How often the server took up the read: again when one stopped before its end, at most three times; the next time fails the import (`stopped_too_often`)",
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/ImportCounts"
+          },
+          "created_at": {
+            "description": "When the import was opened",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportFault"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it failed; null unless `state` is `failed`"
+          },
+          "error_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What `error` means, in English",
+            "title": "Error Text"
+          },
+          "expires_at": {
+            "description": "The end of the upload: 24 hours after the open, unless its last piece came before",
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the import ended",
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "read": {
+            "description": "The bytes of the file the read has gone through",
+            "title": "Read",
+            "type": "integer"
+          },
+          "received": {
+            "description": "The bytes the server has received, from the start",
+            "title": "Received",
+            "type": "integer"
+          },
+          "size": {
+            "description": "The bytes of the file, as opened",
+            "title": "Size",
+            "type": "integer"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the last read started",
+            "title": "Started At"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ImportState"
+          },
+          "uploaded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the last piece came",
+            "title": "Uploaded At"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "size",
+          "received",
+          "read",
+          "attempts",
+          "created_at",
+          "expires_at"
+        ],
+        "title": "ImportOut",
+        "type": "object"
+      },
+      "ImportRefusalOut": {
+        "description": "Why a route of an import refused: a fixed code, its text in English, and what the code\nneeds beside it.",
+        "examples": [
+          {
+            "code": "wrong_offset",
+            "detail": "This piece does not start where the upload stands. Send the piece that starts at byte 25165824.",
+            "received": 25165824
+          }
+        ],
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/RefusalCode"
+          },
+          "detail": {
+            "description": "What is wrong and what to do, in English",
+            "title": "Detail",
+            "type": "string"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`import_open`: the import that has not ended",
+            "title": "Id"
+          },
+          "received": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`wrong_offset`: the byte the next piece starts at",
+            "title": "Received"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`import_ended`: how it ended"
+          }
+        },
+        "required": [
+          "code",
+          "detail"
+        ],
+        "title": "ImportRefusalOut",
+        "type": "object"
+      },
+      "ImportState": {
+        "description": "Where an import stands (P9.3). The first three have not ended: the import's file and token\nexist while it is in one of them.",
+        "enum": [
+          "uploading",
+          "queued",
+          "reading",
+          "done",
+          "failed",
+          "cancelled",
+          "expired"
+        ],
+        "title": "ImportState",
+        "type": "string"
+      },
+      "ImportTokenOut": {
+        "description": "A new token for the same upload. Shown once; the token before it no longer works.",
+        "examples": [
+          {
+            "authorization": "Bearer EXAMPLE-not-a-real-import-token-00000000000",
+            "expires_at": "2026-12-21T09:00:00Z",
+            "received": 25165824
+          }
+        ],
+        "properties": {
+          "authorization": {
+            "description": "The value of the Authorization header: `Bearer ` and the token",
+            "title": "Authorization",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "When the upload and its token end: as before, it does not move",
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "received": {
+            "description": "The bytes the server has: send the piece from there",
+            "title": "Received",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "authorization",
+          "expires_at",
+          "received"
+        ],
+        "title": "ImportTokenOut",
+        "type": "object"
+      },
+      "IngestOut": {
+        "description": "What came of each line. The five counts add up to the lines that are not blank.",
+        "examples": [
+          {
+            "by_kind": {
+              "active_kcal": 3,
+              "body_fat_pct": 6,
+              "steps": 3,
+              "weight": 6
+            },
+            "duplicate": 11,
+            "ignored": 2,
+            "inserted": 5,
+            "problems": [
+              {
+                "code": "unknown_kind",
+                "line": 4,
+                "lines": 2,
+                "text": "This kind is not known here. Write it in English, as one of these: weight, body fat percentage, lean body mass, height, resting heart rate, steps, active energy. No other kind is taken."
+              },
+              {
+                "code": "start_date",
+                "line": 9,
+                "lines": 1,
+                "text": "The start date needs a time and an offset, such as 2026-10-18T07:42:10+03:00. Set the date format of Start Date to ISO 8601 and include the time."
+              }
+            ],
+            "refused": 1,
+            "updated": 2
+          }
+        ],
+        "properties": {
+          "by_kind": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How many lines of each kind could be used. A block of your Shortcut that sent nothing is missing here",
+            "title": "By Kind",
+            "type": "object"
+          },
+          "duplicate": {
+            "description": "Lines that brought nothing new: a sample trainsync has, or a day's total that is not above the stored one",
+            "title": "Duplicate",
+            "type": "integer"
+          },
+          "ignored": {
+            "description": "Lines left out: a kind that is not taken here, or a day's total of 0",
+            "title": "Ignored",
+            "type": "integer"
+          },
+          "inserted": {
+            "description": "Samples, and totals of a day, that trainsync did not have",
+            "title": "Inserted",
+            "type": "integer"
+          },
+          "problems": {
+            "description": "What was wrong, one entry for each kind of problem, the first one first. Of a line with several faults only the first is named",
+            "items": {
+              "$ref": "#/components/schemas/IngestProblem"
+            },
+            "title": "Problems",
+            "type": "array"
+          },
+          "refused": {
+            "description": "Lines that could not be used for a reason other than those of `ignored`; `problems` says why",
+            "title": "Refused",
+            "type": "integer"
+          },
+          "updated": {
+            "description": "Totals of a day that have grown",
+            "title": "Updated",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "inserted",
+          "updated",
+          "duplicate",
+          "ignored",
+          "refused",
+          "by_kind",
+          "problems"
+        ],
+        "title": "IngestOut",
+        "type": "object"
+      },
+      "IngestProblem": {
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ProblemCode",
+            "description": "A fixed word for the problem"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The first line with this problem, counted from 1 without the blank ones; null if it is not about a line",
+            "title": "Line"
+          },
+          "lines": {
+            "description": "How many lines were left out for it",
+            "title": "Lines",
+            "type": "integer"
+          },
+          "text": {
+            "description": "What is wrong and what to change, in English",
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "line",
+          "lines",
+          "text"
+        ],
+        "title": "IngestProblem",
+        "type": "object"
+      },
       "InviteCreated": {
         "examples": [
           {
@@ -4861,6 +6278,46 @@
         "title": "KcalSource",
         "type": "string"
       },
+      "KcalTargetChanged": {
+        "description": "The calorie target of the nutrition profile.",
+        "examples": [
+          {
+            "after": 2250,
+            "before": 2400,
+            "type": "kcal_target_changed"
+          }
+        ],
+        "properties": {
+          "after": {
+            "description": "The target it proposes, in kcal a day",
+            "title": "After",
+            "type": "integer"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The target it replaces, in kcal a day; null: none was set",
+            "title": "Before"
+          },
+          "type": {
+            "const": "kcal_target_changed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "after"
+        ],
+        "title": "KcalTargetChanged",
+        "type": "object"
+      },
       "LastPerformance": {
         "description": "Working sets of the most recent other workout that logged the exercise.",
         "properties": {
@@ -4913,6 +6370,117 @@
         ],
         "title": "LeanMassOut",
         "type": "object"
+      },
+      "LeftOutChange": {
+        "description": "A change the model asked for that is not in the proposal. It holds no words of the model.",
+        "examples": [
+          {
+            "code": "weekly_sets_below",
+            "day_index": 2,
+            "exercise_name": "Bench Press",
+            "position": 0,
+            "type": "sets"
+          }
+        ],
+        "properties": {
+          "code": {
+            "description": "Why (ADR 0047). `unreadable`: none of the four kinds; `unknown_place`: the program has no such day or place; `planned_twice`: the day plans the exercise twice; `changed_already`: the draft changes the same there already, or a swap would stand beside another change; `draft_full`: the draft changes 8 places already; `no_change`: the program has that value; `sets_out_of_range`: not 1 to 5 sets; `weekly_sets_above`: the muscle would have more than 24 planned sets a week; `weekly_sets_below`: a cut would leave it under 6; `weekly_rise`: more than 2 sets a week above what was planned for the muscle seven days ago; `held_back`: more sets while the rules of the weekly review hold them back; `reps_out_of_range`: the range starts under 3 reps, ends above the highest for the goal and the exercise, is the wrong way round, or its ends are less than 3 or more than 5 reps apart; `no_recent_session`: a higher range at a place that has a start weight, without a session there in the last 28 days to take the new weight from; `rest_out_of_range`: not 60 to 180 seconds in steps of 15; `exercise_not_offered`: not a built-in exercise for the same muscle and in the same role, with equipment the program uses or none, that no day plans; also for a swap of an exercise of your own",
+            "enum": [
+              "unreadable",
+              "unknown_place",
+              "planned_twice",
+              "changed_already",
+              "draft_full",
+              "no_change",
+              "sets_out_of_range",
+              "weekly_sets_above",
+              "weekly_sets_below",
+              "weekly_rise",
+              "held_back",
+              "reps_out_of_range",
+              "no_recent_session",
+              "rest_out_of_range",
+              "exercise_not_offered"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "day_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The day's place in the program, from 0; null for `unreadable` and `unknown_place`",
+            "title": "Day Index"
+          },
+          "exercise_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The exercise planned there; null where `day_index` is",
+            "title": "Exercise Name"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The exercise's place in the day, from 0; null where `day_index` is",
+            "title": "Position"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sets",
+                  "reps",
+                  "rest",
+                  "swap"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What it changes: the `sets`, the `reps` (the range), the `rest`, or the exercise (`swap`); null for `unreadable`",
+            "title": "Type"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "LeftOutChange",
+        "type": "object"
+      },
+      "LeftOutCode": {
+        "description": "Why a record of the file was not stored. A record of a type that is not read counts\nnowhere, and neither does a copy inside a correlation.",
+        "enum": [
+          "no_value",
+          "value_form",
+          "unit",
+          "value_range",
+          "date_form",
+          "date_range",
+          "total_range",
+          "too_many_sources",
+          "too_many_samples"
+        ],
+        "title": "LeftOutCode",
+        "type": "string"
       },
       "LinkCode": {
         "examples": [
@@ -5025,6 +6593,72 @@
           "linked"
         ],
         "title": "LinkStatus",
+        "type": "object"
+      },
+      "LlmDraftReason": {
+        "description": "A place of the program that a draft you asked for changes (`source` `llm`, ADR 0047). It\nholds no words of the model.",
+        "examples": [
+          {
+            "atomic": true,
+            "exercise_id": 32,
+            "muscle": "back",
+            "rule": "llm_draft",
+            "weekly_sets_after": 13,
+            "weekly_sets_before": 12
+          }
+        ],
+        "properties": {
+          "atomic": {
+            "description": "Its changes can only be approved together: true for `low_adherence` and `llm_draft`",
+            "title": "Atomic",
+            "type": "boolean"
+          },
+          "exercise_id": {
+            "description": "The exercise planned there, also when the draft puts another one in its place",
+            "title": "Exercise Id",
+            "type": "integer"
+          },
+          "from_kg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The weight last lifted there, when the draft brings a new start weight for a higher rep range; null otherwise",
+            "title": "From Kg"
+          },
+          "muscle": {
+            "$ref": "#/components/schemas/Muscle",
+            "description": "Its primary muscle"
+          },
+          "rule": {
+            "const": "llm_draft",
+            "title": "Rule",
+            "type": "string"
+          },
+          "weekly_sets_after": {
+            "description": "The same with every change of the draft",
+            "title": "Weekly Sets After",
+            "type": "integer"
+          },
+          "weekly_sets_before": {
+            "description": "The planned sets per week with it as primary muscle when the draft was made",
+            "title": "Weekly Sets Before",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rule",
+          "atomic",
+          "exercise_id",
+          "muscle",
+          "weekly_sets_before",
+          "weekly_sets_after"
+        ],
+        "title": "LlmDraftReason",
         "type": "object"
       },
       "LogIn": {
@@ -5261,6 +6895,72 @@
           "password"
         ],
         "title": "LoginIn",
+        "type": "object"
+      },
+      "LowAdherenceReason": {
+        "description": "Fewer than 60 % of the planned days trained in each of the last two weeks.",
+        "examples": [
+          {
+            "action": "fewer_days",
+            "atomic": true,
+            "days_per_week": 4,
+            "rule": "low_adherence",
+            "weeks": [
+              {
+                "done": 2,
+                "planned": 4,
+                "week_start": "2026-11-30"
+              },
+              {
+                "done": 1,
+                "planned": 4,
+                "week_start": "2026-12-07"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "action": {
+            "description": "`fewer_days`: the program made again with one day less; `shorter_sessions`: the same days with less to do in them",
+            "enum": [
+              "fewer_days",
+              "shorter_sessions"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "atomic": {
+            "description": "Its changes can only be approved together: true for `low_adherence` and `llm_draft`",
+            "title": "Atomic",
+            "type": "boolean"
+          },
+          "days_per_week": {
+            "description": "The program's days per week at the review",
+            "title": "Days Per Week",
+            "type": "integer"
+          },
+          "rule": {
+            "const": "low_adherence",
+            "title": "Rule",
+            "type": "string"
+          },
+          "weeks": {
+            "description": "The two weeks, the earlier one first",
+            "items": {
+              "$ref": "#/components/schemas/AdherenceWeek"
+            },
+            "title": "Weeks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "rule",
+          "atomic",
+          "weeks",
+          "action",
+          "days_per_week"
+        ],
+        "title": "LowAdherenceReason",
         "type": "object"
       },
       "MeOut": {
@@ -5702,6 +7402,7 @@
                 "start_weight_kg": 60.0,
                 "suggestion": {
                   "action": "hold",
+                  "from_proposal": false,
                   "previous_weight_kg": 77.5,
                   "weight_kg": 77.5
                 }
@@ -5847,6 +7548,85 @@
         "title": "NutritionOut",
         "type": "object"
       },
+      "OverperformanceReason": {
+        "description": "Two sessions in which every working set went at least two reps past the planned maximum.",
+        "examples": [
+          {
+            "atomic": false,
+            "exercise_id": 32,
+            "from_kg": 100.0,
+            "rep_max": 10,
+            "reps": [
+              [
+                12,
+                12,
+                12
+              ],
+              [
+                13,
+                12,
+                12
+              ]
+            ],
+            "rule": "overperformance",
+            "to_kg": 105.0
+          }
+        ],
+        "properties": {
+          "atomic": {
+            "description": "Its changes can only be approved together: true for `low_adherence` and `llm_draft`",
+            "title": "Atomic",
+            "type": "boolean"
+          },
+          "exercise_id": {
+            "description": "The planned exercise it judged",
+            "title": "Exercise Id",
+            "type": "integer"
+          },
+          "from_kg": {
+            "description": "The weight of the later session",
+            "title": "From Kg",
+            "type": "number"
+          },
+          "rep_max": {
+            "description": "The planned maximum of reps",
+            "title": "Rep Max",
+            "type": "integer"
+          },
+          "reps": {
+            "description": "The reps of the working sets of the two sessions, the earlier one first",
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "title": "Reps",
+            "type": "array"
+          },
+          "rule": {
+            "const": "overperformance",
+            "title": "Rule",
+            "type": "string"
+          },
+          "to_kg": {
+            "description": "The heavier weight proposed",
+            "title": "To Kg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "rule",
+          "atomic",
+          "exercise_id",
+          "rep_max",
+          "reps",
+          "from_kg",
+          "to_kg"
+        ],
+        "title": "OverperformanceReason",
+        "type": "object"
+      },
       "PasswordChangeIn": {
         "examples": [
           {
@@ -5960,6 +7740,7 @@
             "start_weight_kg": 60.0,
             "suggestion": {
               "action": "hold",
+              "from_proposal": false,
               "previous_weight_kg": 77.5,
               "weight_kg": 77.5
             }
@@ -6007,6 +7788,7 @@
                 "type": "null"
               }
             ],
+            "description": "The weight of the first session; null: none. One that a proposal changed is also the weight of the next session of this exercise on this day, once (ADR 0045)",
             "title": "Start Weight Kg"
           },
           "suggestion": {
@@ -6239,6 +8021,7 @@
                 "type": "null"
               }
             ],
+            "description": "The weight of the first session; null: none. One that a proposal changed is also the weight of the next session of this exercise on this day, once (ADR 0045)",
             "title": "Start Weight Kg"
           }
         },
@@ -6462,6 +8245,25 @@
         "title": "PreviewExercise",
         "type": "object"
       },
+      "ProblemCode": {
+        "description": "`unknown_kind` counts as `ignored`, `no_samples` is not about a line, and every other one\ncounts as `refused`.",
+        "enum": [
+          "parts",
+          "unknown_kind",
+          "value",
+          "value_two_readings",
+          "value_range",
+          "unit_missing",
+          "unit",
+          "start_date",
+          "day",
+          "date_range",
+          "several_totals",
+          "no_samples"
+        ],
+        "title": "ProblemCode",
+        "type": "string"
+      },
       "ProfileIn": {
         "examples": [
           {
@@ -6535,7 +8337,7 @@
           {
             "activity_baseline": "light",
             "birth_year": 1991,
-            "bmr_kcal": 1795.0,
+            "bmr_kcal": 1755.0,
             "height_cm": 180,
             "kcal_target": 2600,
             "protein_target_g": 140,
@@ -7490,7 +9292,7 @@
         "properties": {
           "change_source": {
             "$ref": "#/components/schemas/ChangeSource",
-            "description": "Who made it: `user` (created, edited or reverted the program). `engine` and `llm` are kept for approved proposals of the adaptive engine and of the assistant, which nothing makes yet"
+            "description": "Who made it: `user` (created, edited or reverted the program), `engine` (a proposal of the weekly review, approved or applied as minor; `reason` then holds the ids of its rules, ADR 0045) or `llm` (a draft of the language model that you asked for and approved; `reason` is then `llm_draft`, ADR 0047)"
           },
           "created_at": {
             "format": "date-time",
@@ -7551,7 +9353,7 @@
               {
                 "change_source": "engine",
                 "created_at": "2026-12-06T19:00:00Z",
-                "reason": "Bench press stalled for three sessions",
+                "reason": "stalled_lift",
                 "version": 3
               }
             ],
@@ -7656,6 +9458,968 @@
         "title": "ProgressionChanged",
         "type": "object"
       },
+      "ProposalKind": {
+        "description": "What a proposal changes.",
+        "enum": [
+          "program",
+          "nutrition"
+        ],
+        "title": "ProposalKind",
+        "type": "string"
+      },
+      "ProposalOut": {
+        "examples": [
+          {
+            "base_version": 4,
+            "changes": [
+              {
+                "applied": false,
+                "change": {
+                  "after": 4,
+                  "before": 5,
+                  "day_index": 0,
+                  "exercise_id": 20,
+                  "position": 0,
+                  "type": "sets_changed"
+                },
+                "index": 0,
+                "minor": false,
+                "reason": 0
+              },
+              {
+                "applied": false,
+                "change": {
+                  "after": {
+                    "rep_max": 8,
+                    "rep_min": 8
+                  },
+                  "before": {
+                    "rep_max": 5,
+                    "rep_min": 5
+                  },
+                  "day_index": 0,
+                  "exercise_id": 20,
+                  "position": 0,
+                  "type": "reps_changed"
+                },
+                "index": 1,
+                "minor": false,
+                "reason": 0
+              },
+              {
+                "applied": false,
+                "change": {
+                  "after": 72.5,
+                  "before": 60.0,
+                  "day_index": 0,
+                  "exercise_id": 20,
+                  "position": 0,
+                  "type": "weight_changed"
+                },
+                "index": 2,
+                "minor": false,
+                "reason": 0
+              }
+            ],
+            "created_at": "2026-12-13T17:37:05Z",
+            "exercises": [
+              {
+                "equipment": "barbell",
+                "id": 20,
+                "is_custom": false,
+                "movement_pattern": "horizontal_push",
+                "name": "Bench Press",
+                "primary_muscle": "chest",
+                "secondary_muscles": [
+                  "triceps",
+                  "shoulders"
+                ],
+                "slug": "bench-press"
+              }
+            ],
+            "id": 12,
+            "kind": "program",
+            "program_id": 3,
+            "reasons": [
+              {
+                "action": "reps",
+                "atomic": false,
+                "exercise_id": 20,
+                "reps": [
+                  [
+                    5,
+                    5,
+                    5,
+                    5,
+                    5
+                  ],
+                  [
+                    5,
+                    5,
+                    5,
+                    5,
+                    5
+                  ],
+                  [
+                    5,
+                    5,
+                    5,
+                    5,
+                    4
+                  ]
+                ],
+                "rule": "stalled_lift",
+                "to_kg": 72.5,
+                "weight_kg": 80.0
+              }
+            ],
+            "review_date": "2026-12-13",
+            "source": "rules",
+            "stale": false,
+            "status": "pending"
+          },
+          {
+            "applied_version": 4,
+            "base_version": 3,
+            "changes": [
+              {
+                "applied": true,
+                "change": {
+                  "after": 105.0,
+                  "before": 80.0,
+                  "day_index": 0,
+                  "exercise_id": 32,
+                  "position": 1,
+                  "type": "weight_changed"
+                },
+                "index": 0,
+                "minor": true,
+                "reason": 0
+              }
+            ],
+            "created_at": "2026-12-06T17:37:04Z",
+            "decided_at": "2026-12-06T18:02:40Z",
+            "exercises": [
+              {
+                "equipment": "barbell",
+                "id": 32,
+                "is_custom": false,
+                "movement_pattern": "horizontal_pull",
+                "name": "Barbell Row",
+                "primary_muscle": "back",
+                "secondary_muscles": [
+                  "biceps",
+                  "forearms"
+                ],
+                "slug": "barbell-row"
+              }
+            ],
+            "id": 11,
+            "kind": "program",
+            "program_id": 3,
+            "reasons": [
+              {
+                "atomic": false,
+                "exercise_id": 32,
+                "from_kg": 100.0,
+                "rep_max": 10,
+                "reps": [
+                  [
+                    12,
+                    12,
+                    12
+                  ],
+                  [
+                    13,
+                    12,
+                    12
+                  ]
+                ],
+                "rule": "overperformance",
+                "to_kg": 105.0
+              }
+            ],
+            "review_date": "2026-12-06",
+            "source": "rules",
+            "stale": false,
+            "status": "approved"
+          },
+          {
+            "changes": [
+              {
+                "applied": false,
+                "change": {
+                  "after": 2250,
+                  "before": 2400,
+                  "type": "kcal_target_changed"
+                },
+                "index": 0,
+                "minor": false,
+                "reason": 0
+              },
+              {
+                "applied": false,
+                "change": {
+                  "after": 130,
+                  "before": 120,
+                  "type": "protein_target_changed"
+                },
+                "index": 1,
+                "minor": false,
+                "reason": 1
+              }
+            ],
+            "created_at": "2026-12-13T17:37:06Z",
+            "exercises": [],
+            "id": 13,
+            "kind": "nutrition",
+            "reasons": [
+              {
+                "aimed_kcal": 2082.2,
+                "atomic": false,
+                "bmr_kcal": 1755.0,
+                "goal_id": 7,
+                "goal_kg": 75.0,
+                "limits": [
+                  "step"
+                ],
+                "mean_intake_kcal": 2290.0,
+                "planned_kg_per_week": -0.25,
+                "rule": "energy_target",
+                "tdee_kcal": 2522.2,
+                "trend_kg": 80.0,
+                "weight_kg": 80.0
+              },
+              {
+                "atomic": false,
+                "high_g": 176.0,
+                "low_g": 128.0,
+                "rule": "protein_target",
+                "trend_kg": 80.0,
+                "weight_kg": 80.0
+              }
+            ],
+            "review_date": "2026-12-13",
+            "source": "rules",
+            "stale": false,
+            "status": "pending"
+          }
+        ],
+        "properties": {
+          "applied_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The program's version that its approval wrote, or the review itself when it applied the changes; null while nothing is applied, and always for `nutrition`: its approval writes the targets into the nutrition profile, which has no versions",
+            "title": "Applied Version"
+          },
+          "base_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The program's version the changes were computed against",
+            "title": "Base Version"
+          },
+          "changes": {
+            "description": "What it changes: in the order of a program's diff (ADR 0043), or the calories before the protein",
+            "items": {
+              "$ref": "#/components/schemas/ProposedChangeOut"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it left `pending`; null while it is",
+            "title": "Decided At"
+          },
+          "exercises": {
+            "description": "Every exercise the changes and the reasons name, by id, so they can be shown by name",
+            "items": {
+              "$ref": "#/components/schemas/ExerciseOut"
+            },
+            "title": "Exercises",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ProposalKind"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Your note on a rejection",
+            "title": "Note"
+          },
+          "program_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The program it changes; null for another `kind`",
+            "title": "Program Id"
+          },
+          "reasons": {
+            "description": "Why: a rule's id with the numbers it saw; for `source` `llm` one `llm_draft` for each place of the program the draft changes",
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "deload": "#/components/schemas/DeloadReason",
+                  "deload_end": "#/components/schemas/DeloadEndReason",
+                  "energy_target": "#/components/schemas/EnergyTargetReason",
+                  "goal_volume_cut": "#/components/schemas/GoalVolumeCutReason",
+                  "llm_draft": "#/components/schemas/LlmDraftReason",
+                  "low_adherence": "#/components/schemas/LowAdherenceReason",
+                  "overperformance": "#/components/schemas/OverperformanceReason",
+                  "protein_target": "#/components/schemas/ProteinTargetReason",
+                  "stalled_lift": "#/components/schemas/StalledLiftReason",
+                  "template_switch": "#/components/schemas/TemplateSwitchReason",
+                  "volume_rebalance": "#/components/schemas/VolumeRebalanceReason"
+                },
+                "propertyName": "rule"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/StalledLiftReason"
+                },
+                {
+                  "$ref": "#/components/schemas/DeloadReason"
+                },
+                {
+                  "$ref": "#/components/schemas/DeloadEndReason"
+                },
+                {
+                  "$ref": "#/components/schemas/OverperformanceReason"
+                },
+                {
+                  "$ref": "#/components/schemas/LowAdherenceReason"
+                },
+                {
+                  "$ref": "#/components/schemas/GoalVolumeCutReason"
+                },
+                {
+                  "$ref": "#/components/schemas/TemplateSwitchReason"
+                },
+                {
+                  "$ref": "#/components/schemas/VolumeRebalanceReason"
+                },
+                {
+                  "$ref": "#/components/schemas/LlmDraftReason"
+                },
+                {
+                  "$ref": "#/components/schemas/EnergyTargetReason"
+                },
+                {
+                  "$ref": "#/components/schemas/ProteinTargetReason"
+                }
+              ]
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "review_date": {
+            "description": "The Sunday whose review made it, for `source` `llm` the day you asked for it; in your time zone",
+            "format": "date",
+            "title": "Review Date",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ProposalSource"
+          },
+          "stale": {
+            "description": "Pending, but what it was computed from has changed since, so it can only be rejected: the program; for `nutrition` a target it replaces, the weight goal, or the data of the nutrition profile that its reasons rest on; also, for `nutrition`, once eight days have passed since `review_date`",
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ProposalStatus",
+            "description": "`pending`; `approved` or `rejected` by you; `expired`: still pending when a later Sunday was reviewed, or for `source` `llm` when a weekly review proposed or applied changes to its program; `applied`: minor changes applied without asking (`auto_apply_minor`), never for `source` `llm`"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "source",
+          "status",
+          "review_date",
+          "created_at",
+          "stale",
+          "changes",
+          "reasons",
+          "exercises"
+        ],
+        "title": "ProposalOut",
+        "type": "object"
+      },
+      "ProposalPage": {
+        "description": "One page of the caller's proposals, newest first.",
+        "examples": [
+          {
+            "items": [
+              {
+                "changes": [
+                  {
+                    "applied": false,
+                    "change": {
+                      "after": 2250,
+                      "before": 2400,
+                      "type": "kcal_target_changed"
+                    },
+                    "index": 0,
+                    "minor": false,
+                    "reason": 0
+                  },
+                  {
+                    "applied": false,
+                    "change": {
+                      "after": 130,
+                      "before": 120,
+                      "type": "protein_target_changed"
+                    },
+                    "index": 1,
+                    "minor": false,
+                    "reason": 1
+                  }
+                ],
+                "created_at": "2026-12-13T17:37:06Z",
+                "exercises": [],
+                "id": 13,
+                "kind": "nutrition",
+                "reasons": [
+                  {
+                    "aimed_kcal": 2082.2,
+                    "atomic": false,
+                    "bmr_kcal": 1755.0,
+                    "goal_id": 7,
+                    "goal_kg": 75.0,
+                    "limits": [
+                      "step"
+                    ],
+                    "mean_intake_kcal": 2290.0,
+                    "planned_kg_per_week": -0.25,
+                    "rule": "energy_target",
+                    "tdee_kcal": 2522.2,
+                    "trend_kg": 80.0,
+                    "weight_kg": 80.0
+                  },
+                  {
+                    "atomic": false,
+                    "high_g": 176.0,
+                    "low_g": 128.0,
+                    "rule": "protein_target",
+                    "trend_kg": 80.0,
+                    "weight_kg": 80.0
+                  }
+                ],
+                "review_date": "2026-12-13",
+                "source": "rules",
+                "stale": false,
+                "status": "pending"
+              },
+              {
+                "base_version": 4,
+                "changes": [
+                  {
+                    "applied": false,
+                    "change": {
+                      "after": 4,
+                      "before": 5,
+                      "day_index": 0,
+                      "exercise_id": 20,
+                      "position": 0,
+                      "type": "sets_changed"
+                    },
+                    "index": 0,
+                    "minor": false,
+                    "reason": 0
+                  },
+                  {
+                    "applied": false,
+                    "change": {
+                      "after": {
+                        "rep_max": 8,
+                        "rep_min": 8
+                      },
+                      "before": {
+                        "rep_max": 5,
+                        "rep_min": 5
+                      },
+                      "day_index": 0,
+                      "exercise_id": 20,
+                      "position": 0,
+                      "type": "reps_changed"
+                    },
+                    "index": 1,
+                    "minor": false,
+                    "reason": 0
+                  },
+                  {
+                    "applied": false,
+                    "change": {
+                      "after": 72.5,
+                      "before": 60.0,
+                      "day_index": 0,
+                      "exercise_id": 20,
+                      "position": 0,
+                      "type": "weight_changed"
+                    },
+                    "index": 2,
+                    "minor": false,
+                    "reason": 0
+                  }
+                ],
+                "created_at": "2026-12-13T17:37:05Z",
+                "exercises": [
+                  {
+                    "equipment": "barbell",
+                    "id": 20,
+                    "is_custom": false,
+                    "movement_pattern": "horizontal_push",
+                    "name": "Bench Press",
+                    "primary_muscle": "chest",
+                    "secondary_muscles": [
+                      "triceps",
+                      "shoulders"
+                    ],
+                    "slug": "bench-press"
+                  }
+                ],
+                "id": 12,
+                "kind": "program",
+                "program_id": 3,
+                "reasons": [
+                  {
+                    "action": "reps",
+                    "atomic": false,
+                    "exercise_id": 20,
+                    "reps": [
+                      [
+                        5,
+                        5,
+                        5,
+                        5,
+                        5
+                      ],
+                      [
+                        5,
+                        5,
+                        5,
+                        5,
+                        5
+                      ],
+                      [
+                        5,
+                        5,
+                        5,
+                        5,
+                        4
+                      ]
+                    ],
+                    "rule": "stalled_lift",
+                    "to_kg": 72.5,
+                    "weight_kg": 80.0
+                  }
+                ],
+                "review_date": "2026-12-13",
+                "source": "rules",
+                "stale": false,
+                "status": "pending"
+              },
+              {
+                "applied_version": 4,
+                "base_version": 3,
+                "changes": [
+                  {
+                    "applied": true,
+                    "change": {
+                      "after": 105.0,
+                      "before": 80.0,
+                      "day_index": 0,
+                      "exercise_id": 32,
+                      "position": 1,
+                      "type": "weight_changed"
+                    },
+                    "index": 0,
+                    "minor": true,
+                    "reason": 0
+                  }
+                ],
+                "created_at": "2026-12-06T17:37:04Z",
+                "decided_at": "2026-12-06T18:02:40Z",
+                "exercises": [
+                  {
+                    "equipment": "barbell",
+                    "id": 32,
+                    "is_custom": false,
+                    "movement_pattern": "horizontal_pull",
+                    "name": "Barbell Row",
+                    "primary_muscle": "back",
+                    "secondary_muscles": [
+                      "biceps",
+                      "forearms"
+                    ],
+                    "slug": "barbell-row"
+                  }
+                ],
+                "id": 11,
+                "kind": "program",
+                "program_id": 3,
+                "reasons": [
+                  {
+                    "atomic": false,
+                    "exercise_id": 32,
+                    "from_kg": 100.0,
+                    "rep_max": 10,
+                    "reps": [
+                      [
+                        12,
+                        12,
+                        12
+                      ],
+                      [
+                        13,
+                        12,
+                        12
+                      ]
+                    ],
+                    "rule": "overperformance",
+                    "to_kg": 105.0
+                  }
+                ],
+                "review_date": "2026-12-06",
+                "source": "rules",
+                "stale": false,
+                "status": "approved"
+              }
+            ],
+            "llm_enabled": false,
+            "next_before": 11
+          }
+        ],
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProposalOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "llm_enabled": {
+            "description": "Whether this server answers `POST /v1/proposals/draft` and `POST /v1/proposals/{proposal_id}/explanation`; while false both answer `llm_disabled`",
+            "title": "Llm Enabled",
+            "type": "boolean"
+          },
+          "next_before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass as `before` for the next page; null on the last page",
+            "title": "Next Before"
+          }
+        },
+        "required": [
+          "items",
+          "next_before"
+        ],
+        "title": "ProposalPage",
+        "type": "object"
+      },
+      "ProposalSource": {
+        "description": "What made a proposal.",
+        "enum": [
+          "rules",
+          "llm"
+        ],
+        "title": "ProposalSource",
+        "type": "string"
+      },
+      "ProposalStatus": {
+        "enum": [
+          "pending",
+          "approved",
+          "rejected",
+          "expired",
+          "applied"
+        ],
+        "title": "ProposalStatus",
+        "type": "string"
+      },
+      "ProposedChangeOut": {
+        "examples": [
+          {
+            "applied": false,
+            "change": {
+              "after": 4,
+              "before": 5,
+              "day_index": 0,
+              "exercise_id": 20,
+              "position": 0,
+              "type": "sets_changed"
+            },
+            "index": 0,
+            "minor": false,
+            "reason": 0
+          }
+        ],
+        "properties": {
+          "applied": {
+            "description": "It went into the version `applied_version`, or for `nutrition` into the nutrition profile; false while nothing is applied, and for a change an approval left out",
+            "title": "Applied",
+            "type": "boolean"
+          },
+          "change": {
+            "description": "For `kind` `program` in the form of a program's diff (ADR 0043); for `nutrition` a target of the nutrition profile, `kcal_target_changed` or `protein_target_changed` (ADR 0046)",
+            "discriminator": {
+              "mapping": {
+                "day_added": "#/components/schemas/DayAdded",
+                "day_removed": "#/components/schemas/DayRemoved",
+                "day_renamed": "#/components/schemas/DayRenamed",
+                "day_rescheduled": "#/components/schemas/DayRescheduled",
+                "exercise_added": "#/components/schemas/ExerciseAdded",
+                "exercise_removed": "#/components/schemas/ExerciseRemoved",
+                "exercise_swapped": "#/components/schemas/ExerciseSwapped",
+                "exercises_reordered": "#/components/schemas/ExercisesReordered",
+                "goal_changed": "#/components/schemas/GoalChanged",
+                "kcal_target_changed": "#/components/schemas/KcalTargetChanged",
+                "program_renamed": "#/components/schemas/ProgramRenamed",
+                "progression_changed": "#/components/schemas/ProgressionChanged",
+                "protein_target_changed": "#/components/schemas/ProteinTargetChanged",
+                "reps_changed": "#/components/schemas/RepsChanged",
+                "rest_changed": "#/components/schemas/RestChanged",
+                "sets_changed": "#/components/schemas/SetsChanged",
+                "weeks_changed": "#/components/schemas/WeeksChanged",
+                "weight_changed": "#/components/schemas/WeightChanged"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProgramRenamed"
+              },
+              {
+                "$ref": "#/components/schemas/GoalChanged"
+              },
+              {
+                "$ref": "#/components/schemas/WeeksChanged"
+              },
+              {
+                "$ref": "#/components/schemas/DayAdded"
+              },
+              {
+                "$ref": "#/components/schemas/DayRemoved"
+              },
+              {
+                "$ref": "#/components/schemas/DayRenamed"
+              },
+              {
+                "$ref": "#/components/schemas/DayRescheduled"
+              },
+              {
+                "$ref": "#/components/schemas/ExerciseAdded"
+              },
+              {
+                "$ref": "#/components/schemas/ExerciseRemoved"
+              },
+              {
+                "$ref": "#/components/schemas/ExerciseSwapped"
+              },
+              {
+                "$ref": "#/components/schemas/ExercisesReordered"
+              },
+              {
+                "$ref": "#/components/schemas/SetsChanged"
+              },
+              {
+                "$ref": "#/components/schemas/RepsChanged"
+              },
+              {
+                "$ref": "#/components/schemas/RestChanged"
+              },
+              {
+                "$ref": "#/components/schemas/WeightChanged"
+              },
+              {
+                "$ref": "#/components/schemas/ProgressionChanged"
+              },
+              {
+                "$ref": "#/components/schemas/KcalTargetChanged"
+              },
+              {
+                "$ref": "#/components/schemas/ProteinTargetChanged"
+              }
+            ],
+            "title": "Change"
+          },
+          "index": {
+            "description": "Its place in `changes`: what an approval names it by",
+            "title": "Index",
+            "type": "integer"
+          },
+          "minor": {
+            "description": "A rest, or a weight within 5 % of the working weight. With `auto_apply_minor` on, the review applies a reason whose changes are all minor. Always false for `source` `llm`: a draft is applied only by you",
+            "title": "Minor",
+            "type": "boolean"
+          },
+          "reason": {
+            "description": "The reason it belongs to: an index into `reasons`",
+            "title": "Reason",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "change",
+          "reason",
+          "minor",
+          "index",
+          "applied"
+        ],
+        "title": "ProposedChangeOut",
+        "type": "object"
+      },
+      "ProteinTargetChanged": {
+        "description": "The protein target of the nutrition profile.",
+        "examples": [
+          {
+            "after": 130,
+            "before": 120,
+            "type": "protein_target_changed"
+          }
+        ],
+        "properties": {
+          "after": {
+            "description": "The target it proposes, in g a day",
+            "title": "After",
+            "type": "integer"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The target it replaces, in g a day; null: none was set",
+            "title": "Before"
+          },
+          "type": {
+            "const": "protein_target_changed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "after"
+        ],
+        "title": "ProteinTargetChanged",
+        "type": "object"
+      },
+      "ProteinTargetReason": {
+        "description": "The protein target lies below 1.6 g per kg, or there is none. A target above the range\nstays as it is.",
+        "examples": [
+          {
+            "atomic": false,
+            "high_g": 176.0,
+            "low_g": 128.0,
+            "rule": "protein_target",
+            "trend_kg": 80.0,
+            "weight_kg": 80.0
+          },
+          {
+            "atomic": false,
+            "high_g": 213.8,
+            "low_g": 155.5,
+            "rule": "protein_target",
+            "trend_kg": 104.0,
+            "weight_kg": 97.2
+          }
+        ],
+        "properties": {
+          "atomic": {
+            "description": "Its changes can only be approved together: true for `low_adherence` and `llm_draft`",
+            "title": "Atomic",
+            "type": "boolean"
+          },
+          "high_g": {
+            "description": "2.2 g per kg of `weight_kg`",
+            "title": "High G",
+            "type": "number"
+          },
+          "low_g": {
+            "description": "1.6 g per kg of `weight_kg`; the proposed target is this, rounded up to 5 g",
+            "title": "Low G",
+            "type": "number"
+          },
+          "rule": {
+            "const": "protein_target",
+            "title": "Rule",
+            "type": "string"
+          },
+          "trend_kg": {
+            "description": "The trend weight on the day before the review, as `GET /v1/nutrition/tdee` gives it for that day",
+            "title": "Trend Kg",
+            "type": "number"
+          },
+          "weight_kg": {
+            "description": "The weight the range is computed with: the trend weight, up to the weight at a BMI of 30 for the profile's height",
+            "title": "Weight Kg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "rule",
+          "atomic",
+          "trend_kg",
+          "weight_kg",
+          "low_g",
+          "high_g"
+        ],
+        "title": "ProteinTargetReason",
+        "type": "object"
+      },
       "PrsOut": {
         "examples": [
           {
@@ -7725,16 +10489,16 @@
                 ],
                 "activity_baseline": "light",
                 "balance_complete": true,
-                "balance_kcal": -707.6,
-                "baseline_kcal": 2468.1,
-                "bmr_kcal": 1795.0,
+                "balance_kcal": -652.6,
+                "baseline_kcal": 2413.1,
+                "bmr_kcal": 1755.0,
                 "carbs_g": 270.0,
                 "date": "2026-10-14",
                 "entry_count": 9,
                 "exercise_complete": true,
                 "exercise_kcal": 650.0,
                 "exercise_unknown_count": 0,
-                "expenditure_kcal": 3118.1,
+                "expenditure_kcal": 3063.1,
                 "fat_g": 80.4,
                 "free_sugars_g": 18.0,
                 "intake_kcal": 2410.5,
@@ -7988,6 +10752,22 @@
         "title": "RecordOut",
         "type": "object"
       },
+      "RefusalCode": {
+        "enum": [
+          "too_large",
+          "import_open",
+          "too_many_imports",
+          "no_room",
+          "credential_refused",
+          "length_required",
+          "wrong_offset",
+          "not_stored",
+          "import_ended",
+          "not_uploading"
+        ],
+        "title": "RefusalCode",
+        "type": "string"
+      },
       "RegisterIn": {
         "examples": [
           {
@@ -8082,6 +10862,32 @@
           "mode"
         ],
         "title": "RegistrationOut",
+        "type": "object"
+      },
+      "RejectIn": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "note": "Not this week"
+          }
+        ],
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why, in your words; kept with the proposal",
+            "title": "Note"
+          }
+        },
+        "title": "RejectIn",
         "type": "object"
       },
       "RepRange": {
@@ -8390,6 +11196,24 @@
           "finished_at"
         ],
         "title": "RunOut",
+        "type": "object"
+      },
+      "SampleCounts": {
+        "properties": {
+          "inserted": {
+            "default": 0,
+            "description": "Samples trainsync did not have",
+            "title": "Inserted",
+            "type": "integer"
+          },
+          "known": {
+            "default": 0,
+            "description": "Samples trainsync had already",
+            "title": "Known",
+            "type": "integer"
+          }
+        },
+        "title": "SampleCounts",
         "type": "object"
       },
       "SeriesOut": {
@@ -8891,6 +11715,7 @@
         "description": "Effective values; `custom` names the ones the user set (the rest follow the defaults).",
         "examples": [
           {
+            "auto_apply_minor": false,
             "checkin_enabled": true,
             "checkin_reminder_minutes": 90,
             "checkin_time": "21:00:00",
@@ -8912,6 +11737,11 @@
           }
         ],
         "properties": {
+          "auto_apply_minor": {
+            "description": "The weekly review of your program applies the changes of a reason without asking when every one of them is minor (a rest, or a weight within 5 % of the working weight); everything else waits for your approval (`/v1/proposals`, ADR 0045)",
+            "title": "Auto Apply Minor",
+            "type": "boolean"
+          },
           "checkin_enabled": {
             "title": "Checkin Enabled",
             "type": "boolean"
@@ -8977,7 +11807,7 @@
             "type": "string"
           },
           "stats_digest_enabled": {
-            "description": "Weekly (Monday) and monthly (1st) digests",
+            "description": "The messages of the weekly reviews in Telegram: each proposal (`/v1/proposals`) and the digests, weekly (Monday) and monthly (1st)",
             "title": "Stats Digest Enabled",
             "type": "boolean"
           },
@@ -9034,6 +11864,17 @@
           {}
         ],
         "properties": {
+          "auto_apply_minor": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Apply Minor"
+          },
           "checkin_enabled": {
             "anyOf": [
               {
@@ -9431,6 +12272,106 @@
           "elevation_gain_m"
         ],
         "title": "SportTotalsOut",
+        "type": "object"
+      },
+      "StalledLiftReason": {
+        "description": "Three sessions with all the planned sets and the same top weight, in which neither the best\nset nor the total reps of the planned sets grew.",
+        "examples": [
+          {
+            "action": "reps",
+            "atomic": false,
+            "exercise_id": 20,
+            "reps": [
+              [
+                5,
+                5,
+                5,
+                5,
+                5
+              ],
+              [
+                5,
+                5,
+                5,
+                5,
+                5
+              ],
+              [
+                5,
+                5,
+                5,
+                5,
+                4
+              ]
+            ],
+            "rule": "stalled_lift",
+            "to_kg": 72.5,
+            "weight_kg": 80.0
+          }
+        ],
+        "properties": {
+          "action": {
+            "description": "`reps`: another rep range, with the weight for it; `swap`: another exercise",
+            "enum": [
+              "reps",
+              "swap"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "atomic": {
+            "description": "Its changes can only be approved together: true for `low_adherence` and `llm_draft`",
+            "title": "Atomic",
+            "type": "boolean"
+          },
+          "exercise_id": {
+            "description": "The planned exercise it judged",
+            "title": "Exercise Id",
+            "type": "integer"
+          },
+          "reps": {
+            "description": "The reps of the working sets of the three sessions, which had all the planned sets, oldest session first",
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "title": "Reps",
+            "type": "array"
+          },
+          "rule": {
+            "const": "stalled_lift",
+            "title": "Rule",
+            "type": "string"
+          },
+          "to_kg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The weight proposed for the new rep range; null for a swap, or when none above 0 is left",
+            "title": "To Kg"
+          },
+          "weight_kg": {
+            "description": "The top weight of the three sessions",
+            "title": "Weight Kg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "rule",
+          "atomic",
+          "exercise_id",
+          "weight_kg",
+          "reps",
+          "action"
+        ],
+        "title": "StalledLiftReason",
         "type": "object"
       },
       "StatsSummary": {
@@ -9974,10 +12915,15 @@
         "type": "object"
       },
       "SuggestionOut": {
-        "description": "Next weight by double progression (ADR 0018). `start`: no history yet, `weight_kg` is\nthe planned start weight (may be null); `increase`: every set hit `rep_max` last time;\n`deload`: two sessions in a row below `rep_min` (-10 %); `hold`: same weight, more reps.",
+        "description": "Next weight by double progression (ADR 0018). `start`: no history yet, `weight_kg` is\nthe planned start weight (may be null); `increase`: every set hit `rep_max` last time;\n`deload`: two sessions in a row below `rep_min` (-10 %); `hold`: same weight, more reps.\nA start weight that a proposal changed is the `weight_kg` of the next session whatever the\nhistory says, once (ADR 0045): `from_proposal` is then true, and `action` only says how it\ncompares with the last weight.",
         "properties": {
           "action": {
             "$ref": "#/components/schemas/Action"
+          },
+          "from_proposal": {
+            "description": "`weight_kg` is a weight that an approved or automatically applied proposal set, and no session has used it yet",
+            "title": "From Proposal",
+            "type": "boolean"
           },
           "previous_weight_kg": {
             "anyOf": [
@@ -10153,6 +13099,294 @@
         "title": "SyncStatusOut",
         "type": "object"
       },
+      "TdeeGap": {
+        "description": "Why there is no estimate.",
+        "enum": [
+          "no_profile",
+          "no_body_weight",
+          "not_enough_logged_days",
+          "not_enough_weights",
+          "out_of_range"
+        ],
+        "title": "TdeeGap",
+        "type": "string"
+      },
+      "TdeeOut": {
+        "examples": [
+          {
+            "as_of": "2026-12-12",
+            "bmr_kcal": 1755.0,
+            "logged_day_kcal": 1404.0,
+            "status": "ok",
+            "tdee_kcal": 2522.2,
+            "trend_kg": 80.0,
+            "windows": [
+              {
+                "days": 21,
+                "first_day": "2026-11-22",
+                "last_day": "2026-12-12",
+                "logged_days": 19,
+                "mean_intake_kcal": 2290.0,
+                "partly_logged_days": 1,
+                "tdee_kcal": 2400.0,
+                "weight_change_kg_per_week": -0.1,
+                "weights": 10
+              },
+              {
+                "days": 21,
+                "first_day": "2026-11-15",
+                "last_day": "2026-12-05",
+                "logged_days": 19,
+                "mean_intake_kcal": 2330.0,
+                "partly_logged_days": 2,
+                "tdee_kcal": 2550.0,
+                "weight_change_kg_per_week": -0.2,
+                "weights": 10
+              },
+              {
+                "days": 21,
+                "first_day": "2026-11-08",
+                "last_day": "2026-11-28",
+                "logged_days": 20,
+                "mean_intake_kcal": 2345.0,
+                "partly_logged_days": 1,
+                "tdee_kcal": 2400.0,
+                "weight_change_kg_per_week": -0.05,
+                "weights": 10
+              },
+              {
+                "days": 14,
+                "first_day": "2026-11-08",
+                "last_day": "2026-11-21",
+                "logged_days": 13,
+                "mean_intake_kcal": 2480.0,
+                "partly_logged_days": 1,
+                "tdee_kcal": 2700.0,
+                "weight_change_kg_per_week": -0.2,
+                "weights": 7
+              }
+            ]
+          },
+          {
+            "as_of": "2026-12-12",
+            "gap": "no_profile",
+            "status": "insufficient_data",
+            "windows": []
+          }
+        ],
+        "properties": {
+          "as_of": {
+            "description": "The last day it counts: yesterday in your time zone, because today's log is still open",
+            "format": "date",
+            "title": "As Of",
+            "type": "string"
+          },
+          "bmr_kcal": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The estimated BMR (Mifflin-St Jeor) on `as_of`, from the trend weight",
+            "title": "Bmr Kcal"
+          },
+          "gap": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TdeeGap"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null with `ok`. `no_profile`: no nutrition profile; `no_body_weight`: no weight up to `as_of`; `not_enough_logged_days`, `not_enough_weights`: the latest window's `gap`; `out_of_range`: the smoothed number lies outside 1.2 to 2.5 times `bmr_kcal`"
+          },
+          "logged_day_kcal": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What a day's entries reach for the day to count as logged: 80 % of `bmr_kcal`",
+            "title": "Logged Day Kcal"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TdeeStatus"
+          },
+          "tdee_kcal": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The estimated daily expenditure, smoothed over the windows; null unless `ok`",
+            "title": "Tdee Kcal"
+          },
+          "trend_kg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The trend weight on `as_of`",
+            "title": "Trend Kg"
+          },
+          "windows": {
+            "description": "Up to four, the latest first, each ending a week before the one above it; empty without a profile or a weight",
+            "items": {
+              "$ref": "#/components/schemas/TdeeWindowOut"
+            },
+            "title": "Windows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "as_of",
+          "windows"
+        ],
+        "title": "TdeeOut",
+        "type": "object"
+      },
+      "TdeeStatus": {
+        "enum": [
+          "ok",
+          "insufficient_data"
+        ],
+        "title": "TdeeStatus",
+        "type": "string"
+      },
+      "TdeeWindowOut": {
+        "description": "14 to 21 days in a row. One with a `gap` has no intake, no weight change and no estimate. It\nis shown with 21 days when no length has enough logged days, and at the longest length that has\nthem when only weights are missing.",
+        "examples": [
+          {
+            "days": 21,
+            "first_day": "2026-11-22",
+            "last_day": "2026-12-12",
+            "logged_days": 19,
+            "mean_intake_kcal": 2290.0,
+            "partly_logged_days": 1,
+            "tdee_kcal": 2400.0,
+            "weight_change_kg_per_week": -0.1,
+            "weights": 10
+          },
+          {
+            "days": 21,
+            "first_day": "2026-11-22",
+            "gap": "not_enough_logged_days",
+            "last_day": "2026-12-12",
+            "logged_days": 16,
+            "partly_logged_days": 5,
+            "weights": 10
+          }
+        ],
+        "properties": {
+          "days": {
+            "description": "14 to 21: the longest that begins with a logged day and has enough logged days; 21 when no length has",
+            "title": "Days",
+            "type": "integer"
+          },
+          "first_day": {
+            "format": "date",
+            "title": "First Day",
+            "type": "string"
+          },
+          "gap": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_enough_logged_days",
+                  "not_enough_weights"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`not_enough_logged_days`: fewer than 80 % of the days; `not_enough_weights`: fewer than six, or fewer than twelve days from the first to the last; null for a window that has both",
+            "title": "Gap"
+          },
+          "last_day": {
+            "format": "date",
+            "title": "Last Day",
+            "type": "string"
+          },
+          "logged_days": {
+            "description": "Days whose entries reach `logged_day_kcal`",
+            "title": "Logged Days",
+            "type": "integer"
+          },
+          "mean_intake_kcal": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Over the logged days, in kcal a day",
+            "title": "Mean Intake Kcal"
+          },
+          "partly_logged_days": {
+            "description": "Days with entries below `logged_day_kcal`; the mean leaves them out",
+            "title": "Partly Logged Days",
+            "type": "integer"
+          },
+          "tdee_kcal": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`mean_intake_kcal` minus 1100 kcal a day per kg a week of the unrounded slope (7700 kcal per kg)",
+            "title": "Tdee Kcal"
+          },
+          "weight_change_kg_per_week": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The median of the slopes between every two daily weights, rounded to 0.01; negative for a loss",
+            "title": "Weight Change Kg Per Week"
+          },
+          "weights": {
+            "description": "Days with a weight",
+            "title": "Weights",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "first_day",
+          "last_day",
+          "days",
+          "logged_days",
+          "partly_logged_days",
+          "weights"
+        ],
+        "title": "TdeeWindowOut",
+        "type": "object"
+      },
       "Template": {
         "enum": [
           "full_body",
@@ -10160,6 +13394,80 @@
           "push_pull_legs"
         ],
         "title": "Template",
+        "type": "string"
+      },
+      "TemplateSwitchReason": {
+        "description": "A strength goal on a hypertrophy program.",
+        "examples": [
+          {
+            "atomic": false,
+            "exercise_id": 1,
+            "goal_id": 8,
+            "rule": "template_switch"
+          }
+        ],
+        "properties": {
+          "atomic": {
+            "description": "Its changes can only be approved together: true for `low_adherence` and `llm_draft`",
+            "title": "Atomic",
+            "type": "boolean"
+          },
+          "exercise_id": {
+            "description": "The goal's exercise",
+            "title": "Exercise Id",
+            "type": "integer"
+          },
+          "goal_id": {
+            "description": "The active `e1rm` goal",
+            "title": "Goal Id",
+            "type": "integer"
+          },
+          "rule": {
+            "const": "template_switch",
+            "title": "Rule",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule",
+          "atomic",
+          "goal_id",
+          "exercise_id"
+        ],
+        "title": "TemplateSwitchReason",
+        "type": "object"
+      },
+      "TotalCounts": {
+        "properties": {
+          "days": {
+            "default": 0,
+            "description": "Days the file gave a total for",
+            "title": "Days",
+            "type": "integer"
+          },
+          "inserted": {
+            "default": 0,
+            "description": "Days trainsync had no total of this kind from an export for",
+            "title": "Inserted",
+            "type": "integer"
+          },
+          "updated": {
+            "default": 0,
+            "description": "Days whose total from an earlier export the file's was above",
+            "title": "Updated",
+            "type": "integer"
+          }
+        },
+        "title": "TotalCounts",
+        "type": "object"
+      },
+      "TotalKind": {
+        "description": "What has one value per day instead of samples (ADR 0049).",
+        "enum": [
+          "steps",
+          "active_kcal"
+        ],
+        "title": "TotalKind",
         "type": "string"
       },
       "TotalsOut": {
@@ -10358,6 +13666,59 @@
         "title": "TrendPointOut",
         "type": "object"
       },
+      "UploadStateOut": {
+        "description": "How far the upload has come.",
+        "examples": [
+          {
+            "expires_at": "2026-12-21T09:00:00Z",
+            "id": 12,
+            "piece_bytes": 8388608,
+            "received": 25165824,
+            "size": 104857600,
+            "state": "uploading"
+          }
+        ],
+        "properties": {
+          "expires_at": {
+            "description": "When the upload and its token end",
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "piece_bytes": {
+            "description": "The bytes of one piece at most",
+            "title": "Piece Bytes",
+            "type": "integer"
+          },
+          "received": {
+            "description": "The bytes the server has, from the start: the next piece starts here",
+            "title": "Received",
+            "type": "integer"
+          },
+          "size": {
+            "description": "The bytes of the file, as opened",
+            "title": "Size",
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ImportState"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "size",
+          "received",
+          "piece_bytes",
+          "expires_at"
+        ],
+        "title": "UploadStateOut",
+        "type": "object"
+      },
       "UserRole": {
         "enum": [
           "owner",
@@ -10404,6 +13765,52 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "VolumeRebalanceReason": {
+        "description": "A muscle's planned weekly sets lie outside the bounds.",
+        "examples": [
+          {
+            "atomic": false,
+            "bound": 6,
+            "muscle": "chest",
+            "rule": "volume_rebalance",
+            "weekly_sets": 5
+          }
+        ],
+        "properties": {
+          "atomic": {
+            "description": "Its changes can only be approved together: true for `low_adherence` and `llm_draft`",
+            "title": "Atomic",
+            "type": "boolean"
+          },
+          "bound": {
+            "description": "The bound it is beyond: 6 sets (below) or 24 (above)",
+            "title": "Bound",
+            "type": "integer"
+          },
+          "muscle": {
+            "$ref": "#/components/schemas/Muscle"
+          },
+          "rule": {
+            "const": "volume_rebalance",
+            "title": "Rule",
+            "type": "string"
+          },
+          "weekly_sets": {
+            "description": "The planned sets per week with it as primary muscle",
+            "title": "Weekly Sets",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rule",
+          "atomic",
+          "muscle",
+          "weekly_sets",
+          "bound"
+        ],
+        "title": "VolumeRebalanceReason",
         "type": "object"
       },
       "WebhookStatusOut": {
@@ -10669,6 +14076,7 @@
         "type": "object"
       },
       "WeightChanged": {
+        "description": "The start weight. One that a proposal changed is also the weight of the next session of\nthis exercise on this day, once (ADR 0045).",
         "examples": [
           {
             "after": 90.0,
@@ -10807,6 +14215,7 @@
                 "start_weight_kg": 60.0,
                 "suggestion": {
                   "action": "hold",
+                  "from_proposal": false,
                   "previous_weight_kg": 77.5,
                   "weight_kg": 77.5
                 }
@@ -11256,6 +14665,16 @@
       },
       "HTTPBearer": {
         "description": "A session token from `POST /v1/auth/login`.",
+        "scheme": "bearer",
+        "type": "http"
+      },
+      "HealthImportToken": {
+        "description": "The token of `POST /v1/me/apple-health/imports` or of its `/token`, which opens `GET /v1/health/imports/{import_id}` and `PUT /v1/health/imports/{import_id}/pieces/{offset}` of its import alone.",
+        "scheme": "bearer",
+        "type": "http"
+      },
+      "HealthIngestToken": {
+        "description": "The token of `POST /v1/me/apple-health/token`, which opens `POST /v1/health/ingest` alone.",
         "scheme": "bearer",
         "type": "http"
       }
@@ -12402,6 +15821,122 @@
         ]
       }
     },
+    "/v1/body/daily-totals": {
+      "get": {
+        "description": "One total per day, from your iOS Shortcut or from an import of your Apple Health export; trainsync never adds up two sources. A Shortcut's total is the one your phone worked out, on the day your phone wrote; of the totals of a day that came in separate requests the highest is kept. An import's total is the sum of the one source, a device or an app, that counted most on that day, of the records that start on it in the time zone your account had when the file was read; of two imports the higher total of a day is kept. Where both have a total for a day, the higher one is shown. A day without a total is left out. `to` defaults to today in your time zone, `from` to 89 days before `to`.",
+        "operationId": "get_daily_totals_v1_body_daily_totals_get",
+        "parameters": [
+          {
+            "description": "`steps` or `active_kcal`",
+            "in": "query",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TotalKind",
+              "description": "`steps` or `active_kcal`"
+            }
+          },
+          {
+            "description": "Local day, inclusive",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Local day, inclusive",
+              "examples": [
+                "2026-10-01"
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "description": "Local day, inclusive",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Local day, inclusive",
+              "examples": [
+                "2026-10-31"
+              ],
+              "title": "To"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DailyTotalsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "`to` is before `from`"
+                }
+              }
+            },
+            "description": "`to` before `from`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "My steps or active energy per day",
+        "tags": [
+          "training"
+        ]
+      }
+    },
     "/v1/body/measurements": {
       "get": {
         "description": "Newest first (`measured_at`, then `id`), of one kind or of all; `from` and `to` are local days, both inclusive. Pages are keyset-based: pass `next_cursor` back as `cursor`.",
@@ -12626,7 +16161,7 @@
     },
     "/v1/body/measurements/{measurement_id}": {
       "delete": {
-        "description": "A measurement from Hevy (`source` `hevy`) comes back with the next read of your Hevy body measurements while Hevy still holds it: change or delete it in Hevy.",
+        "description": "A measurement from Hevy (`source` `hevy`) comes back with the next read of your Hevy body measurements while Hevy still holds it: change or delete it in Hevy. One from Apple Health (`apple_health`) comes back with the next run of your Shortcut while it is within its days: delete it in the Health app first.",
         "operationId": "delete_measurement_v1_body_measurements__measurement_id__delete",
         "parameters": [
           {
@@ -13619,6 +17154,421 @@
         ]
       }
     },
+    "/v1/health/imports/{import_id}": {
+      "get": {
+        "description": "How many bytes of the file the server has (`received`), so that the sender goes on from there after a break. Takes the import's own token in `Authorization: Bearer …` and no other credential.",
+        "operationId": "upload_state_v1_health_imports__import_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "examples": [
+                12
+              ],
+              "title": "Import Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadStateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "credential_refused": {
+                    "value": {
+                      "code": "credential_refused",
+                      "detail": "This is not a valid token for this upload: none was sent, it is wrong or was replaced by a new one, it ran out 24 hours after the import was opened, or the import has ended. Ask for a new token, or open a new import."
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportRefusalOut"
+                }
+              }
+            },
+            "description": "Not the token of this import: none, malformed, unknown, replaced, of another import, run out, of an import that has ended or of an account that is deleted; or a session token, an API key or a health token. The same answer for each, before the body is read",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "`Bearer`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HealthImportToken": []
+          }
+        ],
+        "summary": "How much of my upload has arrived",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/v1/health/imports/{import_id}/pieces/{offset}": {
+      "put": {
+        "description": "Takes the next bytes of the file as the body, at most 8,388,608, and stores them at `offset`. Takes the import's own token in `Authorization: Bearer …` and no other credential, and any `Content-Type`.\n\nIn this order, the first that holds answers:\n\n1. `401` for a token that is not this import's, before the body is read.\n2. `411` without a `Content-Length`.\n3. `200` with nothing stored for a piece that lies wholly before `received`: a piece sent again changes nothing.\n4. `409` for a piece that does not start at `received`: send the one that does.\n5. `413` for a piece of more than 8,388,608 bytes, or one that ends after the size the import was opened with.\n6. `503` when the disk would keep less than 256 MiB free, or the piece could not be stored; nothing of it counts, and it is sent again.\n7. `200`: stored, with the new `received`. The last piece makes the import `queued`, and the file is read.\n\nA piece of 0 bytes at `received` changes nothing. After a break, `GET` the upload's address and go on from `received`.",
+        "operationId": "put_piece_v1_health_imports__import_id__pieces__offset__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "examples": [
+                12
+              ],
+              "title": "Import Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "offset",
+            "required": true,
+            "schema": {
+              "examples": [
+                25165824
+              ],
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "example": "(the next bytes of the file)",
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadStateOut"
+                }
+              }
+            },
+            "description": "Stored, or sent before and changed nothing"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "credential_refused": {
+                    "value": {
+                      "code": "credential_refused",
+                      "detail": "This is not a valid token for this upload: none was sent, it is wrong or was replaced by a new one, it ran out 24 hours after the import was opened, or the import has ended. Ask for a new token, or open a new import."
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportRefusalOut"
+                }
+              }
+            },
+            "description": "Not the token of this import: none, malformed, unknown, replaced, of another import, run out, of an import that has ended or of an account that is deleted; or a session token, an API key or a health token. The same answer for each, before the body is read",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "`Bearer`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "wrong_offset": {
+                    "value": {
+                      "code": "wrong_offset",
+                      "detail": "This piece does not start where the upload stands. Send the piece that starts at byte 25165824.",
+                      "received": 25165824
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportRefusalOut"
+                }
+              }
+            },
+            "description": "The piece does not start where the upload stands: `received` says where it does"
+          },
+          "411": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "length_required": {
+                    "value": {
+                      "code": "length_required",
+                      "detail": "Send each piece with a Content-Length header that holds its number of bytes."
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportRefusalOut"
+                }
+              }
+            },
+            "description": "No `Content-Length`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "too_large": {
+                    "value": {
+                      "code": "too_large",
+                      "detail": "A piece holds at most 8,388,608 bytes and ends at the size the import was opened with."
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportRefusalOut"
+                }
+              }
+            },
+            "description": "More than 8,388,608 bytes, or past the size the import was opened with"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "no_room": {
+                    "value": {
+                      "code": "no_room",
+                      "detail": "The server has no room for this file just now. Try again in an hour."
+                    }
+                  },
+                  "not_stored": {
+                    "value": {
+                      "code": "not_stored",
+                      "detail": "trainsync could not store this piece just now. Send it again."
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportRefusalOut"
+                }
+              }
+            },
+            "description": "`no_room`: the disk would keep less than 256 MiB free, or is full; `not_stored`: the piece could not be written or counted for another reason. Nothing of it counts",
+            "headers": {
+              "Retry-After": {
+                "description": "With `no_room` alone: `3600`, an hour",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HealthImportToken": []
+          }
+        ],
+        "summary": "Send a piece of my upload",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/v1/health/ingest": {
+      "post": {
+        "description": "Your iOS Shortcut sends the last days of your Health samples here, with the token of `POST /v1/me/apple-health/token` as `Authorization: Bearer …`. No session token and no API key opens this route, and the token opens no other.\n\n`samples` holds one line of text per sample, `kind | value | unit | start date | source`; blank lines are skipped, and the source may be missing.\n\n- **Kind**, in upper or lower case: `weight` or `body mass`, `body fat percentage`, `lean body mass`, `height`, `resting heart rate`, and with one value per day `steps` and `active energy` or `active calories`.\n- **Value**: a plain number with a point or a comma. One that can be read as thousands and as decimals is refused. A body fat up to 1 is read as a share: 0.221 is 22.1 %.\n- **Unit**: kg, lb or st; cm, m, in or ft; kcal or kJ. It is not read for a body fat, a heart rate and steps, which have one unit each.\n- **Start date**: year, month and day with hyphens, then the time and its offset, in ISO 8601: `2026-10-18T07:42:10+03:00`. A day's total takes the day alone too: `2026-10-18`. No other form of a date is read.\n\nA line that cannot be used is left out and the others are stored; `problems` has each kind of problem with its first line. A day's total of 0 is left out without one. A sample that trainsync has is not stored again. Of two totals of one kind and day the higher stays if they came in separate requests; different ones in a single request are all refused. So the same lines can be sent any number of times. No answer repeats what a line held.",
+        "operationId": "ingest_v1_health_ingest_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "samples": "weight | 78,4 | kg | 2026-10-18T07:42:10+03:00 | Xiaomi Home\nbody fat percentage | 22.1 | % | 2026-10-18T07:42:10+03:00 | Xiaomi Home\nsteps | 8214 | count | 2026-10-18"
+              },
+              "schema": {
+                "description": "What the Shortcut sends. Other fields are ignored.",
+                "examples": [
+                  {
+                    "samples": "weight | 78,4 | kg | 2026-10-18T07:42:10+03:00 | Xiaomi Home\nbody fat percentage | 22.1 | % | 2026-10-18T07:42:10+03:00 | Xiaomi Home\nsteps | 8214 | count | 2026-10-18"
+                  }
+                ],
+                "properties": {
+                  "samples": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    ],
+                    "description": "One line of text per sample, `kind | value | unit | start date | source`, or a list of such texts",
+                    "title": "Samples"
+                  }
+                },
+                "required": [
+                  "samples"
+                ],
+                "title": "HealthIngestIn",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestOut"
+                }
+              }
+            },
+            "description": "What came of each line. Also for an empty `samples` and for totals of 0 alone"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "dictionaries": {
+                    "value": {
+                      "detail": "The field samples holds dictionaries. trainsync reads lines of text, one per sample: kind | value | unit | start date | source"
+                    }
+                  },
+                  "no text": {
+                    "value": {
+                      "detail": "The field samples is missing or holds something that is not text. In Get Contents of URL, add one Text field named samples that holds the lines."
+                    }
+                  },
+                  "not JSON": {
+                    "value": {
+                      "detail": "The request body is not JSON. In Get Contents of URL, set Request Body to JSON and add one Text field named samples."
+                    }
+                  }
+                }
+              }
+            },
+            "description": "The body is not JSON, its `samples` is missing or holds something that is not text, or it holds dictionaries there"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "This is not a valid trainsync health token. The Authorization header must hold the word Bearer, one space and the token. If the token was replaced or removed, put in a new one."
+                }
+              }
+            },
+            "description": "No health token, or not a valid one: none, malformed, unknown, replaced or removed; or a session token or an API key. The same answer for each, before the body is read; a token that is replaced or removed while the request arrives gets it after that"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "This is more than one request can hold: at most 5,000 lines and 900 KB. Let the Find Health Samples blocks look for fewer days."
+                }
+              }
+            },
+            "description": "More than 5,000 lines or 900,000 bytes"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "No line could be used (21 sent). Line 1: This kind is not known here. Write it in English, as one of these: weight, body fat percentage, lean body mass, height, resting heart rate, steps, active energy. No other kind is taken."
+                }
+              }
+            },
+            "description": "There are lines, none of them could be used, and they are not all totals of 0: how many came, and the first problem with its line. Nothing was stored"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "The limit is 60 requests an hour. A later run sends these samples again, as long as they are still within its days."
+                }
+              }
+            },
+            "description": "More than 60 requests of yours in this clock hour",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the next clock hour",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "trainsync could not store the samples just now. A later run sends them again, as long as they are still within its days."
+                }
+              }
+            },
+            "description": "The database did not take the samples; nothing was stored"
+          }
+        },
+        "security": [
+          {
+            "HealthIngestToken": []
+          }
+        ],
+        "summary": "Send Apple Health samples",
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/v1/me": {
       "delete": {
         "description": "Needs the password. Signs out everywhere and unlinks Telegram at once; a background job then revokes Strava and deletes every row of the account. The owner account cannot be deleted here.",
@@ -13791,6 +17741,618 @@
           }
         ],
         "summary": "Change the display name or time zone",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/v1/me/apple-health": {
+      "get": {
+        "description": "Where your iOS Shortcut sends your Health samples, whether you have a health token, and when a request with it last arrived and last brought data; never the token itself.",
+        "operationId": "connection_v1_me_apple_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppleHealthOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "My Apple Health connection",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/v1/me/apple-health/imports": {
+      "get": {
+        "description": "Your imports, newest first. An import's row is kept for 30 days after it ended, then deleted; its file was deleted when it ended.",
+        "operationId": "list_imports_v1_me_apple_health_imports_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "My imports of Apple Health exports",
+        "tags": [
+          "me"
+        ]
+      },
+      "post": {
+        "description": "Opens an import of the file that the Health app's Export All Health Data makes, of `size` bytes, and answers, once, where to send the file and the value of the `Authorization` header to send it with. The browser sends the file in pieces of at most `piece_bytes` (8,388,608) to `PUT <upload_url>/pieces/<offset>`, each at the byte where the upload stands, which `GET <upload_url>` answers. Those two routes take that token and nothing else, and the token opens no other route; it ends when the import ends, and 24 hours after the open at the latest. Only its SHA-256 is stored.\n\nWith the last piece the file is read on the server: weight, body fat percentage, lean body mass, height and resting heart rate as samples, steps and active energy as one total a day. The file is deleted when the import ends, however it ends.\n\nYou have at most one import that has not ended, and open at most 3 in 24 hours. The files of every user's imports that have not ended share a bound (`HEALTH_IMPORT_TOTAL_BYTES`), and the disk must keep 256 MiB free beside them.",
+        "operationId": "open_import_v1_me_apple_health_imports_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportOpenIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportOpenedOut"
+                }
+              }
+            },
+            "description": "The import, shown once with its token",
+            "headers": {
+              "Cache-Control": {
+                "description": "`no-store`: the answer holds a secret",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "import_open": {
+                    "value": {
+                      "code": "import_open",
+                      "detail": "You have an import that has not ended. Go on with its upload, or wait until it has been read, or cancel it first.",
+                      "id": 11
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportRefusalOut"
+                }
+              }
+            },
+            "description": "You have an import that has not ended: `id` is that one"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "too_large": {
+                    "value": {
+                      "code": "too_large",
+                      "detail": "trainsync takes an export of up to 1 GB (1,073,741,824 bytes). This file is larger."
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportRefusalOut"
+                }
+              }
+            },
+            "description": "The file is larger than `HEALTH_IMPORT_MAX_BYTES`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "too_many_imports": {
+                    "value": {
+                      "code": "too_many_imports",
+                      "detail": "At most three imports can be started in 24 hours. Try again later."
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportRefusalOut"
+                }
+              }
+            },
+            "description": "You opened 3 imports in the last 24 hours",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the oldest of those is 24 hours old",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "no_room": {
+                    "value": {
+                      "code": "no_room",
+                      "detail": "The server has no room for this file just now. Try again in an hour."
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportRefusalOut"
+                }
+              }
+            },
+            "description": "The files of the imports that have not ended would pass `HEALTH_IMPORT_TOTAL_BYTES`, or the disk would keep less than 256 MiB free",
+            "headers": {
+              "Retry-After": {
+                "description": "`3600`: an hour",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Open an import of an Apple Health export",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/v1/me/apple-health/imports/{import_id}": {
+      "delete": {
+        "description": "Cancels an import that has not ended: its token stops at once, a read in progress stops, and its file is deleted. Samples and totals stored before stay.",
+        "operationId": "cancel_import_v1_me_apple_health_imports__import_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "examples": [
+                12
+              ],
+              "title": "Import Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Cancelled"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "import not found"
+                }
+              }
+            },
+            "description": "No import of yours has this id"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "import_ended": {
+                    "value": {
+                      "code": "import_ended",
+                      "detail": "This import has ended; there is nothing to cancel.",
+                      "state": "done"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportRefusalOut"
+                }
+              }
+            },
+            "description": "The import has ended: `state` says how"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Cancel an import",
+        "tags": [
+          "me"
+        ]
+      },
+      "get": {
+        "description": "Where the import stands: how much of the file has arrived and has been read, and what the read stored and left out, by fixed codes; never a name, a value or a date from the file. `error` says why a failed import failed, `error_text` what that means.",
+        "operationId": "get_import_v1_me_apple_health_imports__import_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "examples": [
+                12
+              ],
+              "title": "Import Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "import not found"
+                }
+              }
+            },
+            "description": "No import of yours has this id"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "One of my imports",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/v1/me/apple-health/imports/{import_id}/token": {
+      "post": {
+        "description": "For a page that was closed or reloaded during an upload: a new token for the same upload, shown once, with the bytes the server has. The token before it stops at once. The end of the upload does not move: 24 hours after the open. The new token opens `/v1/health/imports/<id>` and its pieces, as the first one did.",
+        "operationId": "new_upload_token_v1_me_apple_health_imports__import_id__token_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "examples": [
+                12
+              ],
+              "title": "Import Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportTokenOut"
+                }
+              }
+            },
+            "description": "The new token, shown once",
+            "headers": {
+              "Cache-Control": {
+                "description": "`no-store`: the answer holds a secret",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "import not found"
+                }
+              }
+            },
+            "description": "No import of yours has this id"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_uploading": {
+                    "value": {
+                      "code": "not_uploading",
+                      "detail": "This import takes no more pieces, so it needs no new token."
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportRefusalOut"
+                }
+              }
+            },
+            "description": "The upload has ended: the whole file is there, or the import has ended"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Give an upload a new token",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/v1/me/apple-health/token": {
+      "delete": {
+        "description": "Removes the token: the next request of your Shortcut is refused. The samples and totals stored so far stay. Answers the same when no token is set.",
+        "operationId": "remove_token_v1_me_apple_health_token_delete",
+        "responses": {
+          "204": {
+            "description": "No health token is set now"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Remove my health token",
+        "tags": [
+          "me"
+        ]
+      },
+      "post": {
+        "description": "Makes a token for your iOS Shortcut (32 random bytes) and answers, once, the address and the `Authorization` header value to put into it. The token opens `POST /v1/health/ingest` and no other route. Only its SHA-256 is stored, so it cannot be shown again: make a new one if it is lost. Every call replaces the token before it, which stops working at once, and the two times of `GET /v1/me/apple-health` start anew.",
+        "operationId": "create_token_v1_me_apple_health_token_post",
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthTokenOut"
+                }
+              }
+            },
+            "description": "The new token, shown once",
+            "headers": {
+              "Cache-Control": {
+                "description": "`no-store`: the answer holds a secret",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Make a new health token",
         "tags": [
           "me"
         ]
@@ -16287,6 +20849,664 @@
         ]
       }
     },
+    "/v1/nutrition/tdee": {
+      "get": {
+        "description": "Estimates a day's energy expenditure from the food log and the daily weights: the mean intake of the logged days minus the slope of the weight times 7700 kcal per kg. It reads local days up to yesterday, in up to four windows of 14 to 21 days that end a week apart, and smooths them from the oldest on, each new one counting one third (ADR 0046). Where the data gives no estimate, `status` is `insufficient_data` and `gap` says what is missing; nothing is guessed, and a missing profile is an answer too. The expenditure of `/v1/nutrition/summary` is another estimate, from the profile and the activities.",
+        "operationId": "get_tdee_v1_nutrition_tdee_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TdeeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Estimated daily expenditure",
+        "tags": [
+          "nutrition"
+        ]
+      }
+    },
+    "/v1/proposals": {
+      "get": {
+        "description": "Your proposals, newest first, keyset-paginated by id: pass `next_before` back as `before`. A proposal holds typed changes and the reasons for them: to a program (ADR 0043), or for `kind` `nutrition` to the calorie and protein targets of `/v1/nutrition/profile` (ADR 0046). Nothing changes until you approve it, except minor changes to a program while `auto_apply_minor` of `/v1/me/settings` is on (ADR 0045).",
+        "operationId": "list_proposals_v1_proposals_get",
+        "parameters": [
+          {
+            "description": "Only these; omitted: all",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ProposalStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only these; omitted: all",
+              "examples": [
+                "pending"
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "description": "Only this program's; omitted: all",
+            "in": "query",
+            "name": "program_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this program's; omitted: all",
+              "examples": [
+                3
+              ],
+              "title": "Program Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Proposals with a lower id: `next_before` of the page before",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Proposals with a lower id: `next_before` of the page before",
+              "examples": [
+                11
+              ],
+              "title": "Before"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "List proposals",
+        "tags": [
+          "proposals"
+        ]
+      }
+    },
+    "/v1/proposals/draft": {
+      "post": {
+        "description": "Sends what you wrote in `request` to Anthropic, an AI provider, with the plan of your active program: its goal and weekdays, and each exercise with its muscle, equipment, sets, reps and rest. Your body weight, your food, the weights you lifted, your name and the names you gave are not sent. The model answers with changes to sets, rep ranges, rests or exercises. The rules judge each one: what stands becomes one pending proposal with `source` `llm`, what does not is named in `left_out`. Nothing changes until you approve it (ADR 0047). It can take up to 25 seconds.",
+        "operationId": "draft_changes_v1_proposals_draft_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "llm_disabled"
+                }
+              }
+            },
+            "description": "Drafts are off on this server (`llm_disabled`, whatever the fields of the body hold), or you have no active program (`no active program`)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "proposal_pending"
+                }
+              }
+            },
+            "description": "A proposal for the program waits for you (`proposal_pending`): approve or reject it first; or the program changed while the model answered (`program_changed`)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "mentions_pain"
+                }
+              }
+            },
+            "description": "`request` speaks of pain or illness (`mentions_pain`) or of distress (`mentions_distress`), and was not sent; or the body is not valid, with the list of errors"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "llm_daily_limit"
+                }
+              }
+            },
+            "description": "Your drafts and explanations of today, in your time zone, are used up (`llm_daily_limit`)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "llm_unavailable"
+                }
+              }
+            },
+            "description": "The AI provider did not answer (`llm_unavailable`), not within 25 seconds (`llm_timeout`), or with nothing that can be used (`llm_no_answer`). Nothing was stored"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Ask for changes to the active program",
+        "tags": [
+          "proposals"
+        ]
+      }
+    },
+    "/v1/proposals/{proposal_id}": {
+      "get": {
+        "operationId": "get_proposal_v1_proposals__proposal_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "examples": [
+                12
+              ],
+              "title": "Proposal Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "proposal not found"
+                }
+              }
+            },
+            "description": "No such proposal of yours"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Get a proposal",
+        "tags": [
+          "proposals"
+        ]
+      }
+    },
+    "/v1/proposals/{proposal_id}/approve": {
+      "post": {
+        "description": "Applies every change, or the ones `changes` names, as one new version of the program with `change_source` `engine`, or `llm` for a proposal with `source` `llm`, and the `rule` of each reason that went in as its reason. The changes of a reason with `atomic` are applied together or not at all. For `kind` `nutrition` it writes the targets into the nutrition profile instead and changes nothing else there; `before` of each change keeps the target it replaced. A proposal is decided once, and can no longer be approved once it is `stale`.",
+        "operationId": "approve_proposal_v1_proposals__proposal_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "examples": [
+                12
+              ],
+              "title": "Proposal Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "unknown exercise ids: [999]"
+                }
+              }
+            },
+            "description": "An exercise the changes plan does not exist any more"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "proposal not found"
+                }
+              }
+            },
+            "description": "No such proposal of yours"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "proposal_stale"
+                }
+              }
+            },
+            "description": "It was decided before (`proposal_decided`), or what it was computed from has changed since it was made, or it is too old, as `stale` says (`proposal_stale`)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "incomplete_group"
+                }
+              }
+            },
+            "description": "`changes` names one it does not hold (`unknown_change`), a part of the changes that go together (`incomplete_group`) or a selection the program cannot take (`selection_not_applicable`); or the body is not valid, with the list of errors"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Approve a proposal",
+        "tags": [
+          "proposals"
+        ]
+      }
+    },
+    "/v1/proposals/{proposal_id}/explanation": {
+      "post": {
+        "description": "A short text in your language on why the proposal changes what it does, for a proposal of any `status`. For `kind` `program` it sends the exercises and the numbers of the changes and their reasons to Anthropic, an AI provider, the weights you lifted among them; the names you gave and your body weight are not sent. Every number of the text is one of those sent, or the text is not shown. For `kind` `nutrition` it is a fixed text from the reasons, and nothing is sent. The text is not stored: each call makes it anew (ADR 0047).",
+        "operationId": "explain_proposal_v1_proposals__proposal_id__explanation_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "examples": [
+                12
+              ],
+              "title": "Proposal Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplanationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "llm_disabled"
+                }
+              }
+            },
+            "description": "Explanations are off on this server (`llm_disabled`), or no such proposal of yours (`proposal not found`)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "llm_daily_limit"
+                }
+              }
+            },
+            "description": "Your drafts and explanations of today, in your time zone, are used up (`llm_daily_limit`)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "llm_no_answer"
+                }
+              }
+            },
+            "description": "The AI provider did not answer (`llm_unavailable`), not within 25 seconds (`llm_timeout`), or with a text that cannot be shown (`llm_no_answer`); never for `kind` `nutrition`"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Explain a proposal",
+        "tags": [
+          "proposals"
+        ]
+      }
+    },
+    "/v1/proposals/{proposal_id}/reject": {
+      "post": {
+        "description": "Changes nothing in the program. The body, and the note in it, are optional.",
+        "operationId": "reject_proposal_v1_proposals__proposal_id__reject_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "examples": [
+                12
+              ],
+              "title": "Proposal Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "note": {
+                  "value": {
+                    "note": "Not this week"
+                  }
+                }
+              },
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RejectIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "sign in or send a valid API key"
+                }
+              }
+            },
+            "description": "Not signed in: no valid session token (`Authorization: Bearer`) or `X-API-Key`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "proposal not found"
+                }
+              }
+            },
+            "description": "No such proposal of yours"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "proposal_decided"
+                }
+              }
+            },
+            "description": "It was decided before (`proposal_decided`)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Reject a proposal",
+        "tags": [
+          "proposals"
+        ]
+      }
+    },
     "/v1/stats/heatmap": {
       "get": {
         "description": "One entry per local day: of `year` (1 January to 31 December, cut at today), or without `year` of the last 12 months up to today. Training minutes (activities' moving time plus workout durations), sessions and the check-in status; never a future day. An activity that a workout links to (such as the Strava twin of a Hevy workout) counts once, as that workout, with the workout's minutes.",
@@ -18085,7 +23305,7 @@
     },
     "/v1/training/programs/active/next-day": {
       "get": {
-        "description": "The program day that is up next, in rotation: the day after the one the latest workout followed (wrapping around), the first day if none, or the day of a still-open workout. Planned exercises come with the double-progression suggestion (ADR 0018). `404` when no program is active.",
+        "description": "The program day that is up next, in rotation: the day after the one the latest workout followed (wrapping around), the first day if none, or the day of a still-open workout. Planned exercises come with the double-progression suggestion (ADR 0018), or once with the weight a proposal set (ADR 0045). `404` when no program is active.",
         "operationId": "next_day_v1_training_programs_active_next_day_get",
         "responses": {
           "200": {
@@ -18718,7 +23938,7 @@
     },
     "/v1/training/programs/{program_id}/versions": {
       "get": {
-        "description": "Every version of the program, newest first, keyset-paginated by number: pass `next_before` back as `before`. Each change of the program's content is one version: its creation, an edit that changed something, a revert (ADR 0043).",
+        "description": "Every version of the program, newest first, keyset-paginated by number: pass `next_before` back as `before`. Each change of the program's content is one version: its creation, an edit that changed something, a revert (ADR 0043), or an approved or automatically applied proposal (ADR 0045).",
         "operationId": "list_program_versions_v1_training_programs__program_id__versions_get",
         "parameters": [
           {

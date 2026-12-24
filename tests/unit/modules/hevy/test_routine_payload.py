@@ -130,7 +130,7 @@ def test_the_weight_after_each_action(
         sessions, 8, 12, planned_sets=3, start_weight_kg=None if start is None else Decimal(start)
     )
     assert found.action is action
-    planned = _planned(SuggestionOut.from_suggestion(found), start)
+    planned = _planned(SuggestionOut.from_suggestion(found, from_proposal=False), start)
 
     sent = _sent(_day(routine_exercise(planned, "T-BENCH")))
 

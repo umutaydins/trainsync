@@ -4,7 +4,8 @@ to its target. Pure: `goal_series.py` builds the series; an answer rounds, this 
 The slope is `body.slope_per_week`'s, per day. A goal is `down` when its target lies below its
 start (below the current value without a start). `achieved` once the current value reached the
 target; `insufficient_data` without a current value or with fewer than 2 points that hold data,
-and then nothing is projected.
+and then nothing is projected. A line so flat that it reaches the target only after the last day a
+date can name gives no date: rounding leaves one of values that are all the same.
 """
 
 import math
@@ -58,12 +59,19 @@ def project(
         value = current + slope * (target_date - last_day).days
     on_date = None
     if not reached and slope is not None and (slope < 0 if down else slope > 0):
-        on_date = last_day + timedelta(days=math.ceil((target - current) / slope))
+        on_date = _days_after(last_day, (target - current) / slope)
     on_track = None
     if target_date is not None:
         on_track = reached or (value is not None and (value <= target if down else value >= target))
     status = GoalStatus.ACHIEVED if reached else GoalStatus.OK
     return Progress(status, pct, rate, value, on_date, on_track)
+
+
+def _days_after(day: date, days: float) -> date | None:
+    """The day on which that many days have passed; None after the last day a date can name."""
+    if days > (date.max - day).days:
+        return None
+    return day + timedelta(days=math.ceil(days))
 
 
 def _progress_pct(start: float | None, current: float, target: float) -> float | None:

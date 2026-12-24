@@ -1,7 +1,7 @@
 import "server-only";
 
 import { nutritionApi } from "@/features/nutrition/api";
-import type { DayLog, DaySummary, Food, FoodList, Meal, Profile, RangeSummary } from "@/features/nutrition/types";
+import type { DayLog, DaySummary, Food, FoodList, Meal, Profile, RangeSummary, Tdee } from "@/features/nutrition/types";
 import { addDays, weekStart } from "@/features/nutrition/types";
 import { type Loaded, load } from "@/lib/api";
 
@@ -31,6 +31,8 @@ export interface FoodDay {
   favorites: Food[];
   recent: Food[];
   profile: Profile | null;
+  /** The estimate of what the user burns, from the log and the weights (ADR 0046). */
+  tdee: Loaded<Tdee>;
   defaultMeal: Meal;
 }
 
@@ -63,12 +65,13 @@ export function recentFoods(logs: DayLog[]): Food[] {
 /** Every read of the Food page in parallel; each block fails on its own. */
 export async function loadFoodDay(date: string, today: string, hour: number): Promise<FoodDay> {
   const monday = weekStart(date);
-  const [summary, log, weekly, favorites, profile, ...previous] = await Promise.all([
+  const [summary, log, weekly, favorites, profile, tdee, ...previous] = await Promise.all([
     load(() => nutritionApi.summary(date)),
     load(() => nutritionApi.log(date)),
     load(() => nutritionApi.weekly(monday, addDays(monday, 6))),
     load<FoodList>(() => nutritionApi.favorites()),
     load(() => nutritionApi.profile()),
+    load(() => nutritionApi.tdee()),
     ...Array.from({ length: RECENT_DAYS }, (_, i) => load(() => nutritionApi.log(addDays(date, -i)))),
   ]);
   return {
@@ -80,6 +83,7 @@ export async function loadFoodDay(date: string, today: string, hour: number): Pr
     favorites: favorites.ok ? favorites.data.items : [],
     recent: recentFoods(previous.flatMap((day) => (day.ok ? [day.data] : []))),
     profile: profile.ok ? profile.data : null,
+    tdee,
     defaultMeal: mealAt(hour),
   };
 }

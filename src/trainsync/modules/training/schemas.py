@@ -23,6 +23,11 @@ from trainsync.modules.training.repository import WorkoutKeyset
 
 # Weights are exact decimals in the database and in requests; responses send JSON numbers.
 Kg = Annotated[Decimal, PlainSerializer(float, return_type=float, when_used="json")]
+# A planned exercise's `start_weight_kg` where it is read (ADR 0018, ADR 0045).
+START_WEIGHT_DESCRIPTION = (
+    "The weight of the first session; null: none. One that a proposal changed is also the weight "
+    "of the next session of this exercise on this day, once (ADR 0045)"
+)
 WeightIn = Annotated[
     Decimal,
     Field(ge=0, le=500, multiple_of=Decimal("0.25"), description="kg, 0-500 in 0.25 steps"),

@@ -16,10 +16,14 @@ import httpx
 from pydantic import BaseModel, SecretStr
 
 from trainsync.modules.activities.router import ActivityDetail, ActivityPage
+from trainsync.modules.body.schemas import TrendOut
 from trainsync.modules.chat.router import ChatOwner, LinkIn
 from trainsync.modules.checkin.router import CheckinIn, CheckinOut, CheckinSummary
 from trainsync.modules.coach.mode import CURRENT_USER
 from trainsync.modules.nutrition.schemas import DaySummary, FoodList, FoodLookup, LogIn, LogOut
+from trainsync.modules.proposals.llm.schemas import ExplanationOut
+from trainsync.modules.proposals.schemas import ApproveIn, ProposalOut, RejectIn
+from trainsync.modules.stats.goal_schemas import GoalList, GoalProgressOut
 from trainsync.modules.stats.periods import Period
 from trainsync.modules.stats.totals import ActivitySummary, StatsSummary, WeeklyStats
 from trainsync.modules.sync.router import SyncStatusOut
@@ -34,14 +38,19 @@ from trainsync.modules.users.schemas import SettingsOut, SettingsPatch
 ACTING_USER_HEADER = "X-Acting-User"
 HTTP_BAD_REQUEST = 400
 HTTP_NOT_FOUND = 404
+HTTP_UNPROCESSABLE = 422
+# The API gives a language model 25 seconds; every other call keeps the client's own 10.
+EXPLANATION_TIMEOUT = httpx.Timeout(connect=3.0, read=30.0, write=10.0, pool=5.0)
 
 
 class ReadApiError(Exception):
-    """The API answered with an error or could not be reached."""
+    """The API answered with an error or could not be reached (`status` None). `code` is the reason
+    it gave, such as `proposal_stale`; it is no part of the text, which goes into log lines."""
 
-    def __init__(self, message: str, status: int | None = None) -> None:
+    def __init__(self, message: str, status: int | None = None, code: str | None = None) -> None:
         super().__init__(message)
         self.status = status
+        self.code = code
 
 
 class ReadApi:
@@ -63,6 +72,16 @@ class ReadApi:
     async def progress(self, period: Period) -> StatsSummary:
         """The progress summary of the acting user (P8.11)."""
         return await self._get("/v1/stats/summary", {"period": period.value}, StatsSummary)
+
+    async def trend(self) -> TrendOut:
+        """The trend weight as of today (P9.9)."""
+        return await self._get("/v1/body/trend", {}, TrendOut)
+
+    async def active_goals(self) -> GoalList:
+        return await self._get("/v1/goals", {"active": "true"}, GoalList)
+
+    async def goal_progress(self, goal_id: int) -> GoalProgressOut:
+        return await self._get(f"/v1/goals/{goal_id}/progress", {}, GoalProgressOut)
 
     async def weekly(self, start: date, end: date, sport_type: str | None = None) -> WeeklyStats:
         params = _params(start=start, end=end, sport_type=sport_type)
@@ -88,8 +107,9 @@ class ReadApi:
 
     # ---------------------------------------------------------------- training (P6.8)
 
-    async def exercises(self, q: str) -> ExerciseList:
-        return await self._get("/v1/training/exercises", {"q": q}, ExerciseList)
+    async def exercises(self, q: str | None = None) -> ExerciseList:
+        params = {} if q is None else {"q": q}
+        return await self._get("/v1/training/exercises", params, ExerciseList)
 
     async def next_day(self) -> NextDay | None:
         """The active program's next day, or None when no program is active."""
@@ -157,7 +177,25 @@ class ReadApi:
         params = {"to": today.isoformat()}
         return await self._get("/v1/checkins/summary", params, CheckinSummary)
 
-    # ---------------------------------------------------------------- transport
+    # ---------------------------------------------------------------- proposals (P9.9)
+
+    async def proposal(self, proposal_id: int) -> ProposalOut:
+        return await self._get(f"/v1/proposals/{proposal_id}", {}, ProposalOut)
+
+    async def approve_proposal(self, proposal_id: int) -> ProposalOut:
+        """Every change of it."""
+        body = ApproveIn().model_dump(mode="json")
+        return await self._send("POST", f"/v1/proposals/{proposal_id}/approve", body, ProposalOut)
+
+    async def reject_proposal(self, proposal_id: int) -> ProposalOut:
+        body = RejectIn().model_dump(mode="json")
+        return await self._send("POST", f"/v1/proposals/{proposal_id}/reject", body, ProposalOut)
+
+    async def explain_proposal(self, proposal_id: int) -> ExplanationOut:
+        """Why it changes what it does. Of a program's proposal: one paid request (ADR 0047)."""
+        path = f"/v1/proposals/{proposal_id}/explanation"
+        response = await self._request("POST", path, http_timeout=EXPLANATION_TIMEOUT)
+        return ExplanationOut.model_validate(response.json())
 
     # ---------------------------------------------------------------- chats and settings (P8.4)
 
@@ -187,6 +225,8 @@ class ReadApi:
         changes = body.model_dump(mode="json", exclude_unset=True)
         return await self._send("PATCH", "/v1/me/settings", changes, SettingsOut)
 
+    # ---------------------------------------------------------------- transport
+
     async def _get[M: BaseModel](self, path: str, params: dict[str, Any], model: type[M]) -> M:
         response = await self._request("GET", path, params=params)
         return model.model_validate(response.json())
@@ -211,7 +251,9 @@ class ReadApi:
         *,
         params: dict[str, Any] | None = None,
         body: dict[str, Any] | None = None,
+        http_timeout: httpx.Timeout | None = None,
     ) -> httpx.Response:
+        timeout: Any = httpx.USE_CLIENT_DEFAULT if http_timeout is None else http_timeout
         try:
             response = await self._http.request(
                 method,
@@ -219,14 +261,25 @@ class ReadApi:
                 params=params,
                 json=body,
                 headers=self._headers(),
+                timeout=timeout,
             )
         except httpx.HTTPError as exc:
             raise ReadApiError(f"{method} {path}: {type(exc).__name__}") from None
         if response.status_code not in (200, 201, 204):
-            raise ReadApiError(
-                f"{method} {path}: HTTP {response.status_code}", response.status_code
-            )
+            status = response.status_code
+            raise ReadApiError(f"{method} {path}: HTTP {status}", status, _code(response))
         return response
+
+
+def _code(response: httpx.Response) -> str | None:
+    """The `detail` of an error of the API; None for a list of validation errors, and for an answer
+    that is not the API's (a gateway's page)."""
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    detail = body.get("detail") if isinstance(body, dict) else None
+    return detail if isinstance(detail, str) else None
 
 
 def _params(

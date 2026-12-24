@@ -53,6 +53,12 @@ class Key(StrEnum):
     PROGRESS_DOWN = "progress.down"
     PROGRESS_FLAT = "progress.flat"
     PROGRESS_RECOVERY = "progress.recovery"
+    # The week's own lines (P9.9, ADR 0048), in Monday's digest and in /progress. The plan is the
+    # program's of today, whatever it was in that week.
+    PROGRESS_NO_TRAINING = "progress.no_training"
+    PROGRESS_RUNNING = "progress.running"
+    PROGRESS_PLAN = "progress.plan"
+    PROGRESS_PLAN_SO_FAR = "progress.plan_so_far"
 
     TOTALS = "totals"
     ACTIVITY_ONE = "unit.activity_one"
@@ -159,6 +165,14 @@ class Key(StrEnum):
     COACH_ACTION_PLANNED = "coach.action.planned"
     COACH_ACTION_FALLBACK = "coach.action.fallback"
     COACH_FREE_WORKOUT = "coach.free_workout"
+    # A proposal of the weekly review (P9.9, ADR 0048): its reasons and changes are in the neutral
+    # layer. `PROPOSAL_APPLIED` is the title over minor changes the review applied by itself.
+    PROPOSAL_TITLE = "proposal.title"
+    PROPOSAL_APPLIED = "proposal.applied"
+    PROPOSAL_FOOTER = "proposal.footer"
+    # The answer to a press that went through on a program's proposal.
+    PROPOSAL_APPROVED = "proposal.approved"
+    PROPOSAL_REJECTED = "proposal.rejected"
 
 
 def _fields(*names: str) -> frozenset[str]:
@@ -204,6 +218,10 @@ FIELDS: Mapping[Key, frozenset[str]] = {
     Key.PROGRESS_DOWN: _fields("percent"),
     Key.PROGRESS_FLAT: _fields(),
     Key.PROGRESS_RECOVERY: _fields(),
+    Key.PROGRESS_NO_TRAINING: _fields(),
+    Key.PROGRESS_RUNNING: _fields("distance"),
+    Key.PROGRESS_PLAN: _fields("done", "planned"),
+    Key.PROGRESS_PLAN_SO_FAR: _fields("done", "planned"),
     Key.TOTALS: _fields("count", "noun", "distance", "time", "elevation"),
     Key.ACTIVITY_ONE: _fields(),
     Key.ACTIVITY_MANY: _fields(),
@@ -296,6 +314,11 @@ FIELDS: Mapping[Key, frozenset[str]] = {
     Key.COACH_ACTION_PLANNED: _fields("day", "time"),
     Key.COACH_ACTION_FALLBACK: _fields(),
     Key.COACH_FREE_WORKOUT: _fields(),
+    Key.PROPOSAL_TITLE: _fields(),
+    Key.PROPOSAL_APPLIED: _fields(),
+    Key.PROPOSAL_FOOTER: _fields(),
+    Key.PROPOSAL_APPROVED: _fields(),
+    Key.PROPOSAL_REJECTED: _fields(),
 }
 
 # Answers that stay calm in every tone: no pushing on rest or on being sick or injured

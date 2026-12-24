@@ -65,7 +65,8 @@ src/trainsync/
     hevy/          #   Hevy HTTP client (key per call), models, 5-minute budget (ADR 0040)
     resilience/    #   retry policy and circuit breaker shared by strava/ and hevy/
     telegram/      #   Bot API client, Telegram notifier
-    anthropic/     #   Claude Messages API call, the assistant's tool definitions
+    anthropic/     #   Claude Messages API calls: the assistant with its tool definitions, one request
+                   #   for a draft or an explanation of a proposal; the daily limit per user
     openfoodfacts/ #   product lookup
   modules/         # one package per domain: router.py, schemas.py, repository.py, models.py,
                    # tasks.py (worker jobs) where they apply; models.py = the tables
@@ -81,24 +82,41 @@ src/trainsync/
                    #   body measurement read, the routine push (one folder and a routine per
                    #   program day, once-only creates, paced under Hevy's limits) and the program
                    #   day of a workout from a pushed routine (/v1/me/hevy, /webhooks/hevy)
+    apple_health/  #   Apple Health by an iOS Shortcut: one token per user, stored as its SHA-256,
+                   #   which opens the ingest and no other route (/v1/me/apple-health,
+                   #   /v1/health/ingest, ADR 0049); samples and totals are written by body/;
+                   #   the import of the Health app's export (P9.3, ADR 0050): an upload in pieces
+                   #   under a token of its own, straight from the browser (/v1/me/apple-health/
+                   #   imports, /v1/health/imports), read as a stream by a worker job, swept
     training/      #   exercises, programs and their versions (snapshot, diff, revert), workouts,
                    #   sets, progression, plates (/v1/training)
     body/          #   body measurements (sample, day and Hevy keys), the value per local day, trend
-                   #   weight, lean mass (/v1/body); own layer between training and activities
-                   #   (ADR 0042)
+                   #   weight, lean mass, one total per day of steps and of active energy (/v1/body);
+                   #   own layer between training and activities (ADR 0042, ADR 0049)
     checkin/       #   daily check-ins, streaks (/v1/checkins)
-    nutrition/     #   foods, favourites, logs, energy balance (/v1/nutrition)
+    nutrition/     #   foods, favourites, logs, energy balance, the estimate of what a user burns from
+                   #   the log and the weights (/v1/nutrition, ADR 0046)
     coach/         #   voice, guardrails, savage lines; packs/ = message packs (tr/en, tones)
     users/         #   /v1/me: profile, password, sessions, per-user settings, export, deletion
     admin/         #   owner-only /v1/admin: invites, accounts, reset links
     stats/         #   weekly totals and progress statistics (/v1/stats), SQL per local day,
                    #   Redis cache keyed by the trigger-bumped user_data_versions (ADR 0038);
-                   #   goals and their progress (/v1/goals, ADR 0042); own layer between chat
-                   #   and admin|users
+                   #   goals and their progress (/v1/goals, ADR 0042); own layer between
+                   #   proposals and admin|users
+    proposals/     #   proposed program changes: the weekly review (hourly cron, Sunday from 20:00
+                   #   local) and its eight fixed rules, typed changes with their reasons, approved
+                   #   (all or some, as one program version) or rejected by the user, minor ones
+                   #   applied for a user who lets it (/v1/proposals, ADR 0045); nutrition/ =
+                   #   calorie and protein targets, a weekly job of their own, hard limits first,
+                   #   never applied without the user (ADR 0046); llm/ = drafts by a language model
+                   #   that the rules judge, and explanations, only when the user asks, off unless
+                   #   PROPOSALS_LLM_ENABLED (ADR 0047); own layer between chat and stats
     chat/          #   Telegram conversation over the read API (bot features, read-API client),
-                   #   chat links (/v1/me/telegram, /v1/telegram/chats)
+                   #   chat links (/v1/me/telegram, /v1/telegram/chats), a proposal's message with
+                   #   its buttons and what a press does, the week's message (ADR 0048)
     notifications/ #   worker senders per user: new activity, Hevy workout summary, check-in,
-                   #   coach, stack alerts
+                   #   coach, weekly and monthly digest, the proposals of a review (ADR 0048),
+                   #   stack alerts
     models.py      #   imports every models.py (complete Base.metadata)
   entrypoints/     # thin composition roots
     api/           #   app factory, middleware (incl. demo read-only), health, router registry

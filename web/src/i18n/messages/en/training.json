@@ -83,6 +83,9 @@
     "meta": "{goal} · {days} days · {weeks} weeks",
     "edit": "Edit",
     "editLabel": "Edit {name}",
+    "history": "History",
+    "historyLabel": "Version history of {name}",
+    "proposalWaits": "A proposal of the weekly review waits",
     "activate": "Activate",
     "activateLabel": "Activate {name}",
     "activated": "Program activated. Start a day from Today.",
@@ -194,6 +197,77 @@
       "entriesCaption": "Body weight entries",
       "date": "Date",
       "weightColumn": "Weight"
+    }
+  },
+  "versions": {
+    "title": "Version history",
+    "back": "Programs",
+    "loadFailed": "Could not load the history",
+    "current": "Your program is at version {version}. Every change is a new version; going back to one is a new version too.",
+    "list": "Versions of {name}",
+    "version": "Version {version}",
+    "now": "Now",
+    "by": {
+      "created": "Created",
+      "user": "You",
+      "engine": "Weekly review",
+      "llm": "A draft you asked for and approved"
+    },
+    "restored": "Back to version {version}",
+    "why": "Why:",
+    "rules": {
+      "deload": "lighter after harder sessions",
+      "deload_end": "the set back after a lighter time",
+      "stalled_lift": "a lift that stopped moving",
+      "overperformance": "reps well past the plan",
+      "low_adherence": "fewer planned days trained",
+      "goal_volume_cut": "strength fell, sets cut",
+      "template_switch": "a strength goal on a muscle-growth program",
+      "volume_rebalance": "a muscle's weekly sets",
+      "llm_draft": "changes you asked for"
+    },
+    "showChanges": "Show changes",
+    "hideChanges": "Hide changes",
+    "loadingChanges": "Loading the changes",
+    "revert": "Go back to this version",
+    "revertLabel": "Go back to version {version}",
+    "revertTitle": "Go back to version {version}?",
+    "revertBody": "Your program becomes what it was in version {version}, as a new version; the history keeps everything.",
+    "reverted": "Your program is like version {version} again, as version {now}.",
+    "already": "Your program is already like version {version}.",
+    "older": "Older versions",
+    "errors": {
+      "cannotRevert": "This version cannot be brought back: an exercise of it is gone, or it has no days.",
+      "notFound": "This version is not there.",
+      "failed": "That did not work. Try again."
+    }
+  },
+  "changes": {
+    "none": "No change of the content.",
+    "place": "{name}, day {day}: {parts}",
+    "day": "Day {day}: {what}",
+    "sets": "sets {before} → {after}",
+    "reps": "reps {before} → {after}",
+    "rest": "rest {before} → {after} s",
+    "load": "load {before} → {after}",
+    "loadNew": "load {after}",
+    "loadNone": "no start load",
+    "progression": "the other kind of progression",
+    "swap": "{before} → {after}, {plan}",
+    "add": "new: {name}, {plan}",
+    "remove": "out: {name}",
+    "order": "another order of the exercises",
+    "dayAdd": "new day, {name}, exercises: {count}",
+    "dayRemove": "the day goes, {name}",
+    "dayName": "{before} → {after}",
+    "dayTime": "another weekday or start time",
+    "name": "Name: {before} → {after}",
+    "goal": "Goal: {before} → {after}",
+    "weeks": "Weeks: {before} → {after}",
+    "aim": {
+      "strength": "strength",
+      "hypertrophy": "muscle growth",
+      "general": "general fitness"
     }
   }
 }

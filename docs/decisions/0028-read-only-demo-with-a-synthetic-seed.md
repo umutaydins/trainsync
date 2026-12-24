@@ -67,3 +67,23 @@ Food Facts, and must not drift from the real code (it is the same image).
 - Phase 9 extends `seed.py` with body measurements and proposals; the source test keeps it
   synthetic.
 - The demo stack costs ~1.2 GB of memory limits on the Mac next to production.
+
+## Update (P9.10, 2026-12-23)
+Accepted by the lead under the Hevy delegation (`docs/log/P9.10-brief.md`, Gate 1, A4), before the code; the owner
+reviews it at the checkpoint of Phase 9. P9.10 (part 1) read it against the demo as built and added the third point.
+- **The demo's proposals are computed, not seeded.** "Consequences" said that Phase 9 extends `seed.py` with body
+  measurements and proposals. `seed.py` gains facts alone: a weight goal, a running goal, body fat values and another
+  calorie target. The reset then lets the rules of ADR 0045 and ADR 0046 write the pending proposals from those rows,
+  in its one transaction. No proposal text is a constant of the seed, so the demo shows no advice that the rules
+  would not give; the source test goes on holding for what `seed.py` builds.
+- **The demo worker still runs the reset alone**: no weekly review and no review of the targets. A visitor's approval
+  or rejection is a write, and the middleware refuses it like every other.
+- **As built.** The reviews are of the last Sunday that is over in the demo's time zone, on a Sunday the one a week
+  before. The program, its version 1 and the goals are dated to the start of the twelve weeks, because the rules on
+  loads count no session before the version that planned it (ADR 0045). On all seven weekdays of a reset the rules
+  leave one proposal of each kind (`test_demo_reset.py`); a change to the seed after which one is missing turns that
+  test red. A reset on a Sunday leaves a proposal for the target that is eight days old on Monday: it is stale (ADR
+  0046) from midnight until the reset at 03:00 UTC (run of 2026-12-23, `docs/log/P9.10.md`).
+- Set aside: proposals written by hand in the stored form (advice nobody computed, which drifts from the rules); the
+  weekly review in the demo worker (a fresh demo would be empty until Sunday, and the worker would do more than
+  reset).

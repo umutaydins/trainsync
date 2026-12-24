@@ -56,7 +56,8 @@ export function ExerciseCard({
           {planned?.suggestion.weight_kg != null ? (
             <p className="mt-1 text-sm" data-testid="suggestion">
               {t("suggested")} <span className="font-semibold text-accent-ink">{fmt.kg(planned.suggestion.weight_kg)}</span>
-              <span className="text-muted"> · {t(`why.${planned.suggestion.action}`)}</span>
+              {/* A weight from an approved or applied proposal is not the progression's own step (P9.5). */}
+              <span className="text-muted"> · {planned.suggestion.from_proposal ? t("why.fromProposal") : t(`why.${planned.suggestion.action}`)}</span>
             </p>
           ) : null}
         </div>

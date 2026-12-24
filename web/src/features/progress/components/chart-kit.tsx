@@ -1,8 +1,12 @@
 "use client";
 
 import { useReducedMotion } from "motion/react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import type { ReactNode } from "react";
+import { ReferenceLine } from "recharts";
+
+import { type ChartGoal, goalInView } from "@/features/progress/body";
+import { formatDay } from "@/features/progress/format";
 
 /** Every progress chart takes this box; the skeletons reserve the same, so nothing shifts. */
 export const CHART_HEIGHT = 220;
@@ -102,4 +106,73 @@ export function ChartEmpty({ children, height = CHART_HEIGHT }: { children: Reac
       {children}
     </div>
   );
+}
+
+/** How a series is drawn, so that the legend shows the same mark: never colour alone. */
+export type LegendMark = "dot" | "ring" | "line" | "dash" | "bar";
+
+const MARK_CLASS: Record<LegendMark, string> = {
+  dot: "size-2 rounded-full",
+  ring: "size-2.5 rounded-full border-2",
+  line: "h-0.5 w-4 rounded-full",
+  dash: "w-4 border-t-2 border-dashed",
+  bar: "size-2.5 rounded-sm",
+};
+
+export interface LegendItem {
+  mark: LegendMark;
+  label: ReactNode;
+  /** A CSS colour (`var(--chart-1)`). */
+  color: string;
+}
+
+/** The legend of a chart: each series with the mark it is drawn with. */
+export function ChartLegend({ items }: { items: readonly LegendItem[] }) {
+  return (
+    <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+      {items.map((item, index) => {
+        const filled = item.mark === "dot" || item.mark === "line" || item.mark === "bar";
+        return (
+          <li key={index} className="flex items-center gap-1.5" data-mark={item.mark}>
+            <span
+              aria-hidden
+              className={MARK_CLASS[item.mark]}
+              style={filled ? { background: item.color } : { borderColor: item.color }}
+            />
+            {item.label}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** The colour of a goal's line: the text colour, so it reads in both themes beside every series. */
+export const GOAL_COLOR = "var(--text)";
+const GOAL_DASH = "6 4";
+
+/**
+ * A goal's legend item: "Goal 75 kg", its projected date while it is on its way, and, when its
+ * target is too far from the values to draw, that it is not drawn.
+ */
+export function useGoalLegend(): (goal: ChartGoal, amount: string, drawn: boolean) => LegendItem {
+  const t = useTranslations("progress.goalLine");
+  const locale = useLocale();
+  return (goal, amount, drawn) => {
+    const parts = [t("goal", { target: amount })];
+    if (goal.projected) parts.push(t("projection", { date: formatDay(locale, goal.projected, { day: "numeric", month: "short", year: "numeric" }) }));
+    if (!drawn) parts.push(t("notDrawn"));
+    return { mark: "dash", label: parts.join(" · "), color: GOAL_COLOR };
+  };
+}
+
+/** Whether a goal is drawn on a chart of `values` (see `goalInView`). */
+export function goalDrawn(goal: ChartGoal | null, values: readonly number[], pad: number): goal is ChartGoal {
+  return goal !== null && goalInView(values, goal.target, pad);
+}
+
+/** The goal's dashed line, for a chart's children (a plain element: Recharts reads its own children). */
+export function goalLine(goal: ChartGoal | null) {
+  if (!goal) return null;
+  return <ReferenceLine y={goal.target} stroke={GOAL_COLOR} strokeDasharray={GOAL_DASH} strokeWidth={1.5} ifOverflow="extendDomain" />;
 }

@@ -16,6 +16,9 @@ COPY alembic.ini ./
 COPY migrations ./migrations
 COPY fake_strava ./fake_strava
 COPY fake_hevy ./fake_hevy
+# The folder of the uploads of Apple Health exports (P9.3, HEALTH_IMPORT_DIR), the app user's
+# alone: Docker copies its owner and mode into a new volume mounted there.
+RUN install -d -o app -g app -m 700 /var/lib/trainsync/imports
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1

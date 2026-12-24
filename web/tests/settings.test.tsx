@@ -71,8 +71,10 @@ describe("Me hub", () => {
       "/me/security",
       "/me/coach",
       "/me/connections",
+      "/me/health",
       "/me/data",
     ]);
+    expect(within(nav).getByRole("link", { name: /Apple Health.*Your iPhone's Shortcut, its token and the import of your Health history/ })).toHaveAttribute("href", "/me/health");
     expect(screen.getByRole("link", { name: "Set up again" })).toHaveAttribute("href", "/onboarding");
     expect(screen.getByRole("link", { name: "Privacy" })).toHaveAttribute("href", "/privacy");
     expect(screen.getByRole("link", { name: "Terms" })).toHaveAttribute("href", "/terms");
@@ -232,9 +234,29 @@ describe("Coach & reminders", () => {
       init?.method === "PATCH" ? json(settings({ stats_digest_enabled: false })) : json({ line: "Go.", savage: false }),
     );
     renderUi(<CoachSettings initial={settings()} />);
-    await userEvent.click(screen.getByRole("switch", { name: "Weekly and monthly digest" }));
+    await userEvent.click(screen.getByRole("switch", { name: "Weekly and monthly digest, and proposals" }));
     await waitFor(() => expect(writes()).toEqual([{ call: "PATCH /api/ts/v1/me/settings", body: { stats_digest_enabled: false } }]));
-    await waitFor(() => expect(screen.getByRole("switch", { name: "Weekly and monthly digest" })).not.toBeChecked());
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Weekly and monthly digest, and proposals" })).not.toBeChecked());
+    // The digests' switch covers the proposals' messages too (ADR 0048).
+    expect(screen.getByText("Every Monday and on the 1st, and each proposal of the weekly review, in Telegram.")).toBeInTheDocument();
+  });
+
+  it("the weekly review's switch is off by default, says what counts as small and sends auto_apply_minor (P9.21, item 7)", async () => {
+    fetchMock.mockImplementation(async (url, init) =>
+      init?.method === "PATCH" ? json(settings({ auto_apply_minor: true, custom: ["auto_apply_minor"] })) : json({ line: "Go.", savage: false }),
+    );
+    renderUi(<CoachSettings initial={settings()} />);
+    const review = screen.getByRole("region", { name: "Weekly review" });
+    const toggle = within(review).getByRole("switch", { name: "Apply small program changes by themselves" });
+    expect(toggle).not.toBeChecked();
+    expect(toggle).toHaveAccessibleDescription(
+      "The weekly review then applies the changes of a reason without asking when every one of them is small: a rest time, or a weight within 5 % of the one you last lifted there. Everything else waits for you, and your calorie and protein targets always do.",
+    );
+    expect(within(review).getByRole("link", { name: "Your proposals" })).toHaveAttribute("href", "/proposals");
+    expect(document.getElementById("coach-review")).toHaveTextContent("Weekly review");
+    await userEvent.click(toggle);
+    await waitFor(() => expect(writes()).toEqual([{ call: "PATCH /api/ts/v1/me/settings", body: { auto_apply_minor: true } }]));
+    await waitFor(() => expect(within(review).getByRole("switch", { name: "Apply small program changes by themselves" })).toBeChecked());
   });
 
   it("sends the chosen country and shows the emergency number", async () => {

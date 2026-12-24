@@ -10,6 +10,10 @@ in max profanity.
 - `excuse_kind` / `food_kind`: the excuse and unhealthy-choice phrases that trigger the savage
   replies.
 
+The language model's part in proposals uses them too (P9.7, ADR 0047): a wish that one of the two
+`mentions_` finds is not sent, and an explanation with a violation is not shown. So a word added or
+taken out here also decides what leaves for the provider. The lists know few words on one's health.
+
 Matching works on `fold()`ed text: Turkish-aware lower case, and ASCII stand-ins for Turkish
 letters, so "Göğsüm ağrıyor", "gogsum agriyor" and "GÖĞSÜM AĞRIYOR" are the same.
 """

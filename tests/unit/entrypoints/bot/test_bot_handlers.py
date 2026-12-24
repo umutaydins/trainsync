@@ -3,6 +3,7 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from copy import deepcopy
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,7 @@ import pytest
 import respx
 from prometheus_client import REGISTRY
 from pydantic import SecretStr
+from structlog.testing import capture_logs
 
 from tests.conftest import make_settings
 from tests.support.chat_links import ChatLinksApi, chat_links
@@ -26,6 +28,7 @@ from tests.support.telegram import (
     ok,
     sent_messages,
 )
+from trainsync.core.settings import BotLang
 from trainsync.entrypoints.bot import main as bot_main
 from trainsync.entrypoints.bot.dispatcher import (
     Commands,
@@ -38,11 +41,20 @@ from trainsync.entrypoints.bot.dispatcher import (
 )
 from trainsync.entrypoints.bot.polling import Poller
 from trainsync.integrations.telegram.client import TelegramApi, Update
+from trainsync.modules.body.schemas import TREND_EXAMPLE
 from trainsync.modules.chat.assistant import Asker
+from trainsync.modules.chat.common import Press, PressResult
+from trainsync.modules.chat.language import LanguageFeature
+from trainsync.modules.chat.links import ChatLinks
 from trainsync.modules.chat.read_api import ReadApi
-from trainsync.modules.coach.packs import Key, NeutralKey
+from trainsync.modules.coach.categories import Category
+from trainsync.modules.coach.lines import SAVAGE_MAX, MemoryRecentStore, load_pack
+from trainsync.modules.coach.mode import CoachMode, MemorySoftModeStore
+from trainsync.modules.coach.packs import PACKS, Key, Messages, NeutralKey
+from trainsync.modules.coach.voice import CoachVoice
 from trainsync.modules.stats.examples import PROGRESS_EXAMPLE
 from trainsync.modules.stats.totals import SUMMARY_EXAMPLE
+from trainsync.modules.training.schemas import EXERCISE_EXAMPLE
 
 FIXTURE: dict[str, Any] = json.loads(
     (Path(__file__).parents[3] / "fixtures" / "bot_api_responses.json").read_text(encoding="utf-8")
@@ -51,6 +63,9 @@ NOW = datetime.fromisoformat(FIXTURE["now"])  # Thursday 2026-10-15
 API = "http://trainsync-api"
 ALLOWED, STRANGER = 42, 99
 DASHBOARD = "https://dash.example"
+
+
+type Body = dict[str, Any]
 
 
 def metric(command: str, outcome: str) -> float:
@@ -132,6 +147,22 @@ def update(chat_id: int, text: str, update_id: int = 1) -> Update:
     return Update.model_validate(message_update(update_id, chat_id, text))
 
 
+def press(chat_id: int, data: str = "pr:12:a") -> Update:
+    message = {"message_id": 70, "chat": {"id": chat_id}}
+    query = {"id": "cq-1", "data": data, "message": message}
+    return Update.model_validate({"update_id": 1, "callback_query": query})
+
+
+@pytest.fixture
+def answer(fake_api: respx.MockRouter) -> respx.Route:
+    """The answer to a button's query, which stops its spinner."""
+    return fake_api.post(f"{BOT_URL}/answerCallbackQuery").mock(return_value=ok())
+
+
+def toasts(route: respx.Route) -> list[str | None]:
+    return [json.loads(call.request.content).get("text") for call in route.calls]
+
+
 async def test_a_linked_chat_gets_the_reply_others_only_the_link_hint(
     dispatcher: Dispatcher, fake_api: respx.MockRouter, send: respx.Route
 ) -> None:
@@ -160,6 +191,101 @@ async def test_a_linked_chat_gets_the_reply_others_only_the_link_hint(
     assert (froms, tos) == (["2026-10-12", "2026-10-05"], ["2026-10-15", "2026-10-11"])
     last = fake_api["summary"].calls.last.request
     assert (last.headers["X-API-Key"], last.headers["X-Acting-User"]) == ("bot-key", "1")
+
+
+@pytest.mark.parametrize("lang", ["en", "tr"])
+async def test_a_press_in_an_unlinked_chat_gets_the_whole_link_hint_as_a_toast(
+    http: httpx.AsyncClient,
+    telegram: TelegramApi,
+    fake_api: respx.MockRouter,
+    send: respx.Route,
+    answer: respx.Route,
+    lang: BotLang,
+) -> None:
+    """P9.9: no feature sees the press. Telegram shows 200 characters of a toast, which leaves 61
+    for the dashboard's address."""
+    seen: list[str] = []
+
+    class Spy(LanguageFeature):
+        async def press(self, press: Press) -> PressResult | None:
+            seen.append(press.data)
+            return None
+
+    msg = Messages(PACKS["neutral", lang])
+    links = chat_links(http, API, lambda: NOW)
+    address = "https://" + "d" * 53
+    bot = Dispatcher(
+        telegram,
+        Commands(ReadApi(http, API, SecretStr("bot-key")), lambda: NOW, msg),
+        links,
+        msg,
+        features=[Spy(links, msg, None)],
+        dashboard_url=address,
+    )
+    denied = metric("button", "denied")
+    with capture_logs() as logs:
+        await bot.handle(press(STRANGER))
+    assert logs == [{"event": "bot_chat_unlinked", "log_level": "info", "chat_id": STRANGER}]
+    hint = msg.neutral(NeutralKey.LINK_HINT, url=address)
+    assert (len(address), len(hint) <= 200, toasts(answer)) == (61, True, [hint])
+    assert (seen, send.call_count) == ([], 0)
+    assert metric("button", "denied") - denied == 1
+    await bot.handle(press(ALLOWED))
+    assert seen == ["pr:12:a"]
+
+
+async def test_a_hint_that_telegram_does_not_take_is_no_error(
+    dispatcher: Dispatcher, fake_api: respx.MockRouter, send: respx.Route, answer: respx.Route
+) -> None:
+    answer.mock(return_value=error(400, "Bad Request: query is too old"))
+    await dispatcher.handle(press(STRANGER))
+    assert (answer.call_count, send.call_count) == (1, 0)
+
+
+async def test_a_press_is_answered_when_the_api_cannot_say_whose_chat_it_is(
+    http: httpx.AsyncClient, telegram: TelegramApi
+) -> None:
+    """P9.9, D8: the spinner stops, the line says why, and the buttons stay for another try."""
+    with respx.mock(assert_all_called=False) as router:
+        links = ChatLinksApi().link(ALLOWED)
+        links.down = True
+        links.install(router, API)
+        send = router.post(f"{BOT_URL}/sendMessage").mock(return_value=ok({}))
+        answer = router.post(f"{BOT_URL}/answerCallbackQuery").mock(return_value=ok())
+        edit = router.post(f"{BOT_URL}/editMessageReplyMarkup").mock(return_value=ok())
+        commands = Commands(ReadApi(http, API, SecretStr("bot-key")), lambda: NOW, MSG)
+        bot = Dispatcher(telegram, commands, chat_links(http, API, lambda: NOW), MSG)
+        await bot.handle(press(ALLOWED))
+        assert [m["text"] for m in sent_messages(send)] == [MSG(Key.API_DOWN)]
+        assert (toasts(answer), edit.call_count) == ([None], 0)
+        await bot.handle(update(ALLOWED, "/help"))
+        assert [m["text"] for m in sent_messages(send)] == [MSG(Key.API_DOWN)] * 2
+        assert answer.call_count == 1  # a message has no query to answer
+
+
+@pytest.mark.parametrize("data", ["pr:12:a", "ci:20261015:0:rest"], ids=["a proposal", "check-in"])
+async def test_every_press_asks_anew_whose_chat_it_is(
+    http: httpx.AsyncClient, telegram: TelegramApi, data: str
+) -> None:
+    """P9.9, D9: a message may act on an answer that is up to a minute old, a button may not."""
+    with respx.mock(assert_all_called=False) as router:
+        owners = ChatLinksApi().link(ALLOWED).install(router, API)
+        send = router.post(f"{BOT_URL}/sendMessage").mock(return_value=ok({}))
+        answer = router.post(f"{BOT_URL}/answerCallbackQuery").mock(return_value=ok())
+        read_api = ReadApi(http, API, SecretStr("bot-key"))
+        links = ChatLinks(read_api, lambda: NOW, ttl_s=60)
+        commands = Commands(read_api, lambda: NOW, MSG)
+        bot = Dispatcher(telegram, commands, links, MSG, dashboard_url=DASHBOARD)
+        for _ in range(2):
+            await bot.handle(update(ALLOWED, "/help"))
+        assert owners.reads == 1
+        await bot.handle(press(ALLOWED, data))
+        assert owners.reads == 2
+        owners.chats.clear()  # unlinked on the web, within the minute
+        await bot.handle(press(ALLOWED, data))
+    hint = MSG.neutral(NeutralKey.LINK_HINT, url=DASHBOARD)
+    assert toasts(answer) == [MSG(Key.CHECKIN_STALE), hint]
+    assert send.call_count == 2
 
 
 async def test_poller_replies_to_linked_chats_and_advances_offset(
@@ -231,6 +357,56 @@ async def test_failed_reply_is_logged_not_raised(
     before = metric("help", "send_failed")
     await dispatcher.handle(update(ALLOWED, "/help"))
     assert metric("help", "send_failed") - before == 1
+
+
+@pytest.mark.parametrize(
+    "refused",
+    [
+        pytest.param(error(403, "Forbidden: bot was blocked by the user"), id="blocked"),
+        pytest.param(error(429, "Too Many Requests", retry_after=3), id="a flood limit"),
+        pytest.param(httpx.Response(502, text="bad gateway"), id="down"),
+        pytest.param(httpx.ReadTimeout("no answer"), id="no answer"),
+    ],
+)
+async def test_a_reply_that_telegram_does_not_take_is_lost_and_the_bot_goes_on(
+    telegram: TelegramApi,
+    dispatcher: Dispatcher,
+    send: respx.Route,
+    refused: httpx.Response | Exception,
+) -> None:
+    """Whatever kept it away, also a flood limit that outlasts the client's tries: an error out of
+    `handle` ends the process, and Telegram delivers the update again to the next one (P9.9, J1)."""
+
+    def only_the_help(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content)["text"] == MSG.help():
+            return ok({})
+        if isinstance(refused, Exception):
+            raise refused
+        return refused
+
+    send.mock(side_effect=only_the_help)
+    lost, denied = metric("status", "send_failed"), metric("status", "denied")
+    poller = Poller(telegram, dispatcher)
+    with capture_logs() as logs:
+        await poller.handle(
+            [
+                update(ALLOWED, "/status"),
+                update(STRANGER, "/status", 2),
+                update(ALLOWED, "/help", 3),
+            ]
+        )
+    assert [(m["chat_id"], m["text"]) for m in sent_messages(send)] == [(ALLOWED, MSG.help())]
+    failed = [dict(entry) for entry in logs if entry["event"] == "bot_reply_failed"]
+    assert all(entry.pop("error") for entry in failed)
+    line = {"event": "bot_reply_failed", "log_level": "warning"}
+    assert failed == [
+        {**line, "chat_id": ALLOWED, "command": "status"},
+        {**line, "chat_id": STRANGER, "command": "unlinked"},
+    ]
+    outcomes = [e["outcome"] for e in logs if e["event"] == "bot_update"]
+    assert outcomes == ["send_failed", "ok"]
+    assert (metric("status", "send_failed"), metric("status", "denied")) == (lost + 1, denied + 1)
+    assert poller.offset == 4
 
 
 async def test_updates_without_text_are_ignored(dispatcher: Dispatcher, send: respx.Route) -> None:
@@ -432,6 +608,141 @@ async def test_the_dashboard_deep_link_links_the_chat(
         MSG.neutral(NeutralKey.LINK_DONE, name="Ayşe"),
     ]
     assert links.chats == {STRANGER: 5}
+
+
+# ---------------------------------------------------------------- /progress (P9.9)
+
+GOAL_POINT = {"date": "2026-10-15", "value": 92.5}
+
+
+def goal_bodies(number: int, kind: str, exercise_id: int | None) -> tuple[Body, Body]:
+    """A goal of the API and its progress."""
+    stamps = {"created_at": FIXTURE["now"], "updated_at": FIXTURE["now"]}
+    same = {"kind": kind, "unit": "kg", "target": 100.0, "target_date": None}
+    goal = {"id": number, **same, "exercise_id": exercise_id, "active": True, **stamps}
+    progress = {"goal_id": number, **same, "as_of": "2026-10-15", "status": "ok"}
+    progress |= {"start": 88.0, "current": 92.5, "progress_pct": 37.5, "points": [GOAL_POINT]}
+    missing = ("rate_per_week", "projected_value", "projected_date", "on_track")
+    return goal, {**progress, **dict.fromkeys(missing)}
+
+
+def progress_api(
+    router: respx.MockRouter, *goals: tuple[Body, Body], sick_days: int = 0
+) -> tuple[respx.Route, respx.Route]:
+    """What `/progress` reads, from the API's own examples, with as much training as before, which
+    gets no savage line; the routes of the summary and of the exercises."""
+    body = deepcopy({**STATS_EXAMPLE, "period": "week"})
+    body["consistency"]["sick_days"] = sick_days
+    for number in (
+        body["endurance"]["totals"]["moving_time_s"],
+        body["strength"]["tonnage_kg"],
+        body["consistency"]["active_days"],
+    ):
+        number.update(previous=number["value"], change=0.0, change_pct=0.0)
+    answer = httpx.Response(200, json=body)
+    summary = router.get(f"{API}/v1/stats/summary").mock(return_value=answer)
+    trend = {**TREND_EXAMPLE, "to": "2026-10-29"}
+    router.get(f"{API}/v1/body/trend").mock(return_value=httpx.Response(200, json=trend))
+    items = {"items": [goal for goal, _ in goals]}
+    router.get(f"{API}/v1/goals", params={"active": "true"}).mock(
+        return_value=httpx.Response(200, json=items)
+    )
+    for goal, progress in goals:
+        router.get(f"{API}/v1/goals/{goal['id']}/progress").mock(
+            return_value=httpx.Response(200, json=progress)
+        )
+    exercises = router.get(f"{API}/v1/training/exercises").mock(
+        return_value=httpx.Response(200, json={"items": [EXERCISE_EXAMPLE]})
+    )
+    return summary, exercises
+
+
+async def test_progress_reads_this_week_the_trend_and_the_goals(
+    dispatcher: Dispatcher, fake_api: respx.MockRouter, send: respx.Route
+) -> None:
+    lift = goal_bodies(8, "e1rm", EXERCISE_EXAMPLE["id"])
+    summary, exercises = progress_api(fake_api, goal_bodies(7, "weight", None), lift)
+    before = metric("progress", "ok")
+    await dispatcher.handle(update(ALLOWED, "/progress"))
+    (message,) = sent_messages(send)
+    assert message["text"].startswith("This week (1-19 Oct)\n")
+    assert message["text"].splitlines()[-4:] == [
+        "⚖️ Scale trend 79.83 kg, -0.2 kg in 7 days",
+        "🍽️ 2480 kcal a day (target now 2500)",
+        "🎯 Scale trend: 92.5 kg → 100 kg, 37% of the way",
+        f"🎯 {EXERCISE_EXAMPLE['name']}, estimated 1RM: 92.5 kg → 100 kg, 37% of the way",
+    ]
+    assert dict(summary.calls.last.request.url.params) == {"period": "week"}
+    assert dict(exercises.calls.last.request.url.params) == {}
+    assert metric("progress", "ok") - before == 1
+
+
+@pytest.mark.parametrize(
+    ("answer", "shown"),
+    [
+        pytest.param(httpx.Response(500, json={"detail": "internal"}), True, id="an error"),
+        pytest.param(httpx.Response(404, json={"detail": "goal not found"}), True, id="gone"),
+        pytest.param(httpx.ConnectError("no route"), False, id="the API is down"),
+    ],
+)
+async def test_a_goal_the_api_cannot_work_out_does_not_take_the_week_away(
+    dispatcher: Dispatcher,
+    fake_api: respx.MockRouter,
+    send: respx.Route,
+    answer: httpx.Response | Exception,
+    shown: bool,
+) -> None:
+    progress_api(fake_api, goal_bodies(7, "weight", None), goal_bodies(8, "running_km", None))
+    failing = fake_api.get(f"{API}/v1/goals/7/progress")
+    if isinstance(answer, Exception):
+        failing.mock(side_effect=answer)
+    else:
+        failing.mock(return_value=answer)
+    with capture_logs() as logs:
+        await dispatcher.handle(update(ALLOWED, "/progress"))
+    (message,) = sent_messages(send)
+    if not shown:
+        assert message["text"] == MSG(Key.API_DOWN)
+        return
+    goals = [line for line in message["text"].splitlines() if line.startswith("🎯")]
+    assert goals == ["🎯 Running, last full week: 92.5 km → 100 km, 37% of the way"]
+    (line,) = [entry for entry in logs if entry["event"] == "bot_goal_failed"]
+    assert (line["log_level"], line["goal_id"]) == ("warning", 7)
+
+
+async def test_progress_asks_for_the_exercises_only_to_name_one(
+    dispatcher: Dispatcher, fake_api: respx.MockRouter, send: respx.Route
+) -> None:
+    _, exercises = progress_api(fake_api, goal_bodies(7, "weight", None))
+    await dispatcher.handle(update(ALLOWED, "/progress"))
+    assert (send.call_count, exercises.call_count) == (1, 0)
+
+
+@pytest.mark.parametrize("sick_days", [0, 2])
+async def test_progress_gets_one_opener_and_a_week_with_sick_days_none(
+    http: httpx.AsyncClient,
+    telegram: TelegramApi,
+    fake_api: respx.MockRouter,
+    send: respx.Route,
+    sick_days: int,
+) -> None:
+    progress_api(fake_api, sick_days=sick_days)
+    msg = Messages(PACKS["hardcore", "en"])
+    voice = CoachVoice(
+        msg=msg,
+        mode=CoachMode(configured=True, soft=MemorySoftModeStore()),
+        pack=load_pack(None, "en"),
+        recent=MemoryRecentStore(),
+        profanity="max",
+    )
+    commands = Commands(ReadApi(http, API, SecretStr("bot-key")), lambda: NOW, msg, voice)
+    bot = Dispatcher(telegram, commands, chat_links(http, API, lambda: NOW), msg, voice=voice)
+    await bot.handle(update(ALLOWED, "/progress"))
+    (message,) = sent_messages(send)
+    lines = message["text"].splitlines()
+    openers = SAVAGE_MAX["en"][Category.MAX_OPENER]
+    assert sum(line in openers for line in lines) == (0 if sick_days else 1)
+    assert lines[0 if sick_days else 1] == "This week (1-19 Oct)"
 
 
 @pytest.mark.parametrize(("args", "title"), [("", "This week"), (" month", "This month")])

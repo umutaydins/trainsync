@@ -26,7 +26,7 @@ VERSION_PAGE_EXAMPLE: dict[str, Any] = {
         {
             "version": 3,
             "change_source": "engine",
-            "reason": "Bench press stalled for three sessions",
+            "reason": "stalled_lift",
             "created_at": "2026-12-06T19:00:00Z",
         },
     ],
@@ -90,9 +90,10 @@ class ProgramVersionOut(BaseModel):
     version: int = Field(description="Its number: 1 for the program as created, then one up")
     change_source: ChangeSource = Field(
         description=(
-            "Who made it: `user` (created, edited or reverted the program). `engine` and `llm` "
-            "are kept for approved proposals of the adaptive engine and of the assistant, which "
-            "nothing makes yet"
+            "Who made it: `user` (created, edited or reverted the program), `engine` (a "
+            "proposal of the weekly review, approved or applied as minor; `reason` then holds "
+            "the ids of its rules, ADR 0045) or `llm` (a draft of the language model that you "
+            "asked for and approved; `reason` is then `llm_draft`, ADR 0047)"
         )
     )
     reason: str | None = Field(default=None, description="Why, as given with the change")

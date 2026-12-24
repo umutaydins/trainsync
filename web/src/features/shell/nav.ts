@@ -1,6 +1,7 @@
 import {
   Activity,
   ChartNoAxesColumn,
+  ClipboardCheck,
   Dumbbell,
   RefreshCw,
   ShieldCheck,
@@ -11,7 +12,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 
 /** Message key in the `nav` namespace. */
-export type NavKey = "today" | "workout" | "food" | "progress" | "me" | "activities" | "sync" | "admin";
+export type NavKey = "today" | "workout" | "food" | "progress" | "me" | "proposals" | "activities" | "sync" | "admin";
 
 export interface NavItem {
   key: NavKey;
@@ -28,6 +29,8 @@ export const NAV: readonly NavItem[] = [
   { key: "food", href: "/nutrition", icon: UtensilsCrossed, tab: true },
   { key: "progress", href: "/progress", icon: ChartNoAxesColumn, tab: true },
   { key: "me", href: "/me", icon: User, tab: true },
+  // On phones `/proposals` is reached from the "Weekly review" card of `/progress` (P9.21, A3).
+  { key: "proposals", href: "/proposals", icon: ClipboardCheck, tab: false },
   { key: "activities", href: "/activities", icon: Activity, tab: false },
   { key: "sync", href: "/sync", icon: RefreshCw, tab: false },
   { key: "admin", href: "/admin", icon: ShieldCheck, tab: false, ownerOnly: true },

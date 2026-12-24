@@ -161,12 +161,18 @@ async def test_starting_a_workout_suggests_the_next_weights(
         await api.put(f"/v1/training/workouts/{uuid.uuid4()}", json={"program_day_id": day_id})
     ).json()
     suggestions = {p["exercise"]["slug"]: p["suggestion"] for p in today["planned"]}
+    own = {"from_proposal": False}  # the progression's own weights
     assert suggestions == {
-        "bench-press": {"action": "increase", "weight_kg": 82.5, "previous_weight_kg": 80.0},
+        "bench-press": {"action": "increase", "weight_kg": 82.5, "previous_weight_kg": 80.0, **own},
         # Lower body uses PROGRESSION_LOWER_BODY_INCREMENT_KG (10 in this test).
-        "back-squat": {"action": "increase", "weight_kg": 110.0, "previous_weight_kg": 100.0},
-        "barbell-row": {"action": "deload", "weight_kg": 53.75, "previous_weight_kg": 60.0},
-        "overhead-press": {"action": "start", "weight_kg": 40.0, "previous_weight_kg": None},
+        "back-squat": {
+            "action": "increase",
+            "weight_kg": 110.0,
+            "previous_weight_kg": 100.0,
+            **own,
+        },
+        "barbell-row": {"action": "deload", "weight_kg": 53.75, "previous_weight_kg": 60.0, **own},
+        "overhead-press": {"action": "start", "weight_kg": 40.0, "previous_weight_kg": None, **own},
     }
     # The same plan comes back when the workout is fetched again.
     again = (await api.get(f"/v1/training/workouts/{today['id']}")).json()

@@ -24,15 +24,22 @@ from trainsync.core.settings import Settings, get_settings
 from trainsync.entrypoints.api import health
 from trainsync.entrypoints.api.middleware import (
     DemoReadOnlyMiddleware,
+    ImportUploadCors,
     MetricsMiddleware,
     RequestIdMiddleware,
+    origin_of,
 )
+from trainsync.integrations.anthropic.structured import LanguageModel, build_client
 from trainsync.integrations.hevy.client import build_hevy_client
 from trainsync.integrations.openfoodfacts.client import OpenFoodFactsClient
 from trainsync.integrations.strava.breaker_status import RedisBreakerPublisher, process_name
 from trainsync.integrations.strava.client import StravaClient
 from trainsync.modules.activities import router as activities
 from trainsync.modules.admin import router as admin
+from trainsync.modules.apple_health import import_router as health_imports
+from trainsync.modules.apple_health import ingest_router as health_ingest
+from trainsync.modules.apple_health import router as apple_health
+from trainsync.modules.apple_health import upload_router as health_uploads
 from trainsync.modules.auth import router as accounts
 from trainsync.modules.body import router as body
 from trainsync.modules.chat import router as chats
@@ -40,6 +47,8 @@ from trainsync.modules.checkin import router as checkins
 from trainsync.modules.hevy import router as hevy
 from trainsync.modules.hevy import webhook_router as hevy_webhooks
 from trainsync.modules.nutrition import router as nutrition
+from trainsync.modules.proposals import router as proposals
+from trainsync.modules.proposals.llm import router as proposals_llm
 from trainsync.modules.stats import goal_router as goals
 from trainsync.modules.stats import router as stats
 from trainsync.modules.strava import router as auth
@@ -54,6 +63,8 @@ log = get_logger(__name__)
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings)
+    # The one origin whose pages may send an import's file straight here (P9.3, ADR 0050).
+    upload_origin = origin_of(settings.dashboard_public_url)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -82,7 +93,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # Hevy (ADR 0040): `PUT /v1/me/hevy` checks a key. Built whether Hevy is on or off;
             # building calls nothing.
             app.state.hevy = build_hevy_client(http, settings, redis, process_name("api"))
+            # Drafts and explanations (ADR 0047): no client, and so no key in one, while off.
+            app.state.llm = None
+            if settings.proposals_llm_active:
+                anthropic = build_client(settings)
+                stack.push_async_callback(anthropic.close)
+                app.state.llm = LanguageModel(anthropic, settings.assistant_model)
+                log.info("proposals_llm_enabled", model=settings.assistant_model)
             log.info("app_startup", env=settings.env, demo_mode=settings.demo_mode)
+            if upload_origin is None:
+                # No web page can send an Apple Health export: DASHBOARD_PUBLIC_URL is empty, or
+                # no http or https URL with a host.
+                log.warning("health_import_no_origin")
             warn_dev_secrets(settings, log)
             yield
             log.info("app_shutdown")
@@ -94,6 +116,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if settings.demo_mode:
         # Innermost: a refused write is still timed and carries its request id.
         app.add_middleware(DemoReadOnlyMiddleware)
+    # Outside the demo's guard: a write it refuses reaches the upload's page with its 403.
+    app.add_middleware(ImportUploadCors, origin=upload_origin)
     app.add_middleware(MetricsMiddleware)
     app.add_middleware(RequestIdMiddleware)
     app.include_router(health.router)
@@ -104,6 +128,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth.me_router)
     # Registered whether Hevy is on or off; its routes answer 404 while it is off (ADR 0040).
     app.include_router(hevy.router)
+    app.include_router(apple_health.router)
+    app.include_router(health_imports.router)
+    app.include_router(health_ingest.router)
+    app.include_router(health_uploads.router)
     app.include_router(webhooks.router)
     app.include_router(hevy_webhooks.router)
     app.include_router(activities.router)
@@ -118,6 +146,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(checkins.router)
     app.include_router(body.router)
     app.include_router(goals.router)
+    app.include_router(proposals.router)
+    # Registered whether the feature is on or off; its routes answer 404 while it is off (ADR 0047).
+    app.include_router(proposals_llm.router)
     _document_validation_errors(app)
 
     @app.get("/metrics", include_in_schema=False)

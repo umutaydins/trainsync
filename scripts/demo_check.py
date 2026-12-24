@@ -7,8 +7,11 @@
    through the gateway: reads return the seeded data, the published demo account signs in (the
    web's way in), every other kind of write is 403 with the demo message, /metrics is 404. The
    seeded workouts hold both sources, app and hevy, while Hevy is off: `/v1/me/hevy` is 404 and a
-   write to it or to `/webhooks/hevy` is the demo 403 (P9.19). The in-stack reset command runs
-   again cleanly.
+   write to it or to `/webhooks/hevy` is the demo 403 (P9.19). No health token can be made and
+   nothing can be sent to the ingest of health samples (P9.2), and no import of an Apple Health
+   export can be opened or sent a piece (P9.3). The goals, the body fat and one waiting proposal of
+   each kind, which the seed service let the rules write, are there, and none can be approved or
+   rejected (P9.10). The in-stack reset command runs again cleanly.
 3. Tear down with volumes.
 
     uv run python scripts/demo_check.py [--keep]
@@ -133,11 +136,16 @@ def wait_ready() -> None:
     fail("the gateway never answered /health/ready")
 
 
-def _items(path: str) -> int:
+def _read(path: str) -> list[dict[str, object]]:
     status, _, body = request(path)
     if status != 200:
         fail(f"GET {path}: {status} {body[:300]!r}")
-    return len(json.loads(body)["items"])
+    items: list[dict[str, object]] = json.loads(body)["items"]
+    return items
+
+
+def _items(path: str) -> int:
+    return len(_read(path))
 
 
 def check_reads() -> None:
@@ -167,6 +175,25 @@ def check_hevy() -> None:
     print("  hevy: workouts of both sources; Hevy is off (GET /v1/me/hevy is 404)")
 
 
+def check_proposals() -> None:
+    """P9.10: the facts the rules read, and what they proposed from them (ADR 0028, 0045, 0046)."""
+    goals = {goal["kind"] for goal in _read("/v1/goals?active=true")}
+    if goals != {"weight", "running_km"}:
+        fail(f"the demo must have a weight and a running goal, got {sorted(map(str, goals))}")
+    body_fat = _items("/v1/body/measurements?kind=body_fat_pct")
+    if not body_fat:
+        fail("no body fat through the gateway")
+    waiting = _read("/v1/proposals?status=pending")
+    kinds = sorted(str(proposal["kind"]) for proposal in waiting)
+    if kinds != ["nutrition", "program"]:
+        fail(f"one proposal of each kind must wait, got {kinds}")
+    if any(proposal["stale"] for proposal in waiting):
+        fail("a proposal of the demo is stale right after the reset")
+    print(
+        f"  proposals: {' and '.join(kinds)} wait; {len(goals)} goals, {body_fat} body fat values"
+    )
+
+
 def check_demo_login() -> None:
     """The web dashboard signs in to the published demo account (ADR 0034); sign-up stays shut."""
     login = json.dumps({"email": DEMO_EMAIL, "password": DEMO_PASSWORD}).encode()
@@ -194,6 +221,12 @@ def check_writes() -> None:
         ("GET", "/auth/strava/login", None),
         ("PUT", "/v1/me/hevy", b"{}"),
         ("POST", "/webhooks/hevy", b"{}"),
+        ("POST", "/v1/me/apple-health/token", None),
+        ("POST", "/v1/health/ingest", b"{}"),
+        ("POST", "/v1/me/apple-health/imports", b'{"size": 1}'),
+        ("PUT", "/v1/health/imports/1/pieces/0", b"PK"),
+        ("POST", "/v1/proposals/1/approve", b"{}"),
+        ("POST", "/v1/proposals/1/reject", b"{}"),
     ]
     for method, path, body in writes:
         status, headers, raw = request(path, method, body)
@@ -237,6 +270,7 @@ def main() -> int:
         wait_ready()
         check_reads()
         check_hevy()
+        check_proposals()
         check_demo_login()
         check_writes()
         check_reset()

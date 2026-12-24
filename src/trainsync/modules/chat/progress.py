@@ -1,4 +1,5 @@
-"""The progress summary in the chat (P8.11, ADR 0038): `/stats week|month|…` and the digests.
+"""The progress summary in the chat (P8.11, ADR 0038): `/stats week|month|…` and the month's
+digest. The week's digest and `/progress` are in `weekly.py`, made of the same lines.
 
 Facts first (code-built numbers, the user's language), then one verdict line in the coach's voice:
 the mean change of training time, tonnage and active days against the previous period. Gains are
@@ -81,51 +82,84 @@ def arrow(change: Change) -> str:
     return LEVEL
 
 
-def facts(summary: StatsSummary, title: str, msg: Messages) -> list[str]:
-    lines = [title]
-    endurance, strength = summary.endurance.totals, summary.strength
+def trained(summary: StatsSummary) -> bool:
+    return bool(summary.endurance.totals.count.value or summary.strength.sessions.value)
+
+
+# Each line of a period, or None where it has nothing to say.
+
+
+def endurance_line(summary: StatsSummary, msg: Messages) -> str | None:
+    endurance = summary.endurance.totals
     count = int(endurance.count.value or 0)
+    if not count:
+        return None
+    return msg(
+        Key.PROGRESS_ENDURANCE,
+        count=count,
+        noun=msg(Key.ACTIVITY_ONE if count == 1 else Key.ACTIVITY_MANY),
+        distance=km(endurance.distance_m.value or 0),
+        time=duration(int(endurance.moving_time_s.value or 0)),
+        change=arrow(endurance.moving_time_s),
+    ).rstrip()
+
+
+def strength_line(summary: StatsSummary, msg: Messages) -> str | None:
+    strength = summary.strength
     sessions = int(strength.sessions.value or 0)
-    if not count and not sessions:
-        lines.append(msg(Key.PROGRESS_NONE))
-    if count:
-        lines.append(
-            msg(
-                Key.PROGRESS_ENDURANCE,
-                count=count,
-                noun=msg(Key.ACTIVITY_ONE if count == 1 else Key.ACTIVITY_MANY),
-                distance=km(endurance.distance_m.value or 0),
-                time=duration(int(endurance.moving_time_s.value or 0)),
-                change=arrow(endurance.moving_time_s),
-            ).rstrip()
-        )
-    if sessions:
-        lines.append(
-            msg(
-                Key.PROGRESS_STRENGTH,
-                sessions=sessions,
-                sets=int(strength.sets.value or 0),
-                tonnage=thousands(strength.tonnage_kg.value or 0),
-                change=arrow(strength.tonnage_kg),
-            ).rstrip()
-        )
-    if strength.pr_count.value:
-        lines.append(msg(Key.PROGRESS_PRS, count=int(strength.pr_count.value)))
+    if not sessions:
+        return None
+    return msg(
+        Key.PROGRESS_STRENGTH,
+        sessions=sessions,
+        sets=int(strength.sets.value or 0),
+        tonnage=thousands(strength.tonnage_kg.value or 0),
+        change=arrow(strength.tonnage_kg),
+    ).rstrip()
+
+
+def records_line(summary: StatsSummary, msg: Messages) -> str | None:
+    count = int(summary.strength.pr_count.value or 0)
+    return msg(Key.PROGRESS_PRS, count=count) if count else None
+
+
+def consistency_line(summary: StatsSummary, msg: Messages) -> str | None:
     active = int(summary.consistency.active_days.value or 0)
-    if active:
-        weeks = summary.consistency.training_streak_weeks
-        lines.append(msg(Key.PROGRESS_CONSISTENCY, days=active, weeks=weeks))
+    if not active:
+        return None
+    weeks = summary.consistency.training_streak_weeks
+    return msg(Key.PROGRESS_CONSISTENCY, days=active, weeks=weeks)
+
+
+def calories_line(summary: StatsSummary, msg: Messages) -> str | None:
+    """The period's average beside the target of today: the profile keeps no earlier one."""
     nutrition = summary.nutrition
-    if nutrition.avg_kcal.value is not None:
-        kcal = round(nutrition.avg_kcal.value)
-        if nutrition.kcal_target:
-            line = msg.neutral(
-                NeutralKey.KCAL_AVERAGE_TARGET, kcal=kcal, target=nutrition.kcal_target
-            )
-        else:
-            line = msg.neutral(NeutralKey.KCAL_AVERAGE, kcal=kcal)
-        lines.append(line)
-    return lines
+    if nutrition.avg_kcal.value is None:
+        return None
+    kcal, target = round(nutrition.avg_kcal.value), nutrition.kcal_target
+    if not target:
+        return msg.neutral(NeutralKey.KCAL_AVERAGE, kcal=kcal)
+    return msg.neutral(NeutralKey.KCAL_AVERAGE_TARGET, kcal=kcal, target=target)
+
+
+def title_line(summary: StatsSummary, title_key: Key, msg: Messages) -> str:
+    span = day_range(summary.window.start, summary.window.end, msg)
+    if title_key in (Key.DIGEST_WEEK, Key.DIGEST_MONTH):
+        return msg(title_key, range=span)
+    return msg(Key.PROGRESS_TITLE, label=msg(title_key), range=span)
+
+
+def facts(summary: StatsSummary, title_key: Key, msg: Messages) -> list[str]:
+    lines = [
+        title_line(summary, title_key, msg),
+        None if trained(summary) else msg(Key.PROGRESS_NONE),
+        endurance_line(summary, msg),
+        strength_line(summary, msg),
+        records_line(summary, msg),
+        consistency_line(summary, msg),
+        calories_line(summary, msg),
+    ]
+    return [line for line in lines if line is not None]
 
 
 VERDICT_KEYS = {
@@ -150,12 +184,7 @@ async def progress_message(
     summary: StatsSummary, title_key: Key, msg: Messages, voice: CoachVoice | None
 ) -> str:
     """The whole message: title, facts, the verdict line; savage max puts its opener in front."""
-    span = day_range(summary.window.start, summary.window.end, msg)
-    if title_key in (Key.DIGEST_WEEK, Key.DIGEST_MONTH):
-        title = msg(title_key, range=span)
-    else:
-        title = msg(Key.PROGRESS_TITLE, label=msg(title_key), range=span)
-    lines = facts(summary, title, msg)
+    lines = facts(summary, title_key, msg)
     verdict = trend(summary)
     if verdict is not None:
         line = await verdict_line(verdict, msg, voice)

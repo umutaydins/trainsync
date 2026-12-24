@@ -24,7 +24,8 @@
       "start": "başlangıç ağırlığı",
       "increase": "geçen sefer tüm tekrarlar tamam",
       "hold": "geçen seferle aynı",
-      "deload": "iki kısa seanstan sonra biraz hafif"
+      "deload": "iki kısa seanstan sonra biraz hafif",
+      "fromProposal": "onayladığın ya da senin için uygulanan bir değişiklikten"
     },
     "plates": "Plakalar",
     "addSet": "Set ekle"

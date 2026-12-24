@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 
-from trainsync.core.settings import Settings
+from trainsync.core.settings import GIB, Settings
 from trainsync.integrations.strava.breaker import BreakerState
 from trainsync.modules.sync.webhook_repository import MAX_ATTEMPTS
 from trainsync.ops.retention import Backup, parse_name
@@ -22,6 +22,9 @@ class Condition(StrEnum):
     DEAD_LETTERS = "dead_letters"
     BACKUP_STALE = "backup_stale"
     SYNC_STALE = "sync_stale"
+    # Apple Health imports (P9.3): one that stands still, and a disk of their files that fills.
+    HEALTH_IMPORT_STUCK = "health_import_stuck"
+    HEALTH_IMPORT_DISK_LOW = "health_import_disk_low"
 
 
 class Action(StrEnum):
@@ -78,6 +81,12 @@ class Thresholds:
     circuit_open: timedelta = timedelta(minutes=30)
     backup_max_age: timedelta = timedelta(hours=36)
     sync_stale: timedelta = timedelta(hours=2)
+    # An import being read whose heartbeat (every 2 s) is older, or one that waits longer for its
+    # read: well before the sweep fails the one (35 min) and queues the other again (5 min).
+    import_reading_stale: timedelta = timedelta(minutes=15)
+    import_queued_stale: timedelta = timedelta(minutes=30)
+    # Free bytes of the imports' disk below which it is low: `HEALTH_IMPORT_TOTAL_BYTES`.
+    import_disk_free: int = 3 * GIB
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "Thresholds":
@@ -85,6 +94,7 @@ class Thresholds:
             circuit_open=timedelta(minutes=settings.alert_circuit_open_minutes),
             backup_max_age=timedelta(hours=settings.alert_backup_max_age_hours),
             sync_stale=timedelta(hours=settings.alert_sync_stale_hours),
+            import_disk_free=settings.health_import_total_bytes,
         )
 
 
@@ -96,6 +106,12 @@ class Facts:
     last_synced_at: datetime | None
     backup_dir: str | None = None  # None: backups are not checked
     newest_backup: Backup | None = None
+    # Apple Health imports (P9.3): the oldest heartbeat of those being read, and when the one that
+    # has waited longest for its read was queued; None: there is none.
+    import_heartbeat: datetime | None = None
+    import_queued_at: datetime | None = None
+    imports_dir: str | None = None  # None: the disk of the imports' files is not checked
+    imports_free: int | None = None  # None: its free bytes could not be read
 
 
 class Detail(StrEnum):
@@ -111,10 +127,24 @@ class Detail(StrEnum):
     NO_BACKUP = "no_backup"
     BACKUP_STALE = "backup_stale"
     BACKUP_OK = "backup_ok"
+    IMPORT_READING_STUCK = "import_reading_stuck"
+    IMPORT_QUEUED_STUCK = "import_queued_stuck"
+    IMPORTS_MOVING = "imports_moving"
+    IMPORT_DISK_UNKNOWN = "import_disk_unknown"
+    IMPORT_DISK_LOW = "import_disk_low"
+    IMPORT_DISK_OK = "import_disk_ok"
 
 
 def _hours(delta: timedelta) -> float:
     return delta.total_seconds() / SECONDS_PER_HOUR
+
+
+def _minutes(delta: timedelta) -> int:
+    return int(delta.total_seconds() // SECONDS_PER_MINUTE)
+
+
+def _gb(size: int) -> float:
+    return size / GIB
 
 
 def observe(facts: Facts, now: datetime, limits: Thresholds) -> dict[Condition, Observation]:
@@ -166,7 +196,33 @@ def observe(facts: Facts, now: datetime, limits: Thresholds) -> dict[Condition, 
                 if age > limits.backup_max_age
                 else Observation(False, Detail.BACKUP_OK, {"name": backup.name})
             )
+    found[Condition.HEALTH_IMPORT_STUCK] = _imports_stuck(facts, now, limits)
+    if facts.imports_dir is not None:
+        found[Condition.HEALTH_IMPORT_DISK_LOW] = _imports_disk(facts, limits)
     return found
+
+
+def _imports_stuck(facts: Facts, now: datetime, limits: Thresholds) -> Observation:
+    if facts.import_heartbeat is not None:
+        silent = now - facts.import_heartbeat
+        if silent > limits.import_reading_stale:
+            return Observation(True, Detail.IMPORT_READING_STUCK, {"minutes": _minutes(silent)})
+    if facts.import_queued_at is not None:
+        waited = now - facts.import_queued_at
+        if waited > limits.import_queued_stale:
+            return Observation(True, Detail.IMPORT_QUEUED_STUCK, {"minutes": _minutes(waited)})
+    return Observation(False, Detail.IMPORTS_MOVING)
+
+
+def _imports_disk(facts: Facts, limits: Thresholds) -> Observation:
+    if facts.imports_free is None:
+        return Observation(None, Detail.IMPORT_DISK_UNKNOWN)
+    free = {"free_gb": _gb(facts.imports_free)}
+    if facts.imports_free < limits.import_disk_free:
+        return Observation(
+            True, Detail.IMPORT_DISK_LOW, {**free, "bound_gb": _gb(limits.import_disk_free)}
+        )
+    return Observation(False, Detail.IMPORT_DISK_OK, free)
 
 
 def newest_backup(directory: Path) -> Backup | None:

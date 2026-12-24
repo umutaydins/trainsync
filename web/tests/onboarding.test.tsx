@@ -188,6 +188,8 @@ describe("onboarding (P8.13)", () => {
     await userEvent.type(screen.getByLabelText("Height (cm)"), "180");
     await userEvent.click(screen.getByRole("button", { name: "Save and continue" }));
     await waitFor(() => expect(heading()).toHaveTextContent("You are set."));
+    // Read right before it is written (P9.21), so that an approved target is not written back.
+    expect(requests().map((r) => r.call)).toContain("GET /api/ts/v1/nutrition/profile");
     expect(requests().find((r) => r.call === "PUT /api/ts/v1/nutrition/profile")?.body).toEqual({
       sex: "male",
       birth_year: 1991,

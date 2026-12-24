@@ -276,6 +276,45 @@ async def test_an_e1rm_goal_follows_the_best_e1rm_per_day(
         }
 
 
+async def test_a_lift_that_does_not_move_gets_an_answer_without_a_date(
+    app: FastAPI,
+    clock: FakeClock,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    alice: Account,
+    bob: Account,
+) -> None:
+    # 40 kg x 10 on 10-26, 10-28 and 10-29: an e1RM of 40 x (1 + 10 / 30) = 53.33 each time. The
+    # line through them rises by about 1e-30 kg a day, which rounding leaves, and 60 kg lies past
+    # the calendar on it: the route answered 500 (P9.9). Bob lifts more each time.
+    days = (_day(10, 26), _day(10, 28), _day(10, 29))
+    async with sessionmaker.begin() as session:
+        mine, theirs = Seeder(session, alice.id, zone=IST), Seeder(session, bob.id)
+        for more, day in enumerate(days):
+            await mine.workout(_at(day, 10), [Lift(BENCH, 10, 40)])
+            await theirs.workout(_at(day, 10), [Lift(BENCH, 10, 40 + more)])
+    bench = await builtin_id(sessionmaker, BENCH)
+    async with signed_in(app, alice) as as_alice:
+        body = {"kind": "e1rm", "target": 60, "target_date": "2026-12-31", "exercise_id": bench}
+        goal_id = await _goal(as_alice, clock, body, _at(_day(10, 28), 12))
+        assert await _progress(as_alice, goal_id) == {
+            "goal_id": goal_id,
+            "kind": "e1rm",
+            "unit": "kg",
+            "as_of": "2026-10-29",
+            "status": "ok",
+            "target": 60.0,
+            "target_date": "2026-12-31",
+            "start": 53.33,
+            "current": 53.33,
+            "progress_pct": 0.0,
+            "rate_per_week": 0.0,
+            "projected_value": 53.33,
+            "projected_date": None,
+            "on_track": False,
+            "points": _points(*((day, 53.33) for day in days)),
+        }
+
+
 async def test_the_e1rm_cap_is_the_statistics_setting(
     integration_settings: Settings,
     clock: FakeClock,

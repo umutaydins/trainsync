@@ -83,3 +83,5 @@ name without typing in nutrition labels. Two choices need writing down:
   from jobs.
 - Since P9.1 (ADR 0042) the weight comes from `body_measurements`: the day's value of the latest
   local day on or before the day, in the user's time zone; `body_metrics` is gone.
+- Since P9.6 (ADR 0046) "The API never proposes targets or deficits" no longer holds: it proposes them
+  within fixed limits, and the user approves. The rest of that point stays.

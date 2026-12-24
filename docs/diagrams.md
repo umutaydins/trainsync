@@ -44,6 +44,11 @@ All diagrams are Mermaid, so GitHub renders them inline. They describe the desig
 - [38. Sequence — Hevy body measurements](#38-sequence--hevy-body-measurements-p916)
 - [39. Sequence — Hevy routine push](#39-sequence--hevy-routine-push-p917)
 - [40. State — Hevy connection](#40-state--hevy-connection-p912-adr-0040)
+- [41. Sequence — weekly reviews, a draft, and approval of a proposal](#41-sequence--weekly-reviews-a-draft-and-approval-of-a-proposal-p95-to-p97-adr-0045-to-adr-0047)
+- [42. State — proposal](#42-state--proposal-p95-to-p97-adr-0045-to-adr-0047)
+- [43. Sequence — a proposal in the chat](#43-sequence--a-proposal-in-the-chat-p99-adr-0048)
+- [44. Sequence — from the scale to the table, Apple Health](#44-sequence--from-the-scale-to-the-table-apple-health-p92-adr-0049)
+- [45. Sequence — an Apple Health export from the computer to the tables](#45-sequence--an-apple-health-export-from-the-computer-to-the-tables-p93-adr-0050)
 
 ---
 
@@ -77,7 +82,7 @@ flowchart LR
             poller["Poller<br/>getUpdates long polling"]
             dispatch["Dispatcher<br/>linked chats · /link /unlink<br/>unknown chat → hint"]
             links["ChatLinks<br/>chat → user cache (BOT_CHAT_CACHE_S)"]
-            cmds["Commands<br/>/week /last /stats /status"]
+            cmds["Commands and features<br/>/week /last /stats /progress /status<br/>a proposal's buttons (P9.9)"]
             assistant["Assistant<br/>Claude tool use (optional)"]
             readapi["ReadApi<br/>httpx → /v1/*<br/>service key + X-Acting-User"]
         end
@@ -87,8 +92,9 @@ flowchart LR
             accounts["accounts<br/>/v1/auth/* · /v1/me · /v1/admin/*<br/>/v1/me/telegram · /v1/telegram/chats"]
             principal["CurrentUser<br/>Bearer · API key · service key + X-Acting-User"]
             hooks["webhooks routers<br/>/webhooks/strava · /webhooks/hevy (P9.15)"]
-            read["read API<br/>/v1/* · /v1/stats progress (ADR 0038)"]
+            read["read API<br/>/v1/* · /v1/stats progress (ADR 0038)<br/>/v1/nutrition/tdee: expenditure estimate (P9.6)"]
             hevyr["hevy router<br/>/v1/me/hevy (PATCH: routine push switch, P9.17) · /v1/me/hevy/exercises<br/>/v1/me/hevy/webhook-secret (P9.15)"]
+            props["proposals routers (P9.5 to P9.7)<br/>/v1/proposals: list, get, decide, draft, explain"]
             ops["health + /metrics"]
         end
 
@@ -100,10 +106,11 @@ flowchart LR
             retry["retry_webhooks<br/>(cron 5 min)"]
             notify["notify_new_activity · notify_hevy_workout (P9.15)"]
             purge["purge_user"]
-            digest["digest_tick<br/>(cron 5 min)"]
+            digest["digest_tick · proposal_tick (P9.9)<br/>(cron 5 min)"]
             notifier["Notifier<br/>TelegramNotifier · NullNotifier"]
             hjobs["hevy_backfill · hevy_sync · hevy_reproject<br/>hevy_sync_templates · hevy_disconnect · hevy_match_activities (P9.15)<br/>hevy_sync_body (P9.16) · hevy_push_routines (P9.17)<br/>schedule_hevy_sync (cron every minute) · schedule_hevy_templates (cron :41)<br/>schedule_hevy_body (cron :23) · schedule_hevy_routines (cron :53)"]
             haccess["HevyAccess<br/>the user's key, active only"]
+            review["schedule_program_reviews (cron :37)<br/>one user's Sunday: review_program (P9.5)<br/>review_nutrition (P9.6)"]
         end
 
         subgraph sc["strava package"]
@@ -141,7 +148,6 @@ flowchart LR
     tokens -- "lock" --> redis
     budget -- "usage" --> redis
     breaker -- "state" --> redis
-    read -- "status: budget, breakers" --> redis
     sclient -- "HTTPS (httpx)" --> strava
     hclient --> hbudget
     hclient --> hbreaker
@@ -152,13 +158,12 @@ flowchart LR
     hevyr -- "check the key at connect" --> hclient
     hevyr -- "connections, keys, links" --> pg
     hevyr -- "enqueue first import, template sync, body read, re-projection, routine push" --> redis
-    read -- "training routes: enqueue hevy_push_routines by name (P9.17)" --> redis
     hjobs --> haccess
     haccess -- "exercise templates, workout events, body measurements (P9.16) · routines, folders, templates written (P9.17)" --> hclient
     hjobs -- "links, exercises, Hevy workouts, Hevy body measurements, routine mapping" --> pg
     worker -- "upsert" --> pg
     read -- "SELECT" --> pg
-    read -- "stats cache (data version key)" --> redis
+    read -- "status: budget, breakers<br/>stats cache (data version key)<br/>training routes: enqueue hevy_push_routines by name (P9.17)" ---> redis
 
     browser -- "session cookie" --> gate
     gate --> pages
@@ -185,6 +190,7 @@ flowchart LR
     dispatch -- "plain text" --> assistant
     assistant -- "plan tool calls" --> anthropic
     assistant -- "rate limit per chat, daily limit per user" --> redis
+    props -. "drafts, explanations (P9.7)" .-> anthropic
     cmds --> readapi
     assistant --> readapi
     readapi -- "X-API-Key (service) + X-Acting-User" --> principal
@@ -196,7 +202,12 @@ flowchart LR
     purge -- "delete the user's rows" --> pg
     notify --> notifier
     notifier -- "sendMessage" --> telegram
-    digest -- "claim, summary SQL" --> pg
+    digest -- "claim, summary SQL, trend, goals, proposals" --> pg
+    principal --> props
+    props -- "proposals, an approval's program version (P9.5) or targets (P9.6)" --> pg
+    review -- "reads training, check-ins, goals, food log, weights · writes proposals, a program's minor changes" --> pg
+    props -- "enqueue hevy_push_routines by name (P9.5)" ---> redis
+    review -- "enqueue hevy_push_routines by name (P9.5)" --> redis
     digest -- "sendMessage" --> telegram
 ```
 
@@ -206,26 +217,95 @@ In the web, routes compose features; the language and time zone of every render 
 The web holds no API key: each browser's API session token travels sealed in its httpOnly cookie
 (ADR 0034). The bot acts as the user its chat is linked to, with a service key the public gateway
 cannot impersonate because it strips `X-Acting-User` (ADR 0036). New-activity notifications run in the worker with its own
-Telegram client, so they do not depend on the bot process.
+Telegram client, so they do not depend on the bot process. Anthropic's API is asked by the bot for
+a question and, while `PROPOSALS_LLM_ENABLED` is on, by the API process for a draft or an explanation
+of a proposal that the user asks for (P9.7, ADR 0047, diagram 41).
+
+Apple Health (P9.2, ADR 0049) has a picture of its own, since it comes in by a way of its own: a health
+token that opens one route, beside the three ways of `CurrentUser`. No job and no other service takes part in
+what the Shortcut sends.
+
+```mermaid
+flowchart TB
+    iphone(["iPhone<br/>the user's iOS Shortcut"])
+    caller(["The user, signed in<br/>(the web's /me/health, or curl)"])
+
+    subgraph api["API process (FastAPI)"]
+        ingest["modules/apple_health<br/>POST /v1/health/ingest<br/>reads the lines"]
+        principal["CurrentUser"]
+        token["modules/apple_health<br/>/v1/me/apple-health<br/>and its /token"]
+        totals["modules/body<br/>/v1/body/daily-totals<br/>/v1/body/measurements<br/>/v1/body/trend"]
+    end
+
+    redis[("Redis")]
+    pg[("PostgreSQL")]
+
+    iphone -- "lines of text,<br/>Bearer health token" --> ingest
+    caller -- "Bearer session token<br/>or X-API-Key" --> principal
+    principal --> token
+    principal --> totals
+    ingest -- "60 requests an hour" --> redis
+    ingest -- "token by its SHA-256,<br/>samples, totals of a day,<br/>the two times" --> pg
+    token -- "SHA-256 of the token" --> pg
+    totals -- "SELECT" --> pg
+```
+
+The import of the Health app's export file (P9.3, ADR 0050) comes by a third way: a signed-in user opens an
+import, and its file arrives in pieces under a token of that import alone, which opens the two routes of its
+upload and no other. The file lies in a volume that the API and the worker share until the import ends
+(diagram 45). Those two routes are the only ones of the API that answer CORS, for the web's origin alone
+(ADR 0011's update).
+
+```mermaid
+flowchart TB
+    user(["The user<br/>(the web's page or curl)"])
+
+    subgraph api["API process (FastAPI)"]
+        principal["CurrentUser"]
+        imports["modules/apple_health<br/>/v1/me/apple-health/imports<br/>open · list · cancel · new token"]
+        upload["modules/apple_health<br/>/v1/health/imports/{id}<br/>and its /pieces/{offset}"]
+    end
+
+    files[("volume health-imports<br/>a directory per import,<br/>in no backup")]
+
+    subgraph worker["Worker process (arq)"]
+        read["health_import_read<br/>reads the file in a thread"]
+        sweep["health_import_sweep<br/>(cron every 10 min)"]
+    end
+
+    pg[("PostgreSQL")]
+
+    user -- "Bearer session token<br/>or X-API-Key" --> principal
+    principal --> imports
+    user -- "pieces of up to 8 MiB,<br/>Bearer import token" --> upload
+    upload -- "a piece at its offset" --> files
+    upload -. "the last piece queues<br/>the read (Redis)" .-> read
+    files -- "the file" --> read
+    sweep -- "removes what is left" --> files
+    imports -- "health_imports" --> pg
+    upload -- "the count" --> pg
+    read -- "samples, totals of a day,<br/>behind the user's row" --> pg
+    sweep -- "ends, queues again,<br/>deletes old rows" --> pg
+```
 
 ## 2. Deployment diagram (docker compose)
+
+The stack in three pictures: the processes with their stores, the two imitations of a provider, and what is
+called outside the machine.
 
 ```mermaid
 flowchart TB
     browser(["Browser / curl<br/>on host"])
-    telegram[("api.telegram.org<br/>(only with TELEGRAM_BOT_TOKEN)")]
-    anthropic[("Anthropic API<br/>(only with ANTHROPIC_API_KEY)")]
 
     subgraph host["Docker host"]
         subgraph net["compose network"]
             web["web<br/>Next.js standalone :3000"]
+            bot["bot<br/>python -m trainsync.entrypoints.bot<br/>metrics :9101"]
             api["api<br/>uvicorn :8000"]
             worker["worker<br/>arq · metrics :9100"]
-            bot["bot<br/>python -m trainsync.entrypoints.bot<br/>metrics :9101"]
             migrate["migrate<br/>alembic upgrade head<br/>(one-shot)"]
-            fake["fake-strava<br/>uvicorn :8001"]
-            fakehevy["fake-hevy<br/>uvicorn :8002"]
             pg[("postgres:16<br/>volume pgdata")]
+            files[("volume health-imports<br/>in no backup (P9.3)")]
             rd[("redis:7<br/>volume redisdata")]
         end
     end
@@ -234,32 +314,68 @@ flowchart TB
     browser -- ":8000" --> api
     browser -- ":9100 (metrics)" --> worker
     browser -- ":9101 (metrics)" --> bot
-    browser -- ":8001 (OAuth authorize)" --> fake
-    browser -. ":8002 (fake Hevy API, /_control)" .-> fakehevy
     web -- "http://api:8000 + Bearer session token" --> api
     bot -- "http://api:8000 + service key + X-Acting-User" --> api
     migrate --> pg
     api --> pg
+    api --> files
+    worker --> files
     api --> rd
     worker --> pg
     worker --> rd
-    bot -- "assistant rate limit" --> rd
+    bot -- "assistant rate limit,<br/>explanations asked for (P9.9)" --> rd
+```
+
+The imitations of Strava and Hevy, for development and tests:
+
+```mermaid
+flowchart TB
+    browser(["Browser / curl<br/>on host"])
+
+    subgraph net["compose network"]
+        api["api"]
+        worker["worker"]
+        fake["fake-strava<br/>uvicorn :8001"]
+        fakehevy["fake-hevy<br/>uvicorn :8002"]
+    end
+
+    browser -- ":8001 (OAuth authorize)" --> fake
+    browser -. ":8002 (fake Hevy API, /_control)" .-> fakehevy
     api -- "token exchange" --> fake
     worker -- "API calls" --> fake
     fake -. "webhook events" .-> api
     api -. "key check at connect (only with HEVY_ENABLED)" .-> fakehevy
     worker -. "Hevy calls (only with HEVY_ENABLED)" .-> fakehevy
     fakehevy -. "webhook (sent through /_control)" .-> api
+```
+
+Outside the machine:
+
+```mermaid
+flowchart TB
+    subgraph net["compose network"]
+        worker["worker"]
+        bot["bot"]
+        api["api"]
+    end
+
+    telegram[("api.telegram.org<br/>(only with TELEGRAM_BOT_TOKEN)")]
+    anthropic[("Anthropic API<br/>(only with ANTHROPIC_API_KEY)")]
+
     bot -- "getUpdates / sendMessage" --> telegram
     worker -- "notifications" --> telegram
     bot -. "questions" .-> anthropic
+    api -. "drafts, explanations (P9.7)" .-> anthropic
 ```
 
 Without `TELEGRAM_BOT_TOKEN` the bot does not poll (it only serves its metrics and stays healthy)
 and the worker uses the `NullNotifier`, so the stack and `make compose-smoke` behave the same with
 or without a token. Hevy is off unless `HEVY_ENABLED` is set (in `.env` or the shell); then the
 api and the worker call `fake-hevy` (`HEVY_API_BASE_URL`), with the seeded keys
-`fake-hevy-key-1` and `fake-hevy-key-2`.
+`fake-hevy-key-1` and `fake-hevy-key-2`. There is no fake of Anthropic's API in the stack: the key
+alone turns the bot's questions on, and the key with `PROPOSALS_LLM_ENABLED` the drafts and the
+explanations (P9.7). The worker gets that switch without the key: it only shows the button that asks
+the bot for an explanation (P9.9), and the bot asks the api.
 
 ## 3. Data model (ER)
 
@@ -279,6 +395,8 @@ erDiagram
     users ||--o| telegram_chats : "links"
     users ||--o| athletes : "connects"
     users ||--|| user_data_versions : "versions (trigger)"
+    users ||--o| health_ingest_tokens : "sends samples with (P9.2)"
+    users ||--o{ health_imports : "imports an export (P9.3)"
 
     users {
         bigint id PK
@@ -333,6 +451,7 @@ erDiagram
         numeric sugar_limit_g "nullable"
         varchar country "ISO 3166, emergency number"
         boolean stats_digest_enabled "nullable, null = STATS_DIGEST_ENABLED"
+        boolean auto_apply_minor "nullable, null = AUTO_APPLY_MINOR (P9.5)"
         timestamptz updated_at
     }
     user_data_versions {
@@ -344,6 +463,31 @@ erDiagram
         bigint user_id FK, UK "one chat per user"
         timestamptz linked_at
     }
+    health_ingest_tokens {
+        bigint user_id PK, FK "one token per user"
+        bytea token_hash UK "SHA-256 of the token, 32 bytes"
+        timestamptz created_at
+        timestamptz last_request_at "nullable, null again with a new token"
+        timestamptz last_data_at "nullable, null again with a new token"
+    }
+    health_imports {
+        bigint id PK
+        bigint user_id FK "one import that has not ended per user"
+        varchar state "uploading | queued | reading | done | failed | cancelled | expired"
+        bytea token_hash UK "SHA-256, only while it has not ended"
+        bigint size_bytes
+        bigint received_bytes
+        bigint read_bytes
+        smallint attempts "claims of the read, 0 to 4"
+        jsonb counts "per kind and code, no name, value or date"
+        varchar error "nullable, the code of a failed import"
+        timestamptz created_at
+        timestamptz expires_at "end of the upload, 24 h after the open"
+        timestamptz uploaded_at "nullable"
+        timestamptz started_at "nullable"
+        timestamptz heartbeat_at "nullable"
+        timestamptz finished_at "nullable"
+    }
     athletes {
         bigint id PK
         bigint user_id FK, UK
@@ -351,7 +495,12 @@ erDiagram
 ```
 
 `user_settings` replaced `chat_settings` (migration 0017); a NULL column means the environment
-default. The `/link` code lives in Redis, not in a table. `user_data_versions` (migration 0018,
+default. The `/link` code lives in Redis, not in a table. `health_ingest_tokens` (P9.2, ADR 0049,
+migration 0031) holds the one token that opens `POST /v1/health/ingest` and no other route (diagram 44).
+`health_imports` (P9.3, ADR 0050, migration 0032) holds one row per import of an Apple Health export, its state
+and its counts; the file itself is in the volume `health-imports`, never in a table, and the row goes 30 days
+after the import ended (diagram 45).
+`user_data_versions` (migration 0018,
 ADR 0038) gets its row from a trigger on `users`; `bump_user_data_version` increments it on every
 insert, update and delete in the tables of `stats/models.py` `VERSIONED_TABLES` (activities,
 workouts, sets, exercises, programs and their days and exercises, food logs, nutrition profile,
@@ -435,7 +584,7 @@ erDiagram
     notifications {
         bigint id PK
         bigint user_id FK
-        text kind "new_activity | checkin_* | coach_* | stats_digest_* | hevy_workout"
+        text kind "new_activity | checkin_* | coach_* | stats_digest_* | hevy_workout | proposal (P9.9)"
         bigint object_id "UK with user_id, kind"
         timestamptz sent_at
     }
@@ -460,6 +609,7 @@ erDiagram
     food_favorites {
         bigint user_id PK, FK
         bigint food_id PK, FK
+        timestamptz created_at
     }
     food_logs {
         bigint id PK
@@ -484,25 +634,34 @@ erDiagram
         int birth_year
         numeric height_cm
         text activity_baseline "sedentary | light | moderate"
-        int kcal_target "nullable"
-        int protein_target_g "nullable"
+        int kcal_target "nullable, typed or approved (P9.6)"
+        int protein_target_g "nullable, typed or approved (P9.6)"
         timestamptz updated_at
     }
 ```
 
 Nutrition (P6.4, ADR 0019) has no `athlete_id`; it belongs to the user. Body weight for the BMR
 estimate is the latest daily weight of `body_measurements` (P9.1), exercise energy comes from
-`activities.raw`.
+`activities.raw`. The expenditure estimate of `GET /v1/nutrition/tdee` (P9.6, ADR 0046) is computed
+from `food_logs` and the daily weights at every call: no table holds it.
 
 `notifications.object_id` has no foreign key: a row is the idempotency claim for one message
-(ADR 0012), kept even if the activity is deleted later; only `user_id` is a foreign key.
+(ADR 0012), kept even if the activity is deleted later; only `user_id` is a foreign key. Of a
+`proposal` (P9.9, ADR 0048, migration 0030) it is the proposal's id, and the row stays too when the
+program is deleted with its proposals.
 
 ### Training (Phase 6, per user since Phase 8)
 
 No `athlete_id`; every table has `user_id` (built-in exercises: NULL). `workouts.strava_activity_id`
 is a link, not a foreign key. `program_versions` (P9.4, ADR 0043, migration 0026) holds one row
 per change of a program's content; `programs.current_version` is the latest one's number, and a
-workout keeps the version that was current when it started.
+workout keeps the version that was current when it started. `proposals` (P9.5, ADR 0045, migration
+0028) holds what the weekly review proposes to change in a program, at most one pending per
+program. Since P9.6 (ADR 0046, migration 0029) it also holds proposed calorie and protein targets
+(`kind` `nutrition`): no program and no version, at most one pending per user and never `applied`;
+an approval writes them into `nutrition_profile` (section "Strava, sync and nutrition"). Since P9.7
+(ADR 0047, no migration) a draft that the user asked a language model for is a row of it too, with
+`source` `llm`: of a program alone, and under the same limit of one pending per program.
 
 ```mermaid
 erDiagram
@@ -510,8 +669,10 @@ erDiagram
     users ||--o{ programs : "owns"
     users ||--o{ workouts : "logs"
     users ||--o{ daily_checkins : "reports"
+    users ||--o{ proposals : "decides"
     programs ||--o{ program_days : "has"
     programs ||--o{ program_versions : "versioned as"
+    programs |o--o{ proposals : "reviewed in"
     program_days ||--o{ program_exercises : "plans"
     exercises ||--o{ program_exercises : "used in"
     program_days |o--o{ workouts : "followed by"
@@ -553,9 +714,26 @@ erDiagram
         int version "UK with program_id, from 1"
         jsonb snapshot "the whole content, format 1, no ids"
         varchar change_source "user | engine | llm"
-        text reason "nullable"
+        text reason "nullable, an engine or llm version: its reasons' ids"
         int restored_version "nullable, the version a revert restored"
         timestamptz created_at
+    }
+    proposals {
+        bigint id PK
+        bigint user_id FK
+        varchar kind "program | nutrition"
+        bigint program_id FK "cascade, null for another kind"
+        int base_version "nullable, the version the changes were computed against"
+        varchar source "rules | llm, a draft the user asked for"
+        varchar status "pending | approved | rejected | expired | applied"
+        jsonb payload "typed changes, each with its reason's index"
+        jsonb reasons "rule ids with their numbers"
+        date review_date "the user's local Sunday, of a draft the day asked for"
+        int applied_version "nullable, the program version it wrote"
+        int_array applied_changes "nullable, the indexes of the changes that went in"
+        text note "nullable, the user's, on a rejection"
+        timestamptz created_at
+        timestamptz decided_at "null while pending"
     }
     program_days {
         bigint id PK
@@ -626,10 +804,16 @@ erDiagram
 value and source name, a day entry (the web's and the bot's weight of a date, the check-in's) by
 its kind and local date, and Hevy's value of a date (P9.16, source `hevy`, migration 0025) by its
 kind and date with a key of its own; every key is unique per user. `hevy` ranks last in a day's
-value. A goal's start value and progress are computed, never stored.
+value. A goal's start value and progress are computed, never stored. A sample of Apple Health (P9.2,
+source `apple_health`) has the sample key too, and so has one of its export file (P9.3, source
+`apple_health_export`). Steps and active energy are no samples but one total per day and source
+(`daily_totals`, migration 0031, ADR 0049), worked out by the phone, or by the import from the export file
+as the source with the largest sum of the local day (ADR 0050): of two totals of a day the higher one stays,
+so one that was too high does too.
 
 ```mermaid
 erDiagram
+    users ||--o{ daily_totals : "walks and burns (P9.2)"
     users ||--o{ body_measurements : "measures"
     users ||--o{ goals : "sets"
     exercises |o--o{ goals : "e1rm of"
@@ -662,6 +846,14 @@ erDiagram
         boolean active "one active per kind, per exercise for e1rm"
         timestamptz created_at
         timestamptz updated_at
+    }
+    daily_totals {
+        bigint user_id PK, FK
+        varchar kind PK "steps | active_kcal"
+        date date PK "the phone's day, or the local day of the export's records"
+        varchar source PK "apple_health | apple_health_export"
+        numeric value "the highest that came"
+        timestamptz updated_at "when the value last changed"
     }
 ```
 
@@ -797,6 +989,9 @@ classDiagram
         +str dashboard_public_url
         +SecretStr anthropic_api_key
         +str assistant_model
+        +bool proposals_llm_enabled
+        +int proposals_llm_daily_limit
+        +bool proposals_llm_active
         +notify_chat_id() int|None
     }
 
@@ -1327,10 +1522,13 @@ sequenceDiagram
 
 ## 11. Sequence — dashboard request through the BFF
 
-The browser only ever talks to the web server. The web holds no API key: the user's API session
-token is sealed in the `ts_session` cookie (AES-256-GCM, `DASHBOARD_SESSION_SECRET`) and added as
-`Authorization: Bearer` in one place, `lib/upstream.ts` (ADR 0011, ADR 0034). A 401 from the API
-clears the cookie and sends the browser to `/login`.
+The browser talks to the web server alone, with two exceptions (ADR 0011's updates). The pieces of an
+Apple Health export, and the reads of how far its upload stands, go from the browser straight to the
+API's `/v1/health/imports/…`, under a token of that one import (section 45). And Strava's sign-in sends
+the browser through the API's callback, `/auth/strava/callback` (section 5). The web holds no API key:
+the user's API session token is sealed in the `ts_session` cookie (AES-256-GCM,
+`DASHBOARD_SESSION_SECRET`) and added as `Authorization: Bearer` in one place, `lib/upstream.ts`
+(ADR 0011, ADR 0034). A 401 from the API clears the cookie and sends the browser to `/login`.
 
 ```mermaid
 sequenceDiagram
@@ -1634,58 +1832,79 @@ sequenceDiagram
 
 ## 21. Deployment — production on the MacBook (Phase 7)
 
+What the internet reaches, and what answers it: the gateway of `compose.prod.yml` on
+`127.0.0.1:8080`, and the demo's on `127.0.0.1:8081`, both on a MacBook that is always on and does not
+sleep on power. Every path is below `https://<mac>.<tailnet>.ts.net`.
+
 ```mermaid
 flowchart TB
     strava[("Strava<br/>OAuth + webhooks")]
-    hevy[("Hevy<br/>api.hevyapp.com + webhooks<br/>(only with HEVY_ENABLED)")]
+    hevy[("Hevy<br/>webhooks, only<br/>with HEVY_ENABLED")]
     vercel["Vercel<br/>web/ BFF (server-side)"]
-    gha["GitHub Actions<br/>public-check (every 6 h) · uptime (every 15 min)"]
-    tg["Telegram"]
+    iphone["iPhone, a user's<br/>iOS Shortcut (P9.2)"]
+    computer["A user's computer<br/>export.zip in pieces (P9.3)"]
+    gha["GitHub Actions<br/>public-check (every 6 h)"]
 
-    subgraph ts["Tailscale"]
-        funnel["Funnel · TLS for &lt;mac&gt;.&lt;tailnet&gt;.ts.net<br/>:443 real · :8443 demo"]
+    funnel["Tailscale Funnel · TLS for<br/>&lt;mac&gt;.&lt;tailnet&gt;.ts.net<br/>:443 real · :8443 demo"]
+
+    demo["MacBook<br/>compose.demo.yml<br/>read-only demo<br/>(diagram 25)"]
+
+    subgraph mac["MacBook"]
+        gw["gateway (Caddy)<br/>route allowlist<br/>strips X-Acting-User<br/>/v1/auth/* 30/min"]
+        bot["bot"]
+        api["api"]
+        worker["worker"]
+        files[("volume health-imports<br/>in no backup (P9.3)")]
+        pg[("postgres<br/>internal network")]
+        rd[("redis<br/>internal network")]
     end
 
-    subgraph mac["MacBook (always on, no AC sleep)"]
-        agent["LaunchAgent com.trainsync.stack<br/>at login: wait for Docker → mac-prod.sh up"]
-        deploy["make deploy / make rollback<br/>(green CI, pre-deploy backup, migrate, smoke)"]
-        icloud[("iCloud Drive<br/>trainsync-backups (*.dump.age)")]
-        demo["compose.demo.yml · 127.0.0.1:8081<br/>read-only demo (diagram 25)"]
-        subgraph dd["Docker Desktop · compose.prod.yml"]
-            gw["gateway (Caddy)<br/>127.0.0.1:8080 · route allowlist<br/>strips X-Acting-User · /v1/auth/* 30/min"]
-            api["api"]
-            worker["worker"]
-            bot["bot"]
-            backup["backup<br/>nightly pg_dump + age · retention · weekly restore check"]
-            subgraph backend["backend network (internal)"]
-                pg[("postgres")]
-                rd[("redis")]
-            end
-        end
-    end
-
-    strava -- "https://host/auth/strava/callback<br/>https://host/webhooks/strava" --> funnel
-    hevy -- "https://host/webhooks/hevy" --> funnel
-    vercel -- "https://host/v1/* + Bearer session token" --> funnel
+    strava -- "/auth/strava/callback<br/>/webhooks/strava" --> funnel
+    hevy -- "/webhooks/hevy<br/>+ Bearer secret" --> funnel
+    vercel -- "/v1/*<br/>+ Bearer session token" --> funnel
+    iphone -- "/v1/health/ingest<br/>+ Bearer health token" --> funnel
+    computer -- "/v1/health/imports/*<br/>+ Bearer import token" --> funnel
     gha -- "allowlisted → forwarded<br/>everything else → 404" --> funnel
     funnel -- "http 127.0.0.1:8080" --> gw
+    funnel -- "http 127.0.0.1:8081" --> demo
+    bot --> api
     gw --> api
     api --> pg
     api --> rd
     worker --> pg
     worker --> rd
-    bot --> api
-    api -. "HTTPS: the key check at connect" .-> hevy
-    worker -. "HTTPS: imports, body read, routine push" .-> hevy
-    agent -. "docker compose up" .-> dd
-    deploy -. "images tagged by git SHA" .-> dd
-    funnel -- "http 127.0.0.1:8081" --> demo
-    backup --> pg
+    api -- "writes the pieces" --> files
+    worker -- "reads, removes" --> files
+```
+
+What starts the stack, ships it, saves its data and watches it, and which of its services call out to
+Hevy:
+
+```mermaid
+flowchart TB
+    agent["LaunchAgent<br/>com.trainsync.stack<br/>at login: wait for<br/>Docker, then start"]
+    deploy["make deploy<br/>make rollback<br/>green CI, pre-deploy<br/>backup, migrate, smoke"]
+    stack["compose.prod.yml<br/>the stack of the<br/>picture above"]
+    api["api"]
+    worker["worker"]
+    backup["backup<br/>nightly pg_dump + age<br/>retention<br/>weekly restore check"]
+    gha["GitHub Actions<br/>uptime (every 15 min)"]
+    hevy[("Hevy<br/>api.hevyapp.com<br/>(only with HEVY_ENABLED)")]
+    icloud[("iCloud Drive<br/>trainsync-backups<br/>(*.dump.age)")]
+    tg["Telegram"]
+
+    agent -. "mac-prod.sh up" .-> stack
+    deploy -. "images tagged by git SHA" .-> stack
+    stack --- api
+    stack --- worker
+    stack --- backup
+    api -. "HTTPS: the key check<br/>at connect" .-> hevy
+    worker -. "HTTPS: imports, body<br/>read, routine push" .-> hevy
+    worker -. "reads<br/>backup age" .-> icloud
+    worker -. "stack alerts:<br/>start / clear" .-> tg
     backup -- "encrypted dumps" --> icloud
-    worker -. "reads backup age" .-> icloud
-    backup -. "backup / restore-check result" .-> tg
-    gha -. "uptime: down / recovered" .-> tg
-    worker -. "stack alerts: start / clear" .-> tg
+    backup -. "backup and restore-<br/>check result" .-> tg
+    gha -. "uptime: down /<br/>recovered" .-> tg
 ```
 
 ## 22. Sequence — nightly backup and weekly restore check (P7.4, ADR 0024)
@@ -1914,9 +2133,15 @@ entrypoints, the module order and that `ops` stays standard-library only (`make 
 module may import any module's `models.py`. `stats` has its own layer between `chat` and
 `admin | users` because it reads check-ins, nutrition rules and user settings (ADR 0038).
 `body` (P9.1, ADR 0042) has its own layer between `training` and `activities`, so every module
-that reads or writes a weight (`training`, `checkin`, `nutrition`, `stats`) sits above it.
-Dotted arrows: a module that reads a table of a module it may not import otherwise (P9.14:
-`training` and `sync` read `hevy_workouts`).
+that reads or writes a weight (`training`, `checkin`, `nutrition`, `hevy`, `apple_health`, `stats`)
+sits above it. `apple_health` (P9.2, ADR 0049) shares the layer of `hevy`: both bring a provider's data in
+and write it through `body`, which does not know how it came.
+`proposals` (P9.5, ADR 0045; P9.6, ADR 0046) has its own layer between `chat` and `stats`, because
+it reads check-ins, goals, the trend weight and the expenditure estimate, and writes programs and the
+targets of the nutrition profile.
+`training` and `sync` read `hevy_workouts`, a table of a module they may not import otherwise (P9.14): the
+dotted arrow, and the second head of the one between `hevy`, which imports `training`, and `training`.
+`users` and `admin` are one layer and stand in one box.
 
 ```mermaid
 flowchart TB
@@ -1926,20 +2151,23 @@ flowchart TB
   end
   subgraph M["modules"]
     notifications --> chat
-    chat --> stats
-    stats --> users & admin
-    users & admin --> coach & checkin & nutrition & sync & hevy
+    chat --> proposals
+    proposals --> stats
+    ua["users · admin"]
+    stats --> ua
+    ua --> apple_health & coach & checkin & nutrition & sync & hevy
+    apple_health --> body
     coach & checkin & nutrition --> training
-    training & nutrition & sync --> activities
     training --> body
+    training & nutrition & sync --> activities
+    hevy <--> training
+    sync -. "tables" .-> hevy
     body --> auth
     activities --> strava
     sync --> strava
     strava --> auth
     hevy --> auth
-    hevy --> training
-    training -. "tables" .-> hevy
-    sync -. "tables" .-> hevy
+    apple_health --> auth
   end
   subgraph I["integrations"]
     direction LR
@@ -2092,14 +2320,16 @@ sequenceDiagram
 
 ## 33. Sequence — Monday progress digest (P8.11, ADR 0038)
 
-The 1st of the month works the same way with `stats_digest_month` and last month.
+The 1st of the month works the same way with `stats_digest_month` and last month, without the trend
+and the goals. `/progress` makes the same message in the bot for this week up to today, from the routes
+of the API (P9.9, ADR 0048).
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant Cron as worker cron digest_tick (every 5 min)
     participant DB as PostgreSQL
-    participant S as stats service
+    participant S as what the API answers with<br/>(stats, body, goals)
     participant TG as Telegram
 
     Cron->>DB: recipients: users with a linked chat and their settings
@@ -2121,9 +2351,13 @@ sequenceDiagram
                 alt nothing trained, logged or checked in
                     Cron-->>Cron: keep the claim, send nothing
                 else
-                    Cron->>Cron: progress message (user's language, tone, verdict line)
-                    Cron->>TG: sendMessage to the linked chat
-                    Note over Cron,DB: definite failure → release the claim, next tick retries,<br/>unknown outcome → keep it
+                    Cron->>S: the trend weight, and the progress of each active goal,<br/>as of today (P9.9)
+                    S->>DB: weights, goals, each goal's series
+                    S-->>Cron: TrendOut, GoalProgressOut
+                    Cron->>Cron: training and the verdict in the user's tone,<br/>then scale, food and goals, the same in every tone
+                    Cron->>DB: the user's chat as it is now (P9.9)
+                    Cron->>TG: sendMessage to that chat
+                    Note over Cron,DB: no chat any more → release the claim, send nothing<br/>definite failure → release the claim, next tick retries,<br/>unknown outcome → keep it
                 end
             end
         end
@@ -2398,7 +2632,7 @@ sequenceDiagram
     participant DB as PostgreSQL
     participant H as Hevy API (shared budget, breaker)
 
-    Note over T,Q: training, while HEVY_ENABLED: an activation, a new version of the active program, a finish<br/>Hevy side, while my push is on: a sync or webhook apply that wrote, the finished first import,<br/>a re-projection that changed, PUT /v1/me/hevy, PATCH /v1/me/hevy true, the cron schedule_hevy_routines (:53)
+    Note over T,Q: training, while HEVY_ENABLED: an activation, a new version of the active program, a finish<br/>proposals, while HEVY_ENABLED (P9.5): an approval or applied minor changes of the active program<br/>Hevy side, while my push is on: a sync or webhook apply that wrote, the finished first import,<br/>a re-projection that changed, PUT /v1/me/hevy, PATCH /v1/me/hevy true, the cron schedule_hevy_routines (:53)
     T->>Q: enqueue hevy_push_routines(user_id), job id hevy-push:{user_id}, no kept result
     Q->>W: hevy_push_routines(user_id)
     W->>DB: read, no lock: connection, data version, switch, the active program's days with suggestions and templates, my rows, language
@@ -2468,3 +2702,473 @@ connection is called (`HevyAccess`, flow 1b, step 5). While `HEVY_ENABLED` is fa
 reaches a connection (404) and no job calls Hevy; the disconnect job, the re-projection and the
 Strava match still run, and a stored key stays until Hevy is on again or the account is deleted
 (`docs/operations.md`, "Hevy").
+
+## 41. Sequence — weekly reviews, a draft, and approval of a proposal (P9.5 to P9.7, ADR 0045 to ADR 0047)
+
+One user's Sunday evening and what they do with it, as flows 7g and 7h of
+[architecture.md](architecture.md) have it. One cron queues two reviews, each a job of its own: of the
+active program (the first picture) and of the calorie and protein targets (the second). The third
+picture is a draft, which the user asks for on any day (flow 7i). The rules are
+pure functions over one read; every transaction that writes proposals and a program locks the program
+row first. How a review's proposal reaches the user's chat and is decided there: diagram 43.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Worker: cron schedule_program_reviews (:37)
+    participant Q as Redis (arq)
+    participant W as Worker: review_program
+    participant DB as PostgreSQL
+    participant A as API: /v1/proposals
+    actor U as User (any API client)
+
+    C->>DB: users due for either review, with their time zones
+    loop each whose local time is Sunday 20:00 or later
+        opt an active program, or a pending proposal for one
+            C->>Q: enqueue review_program(user_id, that Sunday),<br/>job id proposals-review:{user_id}, no kept result
+        end
+        opt a nutrition profile and a weight goal,<br/>or a pending proposal of targets
+            C->>Q: enqueue review_nutrition(user_id, that Sunday),<br/>job id nutrition-review:{user_id}: the second picture
+        end
+    end
+    Q->>W: review_program(user_id, review_date)
+    W->>DB: my pending program proposals of earlier days become expired, COMMIT
+    W->>DB: read, no lock: the active program and its versions, workouts and check-ins of 28 local days,<br/>goals, trend weight, the rules' proposals of this Sunday and of the three reviews before
+    alt no active program
+        W-->>Q: no_program
+    else the rules have a proposal of this Sunday for it
+        W-->>Q: already_reviewed
+    else no rule fires
+        W-->>Q: nothing, the next hour looks again
+    else rules fire
+        W->>DB: lock the program row (FOR UPDATE)
+        alt another version, deleted, or not active any more
+            W-->>Q: Retry in 5 s, nothing written
+        else as it was read
+            opt a draft waits for the program (P9.7)
+                W->>DB: the draft becomes expired
+            end
+            opt my auto_apply_minor is on and every change of a firing is minor
+                W->>DB: an applied proposal of these firings
+            end
+            opt something is left to ask
+                W->>DB: one pending proposal, on the version after the applied changes
+            end
+            W->>DB: the applied changes, if any, as one engine version, COMMIT
+            opt a version was written, while HEVY_ENABLED
+                W->>Q: enqueue hevy_push_routines(user_id)
+            end
+            W-->>Q: proposed, or applied when nothing waits
+        end
+    end
+    U->>A: GET /v1/proposals?status=pending
+    A-->>U: changes with their reasons,<br/>stale once the program has another version
+    alt approve all, or the changes named by index
+        U->>A: POST /v1/proposals/{id}/approve
+        A->>DB: lock the program row, then the proposal row
+        alt decided before
+            A-->>U: 409 proposal_decided
+        else the program has another version
+            A-->>U: 409 proposal_stale
+        else
+            A->>DB: one engine version (llm for a draft) with exactly<br/>these changes, the proposal approved, COMMIT
+            opt the program is active, while HEVY_ENABLED
+                A->>Q: enqueue hevy_push_routines(user_id)
+            end
+            A-->>U: 200, applied_version
+        end
+    else reject
+        U->>A: POST /v1/proposals/{id}/reject, an optional note
+        A->>DB: lock the proposal row alone, rejected, COMMIT
+        A-->>U: 200, the program unchanged
+    end
+```
+
+The same evening, the same user's calorie and protein targets, as flow 7h has them. The targets go
+into the nutrition profile, which has no versions: the proposal keeps the old ones.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Q as Redis (arq)
+    participant W as Worker: review_nutrition
+    participant DB as PostgreSQL
+    participant A as API: /v1/proposals
+    actor U as User (any API client)
+
+    Q->>W: review_nutrition(user_id, review_date)
+    W->>DB: BEGIN, the user's row held (FOR KEY SHARE),<br/>then the profile locked (FOR UPDATE)
+    W->>DB: the user's pending nutrition proposals<br/>of earlier Sundays become expired
+    alt a nutrition proposal of this Sunday is there
+        W-->>Q: already_reviewed
+    else
+        W->>DB: read: weight goal, weights, 42 days of food log up to<br/>Saturday, the answers to the two reviews before
+        alt no profile, no weight goal or no estimate
+            W-->>Q: no_profile, no_goal or insufficient_data
+        else the rule finds nothing to ask
+            W-->>Q: nothing, without saying why
+        else a target within the limits
+            W->>DB: one pending proposal: calories, protein or both
+            W-->>Q: proposed
+        end
+    end
+    Note over W,DB: one COMMIT in every case: what expired stays expired
+    U->>A: GET /v1/proposals?status=pending
+    A-->>U: each target before and after, the reasons with<br/>their numbers, stale or not
+    alt approve both, or one by its index
+        U->>A: POST /v1/proposals/{id}/approve
+        A->>DB: hold the user's row, lock the profile, then the proposal
+        alt decided before
+            A-->>U: 409 proposal_decided
+        else a target, the goal or the profile changed,<br/>or it is eight days old
+            A-->>U: 409 proposal_stale
+        else
+            A->>DB: the chosen targets into the profile,<br/>the proposal approved, COMMIT
+            A-->>U: 200, the old targets stay in the proposal
+        end
+    else reject
+        U->>A: POST /v1/proposals/{id}/reject,<br/>an optional note
+        A->>DB: lock the proposal row alone, rejected, COMMIT
+        A-->>U: 200, no target changed
+    end
+```
+
+The limits hold for the estimate, not for the person: what they do not catch is in flow 7h, "What the
+limits do not hold".
+
+A draft (P9.7), as flow 7i has it: the user asks for changes in their own words while the feature is on.
+Nothing is held while the language model answers, so what the changes were judged against is looked at
+again before they are stored.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as User (any API client)
+    participant A as API: /v1/proposals
+    participant R as Redis
+    participant DB as PostgreSQL
+    participant M as Anthropic Messages API
+
+    U->>A: POST /v1/proposals/draft, the wish
+    alt the feature is off
+        A-->>U: 404 llm_disabled
+    else the word lists find pain or distress in the wish
+        A-->>U: 422 mentions_pain or mentions_distress,<br/>nothing sent, nothing logged
+    end
+    A->>DB: read, no lock: what a weekly review reads,<br/>as of today, then the session is closed
+    opt no active program, or a proposal waits for it
+        A-->>U: 404 no active program or 409 proposal_pending
+    end
+    A->>R: count one more for my local day
+    opt above the daily limit, and not the owner
+        A-->>U: 429 llm_daily_limit
+    end
+    A->>M: the plan and the wish: no weight, no food,<br/>no name I gave, no date
+    alt no usable answer within 25 s
+        A-->>U: 503 llm_timeout, llm_unavailable or llm_no_answer
+    else typed changes
+        M-->>A: sets, reps, rests, other exercises, each at a place
+        Note over A: the rules judge each change,<br/>together with those that stand
+        alt nothing stands
+            A-->>U: 200, no proposal, a code for each change left out
+        else
+            A->>DB: hold my row, lock the program
+            alt the program moved, or a proposal waits by now
+                A-->>U: 409 program_changed or proposal_pending
+            else as it was read
+                A->>DB: one pending proposal, source llm, COMMIT
+                A-->>U: 200, the proposal and what was left out
+            end
+        end
+    end
+    Note over U,DB: approved or rejected as in the first picture,<br/>as a version with change_source llm
+```
+
+An explanation of a program's proposal takes the same way without the last transaction: read, count,
+ask, then check the text's length, its numbers and the guard rails, and answer it or `503
+llm_no_answer`. One of calorie and protein targets is a fixed text, without a call and without a count.
+
+## 42. State — proposal (P9.5 to P9.7, ADR 0045 to ADR 0047)
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending : a weekly review, changes that wait for the user
+    [*] --> pending : a draft the user asked a language model for (P9.7)
+    [*] --> applied : the review of a program, minor changes of a user with auto_apply_minor on
+    pending --> approved : POST approve, all changes or a selection, as one engine or llm version or as targets
+    pending --> rejected : POST reject, an optional note
+    pending --> expired : the review of its kind on a later Sunday, a draft also when a review of its program proposes or applies anything
+    approved --> [*]
+    rejected --> [*]
+    expired --> [*]
+    applied --> [*]
+```
+
+A decided proposal never changes again (`409 proposal_decided`). A proposal of calorie and protein
+targets is never `applied`: the table refuses it. Nor is a draft, which code and tests hold and no check
+of the table. `stale` is no state: it is computed on every read of
+a pending proposal. An approval refuses a stale one (`409 proposal_stale`), a rejection still takes it,
+and the next review expires it. A program's is stale once the program has another version. One of
+targets is stale once a target it replaces, the weight goal or the profile behind its reasons changed,
+once the user could get none any more, and from the eighth day after its Sunday on (flow 7h). A deleted
+program or account takes its proposals with it.
+
+## 43. Sequence — a proposal in the chat (P9.9, ADR 0048)
+
+The reviews of diagram 41 tell nobody: a cron of the worker looks for what they wrote. First the message,
+then a press of its buttons, then the one that asks for an explanation, as flow 7g of
+[architecture.md](architecture.md) has them.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant W as Worker: cron proposal_tick (every 5 min)
+    participant DB as PostgreSQL
+    participant TG as Telegram
+
+    W->>DB: users with a linked chat and their settings
+    loop each user with the digests on, in their time zone
+        W->>DB: the rules' proposals of today's or yesterday's review,<br/>pending or applied, without a claim
+        loop each that the API would not call stale
+            alt quiet hours
+                W-->>W: hold it until they end
+            else
+                W->>W: the message: why, what changes, the buttons
+                W->>DB: claim (user_id, proposal, its id),<br/>the user's chat as it is now, COMMIT
+                alt already claimed, or no chat any more (then without a claim)
+                    W-->>W: send nothing
+                else claimed
+                    W->>TG: sendMessage to that chat
+                    Note over W,DB: definite failure → release the claim,<br/>the next tick tries again<br/>unknown outcome → keep it
+                end
+            end
+        end
+    end
+```
+
+Minor changes that the review applied come without the two buttons. From the second day after its
+review on, a proposal is not announced any more.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as User
+    participant TG as Telegram
+    participant B as Bot
+    participant A as API
+    participant DB as PostgreSQL
+
+    U->>TG: presses Approve or Reject
+    TG-->>B: getUpdates: pr:{id}:a or pr:{id}:r
+    B->>A: whose chat is it now?<br/>GET /v1/telegram/chats/{chat_id}
+    alt nobody's
+        B-->>TG: the link hint as a toast
+    else not reached
+        B-->>TG: "API is down", the buttons stay
+    else a user's
+        B->>A: POST /v1/proposals/{id}/approve or reject<br/>as that user
+        A->>DB: decides once (diagram 41)
+        alt 200
+            A-->>B: approved or rejected
+            B-->>TG: the buttons go, "Approved" or "Rejected"
+        else 409 proposal_decided
+            A-->>B: refused
+            B->>A: GET /v1/proposals/{id}
+            A-->>B: approved, rejected or expired
+            B-->>TG: the buttons go, what it is by now
+        else 409 proposal_stale, 422, 400 or 404
+            A-->>B: refused
+            B-->>TG: the buttons go, why nothing changed
+        else not reached, or an error of the API
+            B-->>TG: "API is down", the buttons stay
+        end
+    end
+```
+
+A second tap, an update that Telegram delivers again, and a press after a decision elsewhere end in
+`409 proposal_decided`: nothing changes, and the user hears what is true.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as User
+    participant TG as Telegram
+    participant B as Bot: its loop
+    participant T as Bot: a task beside it
+    participant R as Redis
+    participant A as API
+
+    U->>TG: presses Explain
+    TG-->>B: getUpdates: pr:{id}:e
+    B->>A: whose chat is it now?
+    B->>R: claim bot:explained:{user}:{id}<br/>for 60 s, if it is not there
+    alt it is there
+        B-->>TG: "Asked already" as a toast
+    else claimed
+        B-->>TG: "Asking for an explanation" as a toast
+        B-)T: start, as this user
+        Note over B: handles everybody's next update
+        T->>A: POST /v1/proposals/{id}/explanation<br/>as that user, 30 s at most
+        Note over A: asks the model (flow 7i)
+        alt 200
+            A-->>T: the text
+            T->>A: whose chat is it now?
+            T-->>TG: the text
+            T->>R: keep the key for 8 days
+        else refused
+            A-->>T: 429, 503 or 404 with a code
+            T->>R: delete the key
+            T->>A: whose chat is it now?
+            T-->>TG: why there is none
+        end
+    end
+```
+
+A chat that is not that user's any more gets nothing. Whenever no text was sent the key goes, also where
+Telegram did not take it and where the bot stops: then the next press asks again.
+
+The path from the scale to the program goes through four sections: a weighing reaches the table (44), the
+weekly reviews read it with everything else and propose (41), a proposal waits, is decided or expires (42), and
+the chat shows it with its buttons (43).
+
+## 44. Sequence — from the scale to the table, Apple Health (P9.2, ADR 0049)
+
+A weighing on its way into `body_measurements`, as flow 1h of [architecture.md](architecture.md) has it.
+First what happens on the iPhone: nobody has tried it with the user's own phone yet (owner checks 55 to 67
+in [operations.md](operations.md#owner-checks)), and the guide is
+[apple-health-shortcut.md](apple-health-shortcut.md).
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as User
+    participant X as Xiaomi Home
+    participant H as Apple Health
+    participant S as Shortcut
+    participant API as trainsync API
+
+    Note over S,API: built once by the user, with the address and<br/>the Authorization value that<br/>POST /v1/me/apple-health/token showed once
+    U->>X: steps on the scale (S400), the app reads it
+    X->>H: weight and body fat, if the user allowed it
+    U->>S: opens the chosen app
+    S->>H: Find Health Samples: 14 days of samples, 3 of a day's totals
+    Note over H,S: a locked phone, or a block that finds nothing:<br/>the run ends here, most likely without a request
+    H-->>S: samples, steps and active energy as one value per day
+    S->>API: POST /v1/health/ingest, one line of text per sample
+    API-->>S: what came of each line (the picture below)
+```
+
+Then the request, in the API process alone.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant S as Shortcut
+    participant API as trainsync API
+    participant DB as PostgreSQL
+
+    S->>API: POST /v1/health/ingest,<br/>Authorization: Bearer health token
+    API->>DB: whose token has this SHA-256?<br/>(no account marked deleted)
+    alt nobody's
+        API-->>S: 401, the body is not read
+    else
+        Note over API: counts the requests of<br/>this clock hour in Redis,<br/>by user
+        alt more than 60
+            API-->>S: 429 with Retry-After, nothing stored
+        else
+            S->>API: the body, no transaction open
+            Note over API: reads each line:<br/>kind, value, unit,<br/>start date, source
+            alt nothing usable
+                API->>DB: last_request_at alone
+                API-->>S: 400 (another form), 413 (too much)<br/>or 422 (no usable line)
+            else
+                API->>DB: BEGIN, the token's row again,<br/>FOR NO KEY UPDATE
+                Note over API,DB: replaced or removed meanwhile → 401,<br/>nothing stored
+                API->>DB: the user's row, FOR NO KEY UPDATE (P9.3)
+                API->>DB: body_measurements: insert, or nothing<br/>(sample key, source apple_health)
+                API->>DB: daily_totals: the higher total of a day stays
+                API->>DB: last_request_at, last_data_at, COMMIT
+                API-->>S: 200: inserted, updated, duplicate,<br/>ignored, refused, problems
+            end
+        end
+    end
+```
+
+Two requests of one user take turns on the token's row; a new token, its removal and the deletion of the
+account wait for the one that is being stored. Since P9.3 a request then takes the user's row, which every
+batch of an import of the export file takes first, so the two take turns as well (diagram 45). An error of
+the database is a `503` with nothing stored: the next run sends the same days again.
+
+## 45. Sequence — an Apple Health export from the computer to the tables (P9.3, ADR 0050)
+
+An export of the Health app on its way into `body_measurements` and `daily_totals`, as flow 1i of
+[architecture.md](architecture.md) has it. The sender is the web's page on `/me/health` (P9.20), which opens,
+cancels and asks for a new token through the web's BFF and sends the pieces from the browser, or `curl` by the
+guide [apple-health-import.md](apple-health-import.md); nobody has sent a real export through the real
+server yet (owner checks 68 to 75 in [operations.md](operations.md#owner-checks)). First the upload:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as User (curl, or the web's page)
+    participant API as trainsync API
+    participant F as volume health-imports
+    participant DB as PostgreSQL
+    participant R as Redis (arq)
+
+    U->>API: POST /v1/me/apple-health/imports {"size"},<br/>signed in
+    API->>DB: one import that has not ended, three opens in 24 h,<br/>the files of every user's open imports
+    API->>F: room for the file and 256 MiB beside it?
+    API->>DB: health_imports: uploading,<br/>the SHA-256 of a new token
+    API->>F: the import's directory, an empty upload.zip
+    API-->>U: 201 once: upload_url, Bearer token,<br/>piece_bytes, expires_at
+    loop each piece of up to 8 MiB
+        U->>API: PUT /v1/health/imports/{id}/pieces/{received},<br/>Bearer import token
+        API->>DB: whose import has this token and this id?<br/>(no transaction kept open)
+        alt sent before, or at another byte
+            API-->>U: 200 with the state, or 409 with received
+        else
+            API->>F: write at the offset<br/>as it comes, fsync
+            API->>DB: BEGIN, the import's row by the same token,<br/>received + the piece's bytes, COMMIT
+            API-->>U: 200 with the new received
+        end
+    end
+    Note over U,API: after a break: GET /v1/health/imports/{id}<br/>answers received, and the sender goes on from there
+    API->>DB: with the last piece: queued, uploaded_at
+    API->>R: enqueue health_import_read,<br/>job id health_import:{id}
+```
+
+Then the read, in the worker:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant R as Redis (arq)
+    participant W as worker
+    participant T as reading thread
+    participant F as volume health-imports
+    participant DB as PostgreSQL
+
+    R->>W: health_import_read(id)
+    W->>DB: claim, under the import's row:<br/>reading, one more attempt (the fourth fails it)
+    W->>T: read the file (asyncio.to_thread)
+    par the read
+        T->>F: upload.zip: the main XML by its start,<br/>pyexpat, every bound counted on what was read
+        T->>F: staging.sqlite: samples, records of totals<br/>without their repeats
+    and every 2 s
+        W->>DB: read_bytes, heartbeat_at<br/>(an import that ended meanwhile stops the read)
+    end
+    T-->>W: what was read, or the file's fault
+    loop batches of 1,000 rows: the samples, then the totals of a file read to its end
+        W->>DB: BEGIN, the user's row, the import's row,<br/>insert or nothing / the larger total stays,<br/>the counts, COMMIT
+    end
+    W->>DB: done, or failed with its code, the token gone
+    W->>F: remove the import's directory
+```
+
+The Shortcut's ingest takes the user's row after its token's (diagram 44), so a request and a batch take turns.
+A worker stopped or killed during the read claims the import again and reads the file from its start; every
+write can be repeated. The sweep, every ten minutes, ends an upload 24 hours after its open, fails a read
+whose heartbeat stopped 35 minutes before, queues again an import that has waited 5 minutes for its read,
+deletes a row 30 days after its import ended, and removes the directory of an import that has ended, and
+one of no import at all once it is 10 minutes old.

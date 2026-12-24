@@ -100,9 +100,17 @@ def clean_state(pg_url: str, redis_url: str) -> None:
 
 
 @pytest.fixture
-def integration_settings(pg_url: str, redis_url: str) -> Settings:
+def integration_settings(pg_url: str, redis_url: str, tmp_path: Path) -> Settings:
     # The test key is also a service key, so the bot's chat lookups work against the real API.
-    return make_settings(database_url=pg_url, redis_url=redis_url, service_api_keys="test-api-key")
+    # The files of imports of an Apple Health export lie in a folder of the test's own (P9.3).
+    imports = tmp_path / "health-imports"
+    imports.mkdir()
+    return make_settings(
+        database_url=pg_url,
+        redis_url=redis_url,
+        service_api_keys="test-api-key",
+        health_import_dir=str(imports),
+    )
 
 
 @pytest.fixture

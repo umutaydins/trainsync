@@ -3,11 +3,15 @@ transaction).
 
 Straight through the ORM and the repositories, never over HTTP: the API refuses every write in
 demo mode. `reset` refuses to run unless `DEMO_MODE` is on, so it can never wipe a real database.
+
+The demo's proposals are computed, not seeded (P9.10, ADR 0028): once the rows are written, the
+rules of the two weekly reviews (ADR 0045, ADR 0046) read them and answer for the last Sunday, in
+the same transaction. Where a rule finds nothing, nothing is written.
 """
 
 import uuid
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete, select, text
@@ -27,6 +31,14 @@ from trainsync.modules.body.models import BodyMeasurement, MeasurementKind, Meas
 from trainsync.modules.checkin.models import DailyCheckin
 from trainsync.modules.models import Base
 from trainsync.modules.nutrition.models import Food, FoodFavorite, FoodLog, NutritionProfile
+from trainsync.modules.proposals.build import build
+from trainsync.modules.proposals.inputs import read_review
+from trainsync.modules.proposals.nutrition.inputs import Missing, read_targets
+from trainsync.modules.proposals.nutrition.targets import propose
+from trainsync.modules.proposals.repository import ProposalRepository
+from trainsync.modules.proposals.rules import evaluate
+from trainsync.modules.stats.goals import GoalRepository
+from trainsync.modules.stats.models import GoalKind
 from trainsync.modules.strava.models import Athlete
 from trainsync.modules.sync.models import SyncKind, SyncRun, SyncStatus
 from trainsync.modules.training.models import (
@@ -39,6 +51,7 @@ from trainsync.modules.training.models import (
     WorkoutSource,
 )
 from trainsync.modules.training.repository import ProgramRepository
+from trainsync.modules.training.workout_detail import progression_rules
 
 log = get_logger(__name__)
 
@@ -65,6 +78,7 @@ class ResetSummary:
     checkins: int
     food_logs: int
     body_measurements: int
+    proposals: int
 
 
 async def reset(
@@ -77,14 +91,17 @@ async def reset(
     data = seed.build_dataset(now, settings.checkin_zone)
     async with sessionmaker.begin() as session:
         await _wipe(session)
-        await _write(session, data, now, settings.checkin_tz)
+        user_id = await _write(session, data, now, settings.checkin_tz)
+        await session.flush()
+        proposals = await _propose(session, settings, user_id, last_sunday(data.today))
     summary = ResetSummary(
         activities=len(data.activities),
         workouts=len(data.workouts),
         sets=sum(len(w.sets) for w in data.workouts),
         checkins=len(data.checkins),
         food_logs=len(data.food_logs),
-        body_measurements=len(data.body_weights),
+        body_measurements=len(data.body_weights) + len(data.body_fat),
+        proposals=proposals,
     )
     log.info("demo_reset", today=data.today.isoformat(), **asdict(summary))
     return summary
@@ -100,7 +117,32 @@ async def _wipe(session: AsyncSession) -> None:
     await session.execute(text("ALTER SEQUENCE users_id_seq RESTART"))
 
 
-async def _write(session: AsyncSession, data: DemoDataset, now: datetime, timezone: str) -> None:
+def last_sunday(today: date) -> date:
+    """The last Sunday that is over: on a Sunday the one a week ago, since the weekly reviews run
+    in its evening."""
+    return today - timedelta(days=today.isoweekday())
+
+
+async def _propose(session: AsyncSession, settings: Settings, user_id: int, sunday: date) -> int:
+    """What the reviews of that Sunday ask the athlete, as proposals that wait; how many."""
+    zone, proposals = settings.checkin_zone, ProposalRepository(session, user_id)
+    written = 0
+    review = await read_review(session, user_id, sunday, zone, progression_rules(settings))
+    fired = () if review is None else evaluate(review)
+    if review is not None and fired:
+        changes, reasons = build(review.content, fired)
+        await proposals.add(review.program_id, review.base_version, sunday, changes, reasons)
+        written += 1
+    found = await read_targets(session, user_id, sunday, zone)
+    targets = () if isinstance(found, Missing) else propose(found)
+    if targets:
+        await proposals.add_nutrition(sunday, targets)
+        written += 1
+    return written
+
+
+async def _write(session: AsyncSession, data: DemoDataset, now: datetime, timezone: str) -> int:
+    """Every row of the dataset; the id of the user who owns them."""
     user = await UserRepository(session).add(
         email=DEMO_EMAIL,
         password_hash=await hash_password(DEMO_PASSWORD),
@@ -127,12 +169,21 @@ async def _write(session: AsyncSession, data: DemoDataset, now: datetime, timezo
         )
         for c in data.checkins
     )
-    weight, manual, zone = MeasurementKind.WEIGHT, MeasurementSource.MANUAL, ZoneInfo(timezone)
+    manual, zone = MeasurementSource.MANUAL, ZoneInfo(timezone)
     session.add_all(
-        BodyMeasurement(**day_entry_values(user.id, weight, d, kg, manual, zone))
-        for d, kg in data.body_weights.items()
+        BodyMeasurement(**day_entry_values(user.id, kind, day, value, manual, zone))
+        for kind, values in (
+            (MeasurementKind.WEIGHT, data.body_weights),
+            (MeasurementKind.BODY_FAT_PCT, data.body_fat),
+        )
+        for day, value in values.items()
     )
+    for goal, target in data.goals:
+        await GoalRepository(session, user.id).add(
+            GoalKind(goal), target, None, None, data.started_at
+        )
     await _write_nutrition(session, user.id, data)
+    return user.id
 
 
 def _sync_runs(user_id: int, athlete_id: int, activities: int, now: datetime) -> list[SyncRun]:
@@ -205,12 +256,15 @@ async def _write_training(
             days_per_week=len(days),
             weeks=seed.WEEKS,
             active=True,
+            created_at=data.started_at,
         ),
         days,
     )
     version = await programs.version(program.id, program.current_version)
     if version is None:  # pragma: no cover - `add` wrote it
         raise LookupError(program.id)
+    # The load rules count no session before the version that planned it (ADR 0045).
+    version.created_at = data.started_at
     day_ids = [day.id for day, _ in days]
     workout_ids: dict[uuid.UUID, int] = {}
     for w in data.workouts:

@@ -121,7 +121,7 @@ export function SwitchRow({
 }: {
   label: string;
   hint: string;
-  field: "checkin_enabled" | "stats_digest_enabled";
+  field: "checkin_enabled" | "stats_digest_enabled" | "auto_apply_minor";
   settings: Settings;
   save: SaveSettings;
   busy: boolean;
@@ -141,7 +141,7 @@ export function SwitchRow({
       <Switch
         id={id}
         aria-describedby={`${id}-hint`}
-        checked={settings[field]}
+        checked={settings[field] ?? false}
         disabled={busy}
         onCheckedChange={(checked) => void save({ [field]: checked })}
       />

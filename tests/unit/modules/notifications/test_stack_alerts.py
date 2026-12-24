@@ -317,3 +317,91 @@ async def test_alerts_follow_the_chat_language() -> None:
 def test_every_alert_detail_exists_in_both_languages() -> None:
     for lang in ("en", "tr"):
         assert set(DETAILS[lang]) == set(Detail)
+
+
+# ---------------------------------------------------------------- Apple Health imports (P9.3)
+
+GIB = 1024**3
+
+
+def _stuck(**facts: object) -> Observation:
+    return observe(replace(HEALTHY, **facts), T0, Thresholds())[Condition.HEALTH_IMPORT_STUCK]  # type: ignore[arg-type]
+
+
+def _disk(**facts: object) -> Observation | None:
+    found = observe(replace(HEALTHY, imports_dir="/imports", **facts), T0, Thresholds())  # type: ignore[arg-type]
+    return found.get(Condition.HEALTH_IMPORT_DISK_LOW)
+
+
+def test_an_import_is_stuck_only_past_each_threshold() -> None:
+    """A read without a heartbeat for more than 15 minutes, a wait for the read of more than 30;
+    each time moved by a second either way."""
+    assert _stuck() == Observation(False, Detail.IMPORTS_MOVING)
+    minute = timedelta(minutes=1)
+    second = timedelta(seconds=1)
+    assert _stuck(import_heartbeat=T0 - 15 * minute).bad is False
+    assert _stuck(import_heartbeat=T0 - 15 * minute - second) == Observation(
+        True, Detail.IMPORT_READING_STUCK, {"minutes": 15}
+    )
+    assert _stuck(import_queued_at=T0 - 30 * minute).bad is False
+    assert _stuck(import_queued_at=T0 - 30 * minute - second) == Observation(
+        True, Detail.IMPORT_QUEUED_STUCK, {"minutes": 30}
+    )
+    both = _stuck(import_heartbeat=T0 - 20 * minute, import_queued_at=T0 - 40 * minute)
+    assert both.detail is Detail.IMPORT_READING_STUCK
+
+
+def test_the_disk_of_the_imports_is_low_below_the_bound_of_all_files() -> None:
+    assert _disk(imports_free=3 * GIB) == Observation(
+        False, Detail.IMPORT_DISK_OK, {"free_gb": 3.0}
+    )
+    assert _disk(imports_free=3 * GIB - 1) == Observation(
+        True, Detail.IMPORT_DISK_LOW, {"free_gb": (3 * GIB - 1) / GIB, "bound_gb": 3.0}
+    )
+    assert _disk(imports_free=None) == Observation(None, Detail.IMPORT_DISK_UNKNOWN)
+    unchecked = observe(replace(HEALTHY, imports_free=0), T0, Thresholds())
+    assert Condition.HEALTH_IMPORT_DISK_LOW not in unchecked
+
+
+def test_the_disk_bound_is_health_import_total_bytes() -> None:
+    limits = Thresholds.from_settings(make_settings(health_import_total_bytes=5 * GIB))
+    assert limits.import_disk_free == 5 * GIB
+    assert Thresholds.from_settings(make_settings()).import_disk_free == 3 * GIB
+
+
+async def test_a_stuck_import_and_a_low_disk_alert_once_and_recover_once() -> None:
+    h = Harness()
+    read = {"import_heartbeat": T0}
+    assert await h.tick(minutes=15, **h.keep_fresh(), **read) == []
+    assert await h.tick(minutes=5, **h.keep_fresh()) == [
+        "trainsync alert: an Apple Health import is being read without a heartbeat for 20 min"
+    ]
+    assert await h.tick(**h.keep_fresh()) == []
+    moving = await h.tick(**h.keep_fresh(), import_heartbeat=h.clock.now + timedelta(minutes=5))
+    assert moving == ["trainsync resolved: no Apple Health import is stuck any more (after 10 min)"]
+    disk = {"imports_dir": "/imports", "imports_free": 2 * GIB}
+    assert await h.tick(**h.keep_fresh(), **disk) == [
+        "trainsync alert: 2.0 GB free for Apple Health imports, below 3.0 GB"
+    ]
+    assert await h.tick(**h.keep_fresh(), imports_free=4 * GIB) == [
+        "trainsync resolved: 4.0 GB free for Apple Health imports again (after 5 min)"
+    ]
+
+
+async def test_the_import_alerts_in_turkish() -> None:
+    h = Harness()
+
+    async def language(chat: str) -> BotLang | None:
+        return "tr"
+
+    h.deps = replace(h.deps, language=language)
+    queued = {"import_queued_at": T0 - timedelta(minutes=26)}
+    assert await h.tick(**h.keep_fresh(), **queued) == [
+        "trainsync uyarısı: bir Apple Health içe aktarımı 31 dk'dır okunmayı bekliyor"
+    ]
+    disk = {"imports_dir": "/imports", "imports_free": GIB // 2}
+    assert await h.tick(**h.keep_fresh(), import_queued_at=None, **disk) == [
+        "trainsync düzeldi: takılı kalmış Apple Health içe aktarımı kalmadı (5 dk sonra)",
+        "trainsync uyarısı: Apple Health içe aktarımları için 0.5 GB boş yer var, 3.0 GB "
+        "sınırının altında",
+    ]

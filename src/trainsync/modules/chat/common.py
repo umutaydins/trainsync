@@ -2,7 +2,7 @@
 deterministic client ids and number formatting."""
 
 import json
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Protocol
@@ -47,14 +47,23 @@ class Press:
     message_id: int | None
 
 
+# Sends a reply long after a press, if the chat still belongs to the user who pressed; False when
+# nothing is known to have been sent.
+Send = Callable[[Reply], Awaitable[bool]]
+Later = Callable[[Send], Awaitable[None]]
+
+
 @dataclass(frozen=True, slots=True)
 class PressResult:
     """`toast` answers the callback query; `reply` (if any) is sent as a new message;
-    `accepted` takes the buttons off the pressed message."""
+    `accepted` takes the buttons off the pressed message; `later` is what takes too long for the
+    bot's loop, which handles one update at a time for everybody (ADR 0048): it runs beside it, as
+    the user who pressed."""
 
     toast: str = ""
     reply: Reply | None = None
     accepted: bool = False
+    later: Later | None = None
 
 
 class StateStore(Protocol):
@@ -64,6 +73,10 @@ class StateStore(Protocol):
     async def get(self, key: str) -> str | None: ...
 
     async def set(self, key: str, value: str, ttl_s: int) -> None: ...
+
+    async def claim(self, key: str, value: str, ttl_s: int) -> bool:
+        """Sets the key only if it is not there; False when it is."""
+        ...
 
     async def delete(self, key: str) -> None: ...
 
@@ -80,6 +93,9 @@ class RedisStateStore:
 
     async def set(self, key: str, value: str, ttl_s: int) -> None:
         await self._redis.set(key, value, ex=ttl_s)
+
+    async def claim(self, key: str, value: str, ttl_s: int) -> bool:
+        return bool(await self._redis.set(key, value, ex=ttl_s, nx=True))
 
     async def delete(self, key: str) -> None:
         await self._redis.delete(key)

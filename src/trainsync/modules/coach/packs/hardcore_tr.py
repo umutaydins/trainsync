@@ -24,6 +24,7 @@ PACK = MessagePack(
             "/last: son aktivite\n"
             "/stats [week|month|3m|6m|year|all]: önceki döneme göre ilerleme\n"
             "/stats 12w run: toplamlar ve en iyi hafta (4w|12w|52w, her spor)\n"
+            "/progress: bu hafta, planın, hedeflerin\n"
             "/status: senkron durumu\n"
             "/today: bugünkü planlı antrenman\n"
             "/log bench 80x5x3: set kaydet (80x5,5,4 ya da bw x12x3 de olur)\n"
@@ -100,6 +101,10 @@ PACK = MessagePack(
         Key.PROGRESS_CONSISTENCY: NEUTRAL.texts[Key.PROGRESS_CONSISTENCY],
         Key.PROGRESS_NONE: NEUTRAL.texts[Key.PROGRESS_NONE],
         Key.PROGRESS_RECOVERY: NEUTRAL.texts[Key.PROGRESS_RECOVERY],
+        Key.PROGRESS_NO_TRAINING: NEUTRAL.texts[Key.PROGRESS_NO_TRAINING],
+        Key.PROGRESS_RUNNING: NEUTRAL.texts[Key.PROGRESS_RUNNING],
+        Key.PROGRESS_PLAN: NEUTRAL.texts[Key.PROGRESS_PLAN],
+        Key.PROGRESS_PLAN_SO_FAR: NEUTRAL.texts[Key.PROGRESS_PLAN_SO_FAR],
         Key.PROGRESS_UP: ("Öncekinden fazla iş (+%{percent}). İşte bu. Devam lan.",),
         Key.PROGRESS_DOWN: ("Öncekinden %{percent} az. Toparla, bugünden başla.",),
         Key.PROGRESS_FLAT: ("Yerinde sayıyorsun. Fena değil ama biraz daha zorla.",),
@@ -216,5 +221,14 @@ PACK = MessagePack(
         Key.COACH_ACTION_PLANNED: NEUTRAL.texts[Key.COACH_ACTION_PLANNED],
         Key.COACH_ACTION_FALLBACK: NEUTRAL.texts[Key.COACH_ACTION_FALLBACK],
         Key.COACH_FREE_WORKOUT: NEUTRAL.texts[Key.COACH_FREE_WORKOUT],
+        Key.PROPOSAL_TITLE: ("Haftalık değerlendirme. Programında şunları değiştirirdim",),
+        Key.PROPOSAL_APPLIED: (
+            "Haftalık değerlendirme. Ufak işler; ayarlarında yazdığı gibi programına işledim",
+        ),
+        Key.PROPOSAL_FOOTER: (
+            "Sen onaylamadan hiçbir şey değişmez. Onaylarsan hepsi birden uygulanır.",
+        ),
+        Key.PROPOSAL_APPROVED: ("Onaylandı. Programda.",),
+        Key.PROPOSAL_REJECTED: ("Reddedildi. Program aynen kalıyor.",),
     },
 )

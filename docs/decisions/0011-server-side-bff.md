@@ -54,14 +54,28 @@ table, `RULES` in `lib/upstream.ts`, and are tested table-driven (`tests/bff-wri
 | `/v1/me/hevy/webhook-secret`                                        | POST, DELETE                  |
 | `/v1/me/hevy/exercises`                                             | GET                           |
 | `/v1/me/hevy/exercises/{template_id}`                               | PUT                           |
+| `/v1/body/trend`, `/v1/body/daily-totals`, `/v1/body/measurements` | GET                           |
+| `/v1/goals`                                                         | GET, POST                     |
+| `/v1/goals/{id}`                                                    | PATCH, DELETE                 |
+| `/v1/goals/{id}/progress`                                           | GET                           |
+| `/v1/proposals`                                                     | GET                           |
+| `/v1/proposals/draft`, `/v1/proposals/{id}/{approve,reject,explanation}` | POST                     |
+| `/v1/me/apple-health`                                               | GET                           |
+| `/v1/me/apple-health/token`                                         | POST, DELETE                  |
+| `/v1/me/apple-health/imports`                                       | GET, POST                     |
+| `/v1/me/apple-health/imports/{id}`                                  | GET, DELETE                   |
+| `/v1/me/apple-health/imports/{id}/token`                            | POST                          |
 | `/v1/admin/invites`, `/v1/admin/users`                              | GET, POST                     |
 | `/v1/admin/invites/{id}`                                            | DELETE                        |
 | `/v1/admin/users/{id}/reset-link`                                   | POST                          |
 | `/v1/nutrition/foods/{id}`, `/v1/training/exercises/{id}`           | GET, POST, PUT, DELETE, PATCH |
 | `/v1/training/**`, `/v1/nutrition/**`, `/v1/checkins/**`            | GET, POST, PUT, DELETE        |
 
-The table is `RULES` as it stands after P9.18: the account (`/v1/me`), Admin and further
-statistics rows came with Phase 8, the `/v1/me/hevy` rows with P9.18. `{id}` is 1 to 20 digits;
+The table is `RULES` as it stands after P9.20: the account (`/v1/me`), Admin and further
+statistics rows came with Phase 8, the `/v1/me/hevy` rows with P9.18, the body and goal rows with
+P9.8, the proposal and Apple Health rows with P9.21, the rows of the Health export's import with
+P9.20 (no row matches its upload, `/v1/health/imports/…`: "Update (P9.3, Apple Health import)"
+below). `{id}` is 1 to 20 digits;
 `{template_id}` is Hevy's template id, 1 to 64 letters, digits and hyphens (8 characters for a
 built-in template, a UUID for the user's own). The first rule that matches a path decides.
 
@@ -130,8 +144,9 @@ part needs no BFF change.
 - New read endpoints must be added to the allowlist in `lib/upstream.ts` deliberately. Anything
   new under `/v1/training`, `/v1/nutrition` or `/v1/checkins` is reachable (GET/POST/PUT/DELETE)
   without a BFF change; other prefixes need a new row in `RULES`. `PATCH` is allowed only on
-  `/v1/me`, `/v1/me/settings`, `/v1/me/hevy` (the routine push switch, P9.18),
-  `/v1/nutrition/foods/{id}` and `/v1/training/exercises/{id}` (partial updates).
+  `/v1/me`, `/v1/me/settings`, `/v1/me/hevy` (the routine push switch, P9.18), `/v1/goals/{id}`
+  (a goal's target, date or end, P9.8), `/v1/nutrition/foods/{id}` and
+  `/v1/training/exercises/{id}` (partial updates).
 - Writes only work when the dashboard is opened at exactly `WEB_PUBLIC_URL` (scheme, host and
   port): `http://127.0.0.1:3000` against `http://localhost:3000` gets 403 on every write.
 - The dashboard password is the only secret between the internet and the data if `web` is exposed:
@@ -148,3 +163,19 @@ pattern: previews of this project work, other projects and lookalike domains do 
 (`web/src/lib/origins.ts`, `web/tests/origins.test.ts`). Upstream calls time out after 8 s
 (`UPSTREAM_TIMEOUT_MS`), below Vercel's function limit, and an unreachable backend is shown as
 "Backend unreachable".
+
+## Update (P9.3, Apple Health import)
+One exception: the upload of an Apple Health export goes from the browser straight to the API, since a file of up to
+1 GiB fits through no serverless function. It carries no session and no API key, only a token of that one import: made
+by `POST /v1/me/apple-health/imports` through the BFF, shown once, stored as its SHA-256, valid for 24 hours, sent in the
+`Authorization` header and never in the address. It opens `GET /v1/health/imports/{id}` and
+`PUT /v1/health/imports/{id}/pieces/{offset}` of its import and nothing else. The API answers CORS for those two paths
+alone and for one origin, that of `DASHBOARD_PUBLIC_URL`, without credentials; no other route answers a foreign origin,
+and a preview deployment gets no upload (ADR 0050).
+
+## Update (P9.10, 2026-12-23)
+The update above names one exception to "The browser never talks to the API". There is a second, older one: Strava's
+sign-in. `/api/strava/connect` asks the API for Strava's address and sends the browser there, and Strava sends it on to
+the API's `GET /auth/strava/callback`, which answers with a redirect to an allowlisted page of the web (ADR 0015,
+ADR 0037). What goes through the browser there is Strava's `code` and the signed `state`, no session token and no API
+key, and no script reads an answer of the API. Nothing changed in the code; this record did not say it.

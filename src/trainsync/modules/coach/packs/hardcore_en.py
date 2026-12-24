@@ -21,6 +21,7 @@ PACK = MessagePack(
             "/last: latest activity\n"
             "/stats [week|month|3m|6m|year|all]: progress vs the period before\n"
             "/stats 12w run: totals and best week (4w|12w|52w, any sport)\n"
+            "/progress: this week, your plan, your goals\n"
             "/status: sync health\n"
             "/today: today's planned workout\n"
             "/log bench 80x5x3: log sets (also 80x5,5,4 or bw x12x3)\n"
@@ -97,6 +98,10 @@ PACK = MessagePack(
         Key.PROGRESS_CONSISTENCY: NEUTRAL.texts[Key.PROGRESS_CONSISTENCY],
         Key.PROGRESS_NONE: NEUTRAL.texts[Key.PROGRESS_NONE],
         Key.PROGRESS_RECOVERY: NEUTRAL.texts[Key.PROGRESS_RECOVERY],
+        Key.PROGRESS_NO_TRAINING: NEUTRAL.texts[Key.PROGRESS_NO_TRAINING],
+        Key.PROGRESS_RUNNING: NEUTRAL.texts[Key.PROGRESS_RUNNING],
+        Key.PROGRESS_PLAN: NEUTRAL.texts[Key.PROGRESS_PLAN],
+        Key.PROGRESS_PLAN_SO_FAR: NEUTRAL.texts[Key.PROGRESS_PLAN_SO_FAR],
         Key.PROGRESS_UP: ("More work than before (+{percent}%). That's the way. Keep it up.",),
         Key.PROGRESS_DOWN: ("Down {percent}% from before. Pick it back up, starting today.",),
         Key.PROGRESS_FLAT: ("Steady. Steady is fine, but push a little harder.",),
@@ -219,5 +224,12 @@ PACK = MessagePack(
         Key.COACH_ACTION_PLANNED: NEUTRAL.texts[Key.COACH_ACTION_PLANNED],
         Key.COACH_ACTION_FALLBACK: NEUTRAL.texts[Key.COACH_ACTION_FALLBACK],
         Key.COACH_FREE_WORKOUT: NEUTRAL.texts[Key.COACH_FREE_WORKOUT],
+        Key.PROPOSAL_TITLE: ("Weekly review. Here's what I'd change in your program",),
+        Key.PROPOSAL_APPLIED: (
+            "Weekly review. Small stuff, already in your program, as your settings say",
+        ),
+        Key.PROPOSAL_FOOTER: ("Nothing moves until you approve. Approving applies all of it.",),
+        Key.PROPOSAL_APPROVED: ("Approved. It's in the program.",),
+        Key.PROPOSAL_REJECTED: ("Rejected. The program stays as it is.",),
     },
 )

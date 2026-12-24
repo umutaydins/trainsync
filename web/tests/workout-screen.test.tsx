@@ -228,6 +228,19 @@ describe("workout screen", () => {
     expect(send.mock.calls[0]![1]).toMatchObject({ weight_kg: 82.5 });
   });
 
+  it("a suggested weight from an approved or applied proposal says so, not the progression's reason (P9.21, item 8)", () => {
+    const deload = { action: "deload" as const, weight_kg: 70, previous_weight_kg: 80 };
+    const { view } = setup({ initial: workout({ planned: [planned(BENCH, { suggestion: { ...deload, from_proposal: true } })] }) });
+    expect(screen.getByTestId("suggestion")).toHaveTextContent("Suggested 70 kg · from a change you approved or that was applied for you");
+    expect(screen.getByTestId("suggestion")).not.toHaveTextContent("lighter after two short sessions");
+    view.unmount();
+    for (const suggestion of [{ ...deload, from_proposal: false }, deload]) {
+      const again = setup({ initial: workout({ planned: [planned(BENCH, { suggestion })] }) });
+      expect(screen.getByTestId("suggestion")).toHaveTextContent("Suggested 70 kg · lighter after two short sessions");
+      again.view.unmount();
+    }
+  });
+
   it("a logged weight fills the later empty sets of that exercise", async () => {
     const fresh = planned(BENCH, { suggestion: { action: "start", weight_kg: null, previous_weight_kg: null }, start_weight_kg: null, last_performance: null });
     setup({ initial: workout({ planned: [fresh] }) });

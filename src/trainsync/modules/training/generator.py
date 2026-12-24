@@ -97,7 +97,7 @@ class LibraryExercise:
     slug: str
     name: str
     equipment: Equipment
-    movement_pattern: MovementPattern
+    movement_pattern: MovementPattern | None  # None: no slot takes it (some custom exercises)
 
 
 @dataclass(frozen=True, slots=True)

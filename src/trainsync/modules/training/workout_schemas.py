@@ -14,6 +14,7 @@ from trainsync.modules.training.schemas import (
     EXERCISE_EXAMPLE,
     PR_EXAMPLE,
     SET_EXAMPLE,
+    START_WEIGHT_DESCRIPTION,
     ExerciseOut,
     Kg,
     RecordOut,
@@ -41,7 +42,12 @@ PLANNED_EXAMPLE: dict[str, Any] = {
     "start_weight_kg": 60.0,
     "progression": "double",
     "last_performance": LAST_EXAMPLE,
-    "suggestion": {"action": "hold", "weight_kg": 77.5, "previous_weight_kg": 77.5},
+    "suggestion": {
+        "action": "hold",
+        "weight_kg": 77.5,
+        "previous_weight_kg": 77.5,
+        "from_proposal": False,
+    },
 }
 SUMMARY_EXAMPLE: dict[str, Any] = {
     "client_id": "2d7f6c0a-5b1e-4c3a-8f0e-9a4b1c2d3e4f",
@@ -110,18 +116,28 @@ class LastPerformance(BaseModel):
 class SuggestionOut(BaseModel):
     """Next weight by double progression (ADR 0018). `start`: no history yet, `weight_kg` is
     the planned start weight (may be null); `increase`: every set hit `rep_max` last time;
-    `deload`: two sessions in a row below `rep_min` (-10 %); `hold`: same weight, more reps."""
+    `deload`: two sessions in a row below `rep_min` (-10 %); `hold`: same weight, more reps.
+    A start weight that a proposal changed is the `weight_kg` of the next session whatever the
+    history says, once (ADR 0045): `from_proposal` is then true, and `action` only says how it
+    compares with the last weight."""
 
     action: Action
     weight_kg: Kg | None
     previous_weight_kg: Kg | None = Field(description="Working weight of the last session")
+    # A factory, not a default: the generated web types keep it optional.
+    from_proposal: bool = Field(
+        default_factory=lambda: False,
+        description="`weight_kg` is a weight that an approved or automatically applied proposal "
+        "set, and no session has used it yet",
+    )
 
     @classmethod
-    def from_suggestion(cls, suggestion: Suggestion) -> "SuggestionOut":
+    def from_suggestion(cls, suggestion: Suggestion, *, from_proposal: bool) -> "SuggestionOut":
         return cls(
             action=suggestion.action,
             weight_kg=suggestion.weight_kg,
             previous_weight_kg=suggestion.previous_weight_kg,
+            from_proposal=from_proposal,
         )
 
 
@@ -135,7 +151,7 @@ class PlannedExercise(BaseModel):
     rep_min: int
     rep_max: int
     rest_seconds: int
-    start_weight_kg: Kg | None
+    start_weight_kg: Kg | None = Field(description=START_WEIGHT_DESCRIPTION)
     progression: ProgressionKind
     last_performance: LastPerformance | None
     suggestion: SuggestionOut

@@ -39,6 +39,7 @@ function foodDay(overrides: Partial<FoodDay> = {}): FoodDay {
     favorites: [OATS],
     recent: [CHICKEN],
     profile: profile(),
+    tdee: { ok: true, data: { as_of: "2026-10-17", status: "insufficient_data", gap: "not_enough_weights", windows: [] } },
     defaultMeal: "lunch",
     ...overrides,
   };

@@ -2,7 +2,7 @@
 name: qa
 description: The QA agent of docs/conventions/agent-workflow.md. Reviews one task's commits in a fresh context and writes the QA report. Never edits the code under review.
 tools: Read, Glob, Grep, Bash, Write, Edit
-model: opus
+model: claude-opus-5-6
 effort: high
 maxTurns: 80
 ---

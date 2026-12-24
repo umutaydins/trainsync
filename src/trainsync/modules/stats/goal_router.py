@@ -4,17 +4,20 @@ Goals live in the statistics, whose series the progress of every kind needs (`go
 `projection.py`). Another user's goal answers as one that does not exist (ADR 0035).
 """
 
-from datetime import date
+from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Path, Query, Response, status
 from fastapi.exceptions import RequestValidationError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from trainsync.core.deps import ClockDep, SessionmakerDep, SettingsDep
 from trainsync.core.errors import UNAUTHORIZED, error
+from trainsync.core.settings import Settings
 from trainsync.modules.auth.dependencies import CurrentUser
+from trainsync.modules.auth.service import Principal
 from trainsync.modules.stats.goal_schemas import (
     GoalIn,
     GoalList,
@@ -202,17 +205,25 @@ async def goal_progress(
     clock: ClockDep,
     goal_id: GoalId,
 ) -> GoalProgressOut:
-    zone = ZoneInfo(principal.timezone)
-    as_of = local_today(clock(), zone)
     async with sessionmaker() as session:
         goal = await GoalRepository(session, principal.user_id).get(goal_id)
         if goal is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, GOAL_NOT_FOUND)
-        scope = await goal_scope(session, principal.user_id, zone)
-        max_reps = settings.stats_e1rm_max_reps
-        now = await series_at(session, scope, goal, max_reps, as_of)
-        # The start is computed as of the local day the goal was set, never stored.
-        then = await series_at(session, scope, goal, max_reps, local_today(goal.created_at, zone))
+        return await progress_of(session, principal, settings, clock(), goal)
+
+
+async def progress_of(
+    session: AsyncSession, principal: Principal, settings: Settings, at: datetime, goal: Goal
+) -> GoalProgressOut:
+    """The answer of `GET /v1/goals/{goal_id}/progress` for a goal of the user's, for the worker's
+    weekly message too (P9.9)."""
+    zone = ZoneInfo(principal.timezone)
+    as_of = local_today(at, zone)
+    scope = await goal_scope(session, principal.user_id, zone)
+    max_reps = settings.stats_e1rm_max_reps
+    now = await series_at(session, scope, goal, max_reps, as_of)
+    # The start is computed as of the local day the goal was set, never stored.
+    then = await series_at(session, scope, goal, max_reps, local_today(goal.created_at, zone))
     progress = project(now, then.current, float(goal.target), goal.target_date)
     return _progress_out(goal, as_of, now, then.current, progress)
 

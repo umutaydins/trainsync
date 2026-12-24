@@ -1,7 +1,7 @@
 """Enqueueing background jobs (arq). Job ids make repeated enqueues no-ops."""
 
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Protocol
 
 from arq.connections import ArqRedis, RedisSettings
@@ -37,6 +37,12 @@ class JobQueue(Protocol):
     async def enqueue_hevy_sync_body(self, user_id: int) -> bool: ...
 
     async def enqueue_hevy_push_routines(self, user_id: int) -> bool: ...
+
+    async def enqueue_program_review(self, user_id: int, review_date: date) -> bool: ...
+
+    async def enqueue_nutrition_review(self, user_id: int, review_date: date) -> bool: ...
+
+    async def enqueue_health_import_read(self, import_id: int) -> bool: ...
 
 
 class CoachEvents(Protocol):
@@ -99,6 +105,20 @@ def hevy_summary_job_id(workout_id: int) -> str:
     """One id for the webhook and the incremental sync (P9.15); the claim in `notifications`
     makes the message once, this id only spares a second job."""
     return f"notify-hevy:{workout_id}"
+
+
+def program_review_job_id(user_id: int) -> str:
+    return f"proposals-review:{user_id}"
+
+
+def health_import_job_id(import_id: int) -> str:
+    """The read of an import's file (P9.3): queued again by a piece sent again, and by the sweep;
+    its result is not kept, so the id is free again once a run ended."""
+    return f"health_import:{import_id}"
+
+
+def nutrition_review_job_id(user_id: int) -> str:
+    return f"nutrition-review:{user_id}"
 
 
 async def enqueue_new_activity_notification(pool: ArqRedis, strava_activity_id: int) -> bool:
@@ -217,6 +237,29 @@ class ArqJobQueue:
         running."""
         job = await self.pool.enqueue_job(
             "hevy_push_routines", user_id, _job_id=hevy_push_job_id(user_id)
+        )
+        return job is not None
+
+    async def enqueue_program_review(self, user_id: int, review_date: date) -> bool:
+        """The weekly review of the user's active program as of that Sunday (P9.5, ADR 0045).
+        `False` while one is queued, waiting or running."""
+        job = await self.pool.enqueue_job(
+            "review_program", user_id, review_date, _job_id=program_review_job_id(user_id)
+        )
+        return job is not None
+
+    async def enqueue_nutrition_review(self, user_id: int, review_date: date) -> bool:
+        """The weekly review of the user's calorie and protein targets as of that Sunday (P9.6,
+        ADR 0046). `False` while one is queued, waiting or running."""
+        job = await self.pool.enqueue_job(
+            "review_nutrition", user_id, review_date, _job_id=nutrition_review_job_id(user_id)
+        )
+        return job is not None
+
+    async def enqueue_health_import_read(self, import_id: int) -> bool:
+        """The read of an import whose whole file is there (P9.3, ADR 0050)."""
+        job = await self.pool.enqueue_job(
+            "health_import_read", import_id, _job_id=health_import_job_id(import_id)
         )
         return job is not None
 

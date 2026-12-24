@@ -7,7 +7,13 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from trainsync.modules.training.models import Exercise, Program, ProgramExercise, ProgramGoal
 from trainsync.modules.training.models import Progression as ProgressionKind
-from trainsync.modules.training.schemas import EXERCISE_EXAMPLE, ExerciseOut, Kg, WeightIn
+from trainsync.modules.training.schemas import (
+    EXERCISE_EXAMPLE,
+    START_WEIGHT_DESCRIPTION,
+    ExerciseOut,
+    Kg,
+    WeightIn,
+)
 
 MAX_SETS = 10
 MAX_REPS = 100
@@ -128,7 +134,7 @@ class PlannedExerciseOut(BaseModel):
     rep_min: int
     rep_max: int
     rest_seconds: int
-    start_weight_kg: Kg | None
+    start_weight_kg: Kg | None = Field(description=START_WEIGHT_DESCRIPTION)
     progression: ProgressionKind
 
     @classmethod

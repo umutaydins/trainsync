@@ -3,6 +3,8 @@ import { getTimeZone, getTranslations } from "next-intl/server";
 
 import { NutritionView } from "@/features/nutrition/components/nutrition-view";
 import { loadFoodDay } from "@/features/nutrition/load";
+import { proposalsApi } from "@/features/proposals/api";
+import { load } from "@/lib/api";
 import { localDay, localHour } from "@/features/progress/format";
 
 export const dynamic = "force-dynamic";
@@ -25,5 +27,7 @@ export default async function NutritionPage({ searchParams }: { searchParams: Pr
   const zone = await getTimeZone();
   const today = localDay(now, zone);
   const date = parseDate((await searchParams).date, today);
-  return <NutritionView data={await loadFoodDay(date, today, localHour(now, zone))} />;
+  const [data, pending] = await Promise.all([loadFoodDay(date, today, localHour(now, zone)), load(proposalsApi.pending)]);
+  const targetsWaiting = pending.ok && pending.data.items.some((p) => p.kind === "nutrition");
+  return <NutritionView data={data} targetsWaiting={targetsWaiting} />;
 }

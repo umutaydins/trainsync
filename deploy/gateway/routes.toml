@@ -1,14 +1,17 @@
 # The only paths the public gateway forwards to the API (P7.1). Everything else is 404.
 # This file is the single place to change the public surface: `scripts/render_gateway.py` renders
 # deploy/gateway/Caddyfile from it, `make prod-check` builds its curl matrix from it, and
-# tests/unit/scripts/test_gateway_routes.py checks both. Later phases add exceptions here (e.g. the
-# Phase 9 import upload with a larger body limit).
+# tests/unit/scripts/test_gateway_routes.py checks both. A route with a body limit of its own is
+# listed before the route whose paths it narrows (the upload of an Apple Health export, P9.3).
 #
 # path        Caddy path matcher; a trailing `*` is a prefix match.
 # max_body    request body limit (Caddy size, e.g. 64KB).
 # rate_limit  optional per-client-IP limit: `<events>/<window>` (window in Caddy duration units).
 # probes      paths `make prod-check` and `make public-check` request (GET) to prove the route is
 #             forwarded: one for each kind of path the route serves.
+# refuses     optional: paths behind a credential of their own, each as `/path` (a POST) or as
+#             `PUT /path` with its method. Both checks send that method with a made-up bearer
+#             token, and the answer must be exactly 401.
 # when_env    optional: only routed when this env var is "true" in the gateway container.
 
 [[route]]
@@ -35,11 +38,25 @@ max_body = "16KB"
 rate_limit = "30/1m"
 probes = ["/v1/auth/registration"]
 
+# The upload of an Apple Health export (P9.3, ADR 0050): pieces of up to 8 MiB under the import's
+# own token; the API refuses above 8 MiB with words, Caddy above 9 MB without. 240 requests a minute
+# per client stop a loop, never an upload (about 7 pieces a minute at the best Funnel speed
+# measured). Listed before `api`, which would also match.
+[[route]]
+name = "health-import"
+paths = ["/v1/health/imports/*"]
+max_body = "9MB"
+rate_limit = "240/1m"
+probes = ["/v1/health/imports/1"]
+refuses = ["PUT /v1/health/imports/1/pieces/0"]
+
 [[route]]
 name = "api"
 paths = ["/v1/*"]
 max_body = "1MB"
 probes = ["/v1/sync/status"]
+# Apple Health by an iOS Shortcut (P9.2): the one route that a user's health token opens.
+refuses = ["/v1/health/ingest"]
 
 [[route]]
 name = "health"

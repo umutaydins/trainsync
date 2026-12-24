@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, case, delete, literal_column, select
+from sqlalchemy import Boolean, case, delete, literal_column, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from trainsync.modules.activities.models import Activity
@@ -99,6 +99,28 @@ class NutritionRepository(FoodRepository):
 
     async def profile(self) -> NutritionProfile | None:
         return await self._session.get(NutritionProfile, self._user_id)
+
+    async def locked_profile(self) -> NutritionProfile | None:
+        """The profile as it is now, its row locked until the transaction ends: what replaces a
+        target it has compared reads it here (ADR 0046, "Locks")."""
+        found: NutritionProfile | None = await self._session.scalar(
+            select(NutritionProfile)
+            .where(NutritionProfile.user_id == self._user_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return found
+
+    async def set_targets(
+        self, now: datetime, *, kcal_target: int | None = None, protein_target_g: int | None = None
+    ) -> None:
+        """Write these targets and nothing else of the profile; None leaves one as it is."""
+        given = {"kcal_target": kcal_target, "protein_target_g": protein_target_g}
+        await self._session.execute(
+            update(NutritionProfile)
+            .where(NutritionProfile.user_id == self._user_id)
+            .values(updated_at=now, **{k: v for k, v in given.items() if v is not None})
+        )
 
     async def put_profile(self, values: ProfileValues, now: datetime) -> NutritionProfile:
         fields = {

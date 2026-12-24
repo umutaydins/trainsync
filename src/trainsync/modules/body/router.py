@@ -1,25 +1,36 @@
-"""`/v1/body`: the caller's body measurements and trend weight (P9.1, ADR 0042).
+"""`/v1/body`: the caller's body measurements and trend weight (P9.1, ADR 0042), and the totals of
+a day (P9.2, ADR 0049; from an imported export P9.3, ADR 0050).
 
 Dates (`from`, `to`) are local days in the caller's time zone (`users.timezone`), both inclusive.
+The day of a total is the one the phone wrote (`apple_health`), or for an imported export the local
+day of its records in the time zone the account had when the file was read (`apple_health_export`).
 """
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Path, Query, Response, status
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from trainsync.core.deps import ClockDep, SessionmakerDep
 from trainsync.core.errors import UNAUTHORIZED, error
-from trainsync.core.localtime import local_today
 from trainsync.modules.auth.dependencies import CurrentUser
+from trainsync.modules.auth.service import Principal
 from trainsync.modules.body.daily import ONE_DAY, day_bounds, day_start
 from trainsync.modules.body.keys import round_value
 from trainsync.modules.body.lean_mass import WINDOW, Sample, lean_masses
-from trainsync.modules.body.models import BodyMeasurement, MeasurementKind, MeasurementSource
+from trainsync.modules.body.models import (
+    BodyMeasurement,
+    MeasurementKind,
+    MeasurementSource,
+    TotalKind,
+)
 from trainsync.modules.body.repository import BodyMeasurementRepository, MeasurementKeyset
 from trainsync.modules.body.schemas import (
+    DailyTotalOut,
+    DailyTotalsOut,
     LeanMassOut,
     MeasurementIn,
     MeasurementOut,
@@ -29,13 +40,14 @@ from trainsync.modules.body.schemas import (
     decode_cursor,
     encode_cursor,
 )
+from trainsync.modules.body.totals import DailyTotalRepository
 from trainsync.modules.body.trend import ALPHA, TrendPoint, change, ema
 
 router = APIRouter(prefix="/v1/body", tags=["training"], responses=UNAUTHORIZED)
 
 DEFAULT_LIMIT = 100
 MAX_LIMIT = 500
-TREND_DEFAULT_DAYS = 90  # `from` defaults to `to` minus 89 days
+DEFAULT_DAYS = 90  # the trend and the totals: `from` defaults to `to` minus 89 days
 NOT_FOUND = error("No such measurement of yours", "measurement not found")
 
 # The lean masses of a range are paired from the rows of the range widened by twice the window:
@@ -127,7 +139,9 @@ async def list_measurements(
     summary="Delete one of my body measurements",
     description=(
         "A measurement from Hevy (`source` `hevy`) comes back with the next read of your Hevy "
-        "body measurements while Hevy still holds it: change or delete it in Hevy."
+        "body measurements while Hevy still holds it: change or delete it in Hevy. One from Apple "
+        "Health (`apple_health`) comes back with the next run of your Shortcut while it is within "
+        "its days: delete it in the Health app first."
     ),
     status_code=status.HTTP_204_NO_CONTENT,
     responses={204: {"description": "Deleted"}, 404: NOT_FOUND},
@@ -166,16 +180,63 @@ async def get_trend(
     start: StartQuery = None,
     end: EndQuery = None,
 ) -> TrendOut:
-    zone = ZoneInfo(principal.timezone)
-    end = end or local_today(clock, zone)
-    start = start or end - timedelta(days=TREND_DEFAULT_DAYS - 1)
-    _check_range(start, end)
-    first, past = day_start(start, zone), day_start(end + ONE_DAY, zone)
     async with sessionmaker() as session:
-        repo = BodyMeasurementRepository(session, principal.user_id)
-        # From the first weight on, whatever `from` is: a day's trend never depends on the range.
-        points = ema(await repo.daily(MeasurementKind.WEIGHT, zone, end=end))
-        rows = await repo.between(LEAN_KINDS, first - LEAN_MARGIN, past + LEAN_MARGIN)
+        return await trend_of(session, principal, clock(), start, end)
+
+
+@router.get(
+    "/daily-totals",
+    summary="My steps or active energy per day",
+    description=(
+        "One total per day, from your iOS Shortcut or from an import of your Apple Health export; "
+        "trainsync never adds up two sources. A Shortcut's total is the one your phone worked out, "
+        "on the day your phone wrote; of the totals of a day that came in separate requests the "
+        "highest is kept. An import's total is the sum of the one source, a device or an app, that "
+        "counted most on that day, of the records that start on it in the time zone your account "
+        "had when the file was read; of two imports the higher total of a day is kept. Where both "
+        "have a total for a day, the higher one is shown. A day without a total is left out. `to` "
+        "defaults to today in your time zone, `from` to 89 days before `to`."
+    ),
+    response_model=DailyTotalsOut,
+    response_model_by_alias=True,
+    responses={400: error("`to` before `from`", "`to` is before `from`")},
+)
+async def get_daily_totals(
+    principal: CurrentUser,
+    sessionmaker: SessionmakerDep,
+    clock: ClockDep,
+    kind: Annotated[TotalKind, Query(description="`steps` or `active_kcal`")],
+    start: StartQuery = None,
+    end: EndQuery = None,
+) -> DailyTotalsOut:
+    start, end = _days_asked_for(principal, clock(), start, end)
+    async with sessionmaker() as session:
+        totals = await DailyTotalRepository(session, principal.user_id).between(kind, start, end)
+    return DailyTotalsOut.model_validate(
+        {
+            "kind": kind,
+            "from": start,
+            "to": end,
+            "days": [DailyTotalOut(date=total.day, value=total.value) for total in totals],
+        }
+    )
+
+
+async def trend_of(
+    session: AsyncSession,
+    principal: Principal,
+    now: datetime,
+    start: date | None = None,
+    end: date | None = None,
+) -> TrendOut:
+    """The answer of `GET /v1/body/trend`, for the worker's weekly message too (P9.9)."""
+    zone = ZoneInfo(principal.timezone)
+    start, end = _days_asked_for(principal, now, start, end)
+    first, past = day_start(start, zone), day_start(end + ONE_DAY, zone)
+    repo = BodyMeasurementRepository(session, principal.user_id)
+    # From the first weight on, whatever `from` is: a day's trend never depends on the range.
+    points = ema(await repo.daily(MeasurementKind.WEIGHT, zone, end=end))
+    rows = await repo.between(LEAN_KINDS, first - LEAN_MARGIN, past + LEAN_MARGIN)
     lean = [
         LeanMassOut(measured_at=lm.measured_at, lean_mass_kg=lm.value, derived=lm.derived)
         for lm in lean_masses(*(_samples(rows, kind) for kind in LEAN_KINDS))
@@ -194,6 +255,17 @@ async def get_trend(
             "lean_mass": lean,
         }
     )
+
+
+def _days_asked_for(
+    principal: Principal, now: datetime, start: date | None, end: date | None
+) -> tuple[date, date]:
+    """Both ends: `to` is the caller's today when it is left out, and `from` 89 days before `to`,
+    or the first date there is."""
+    end = end or now.astimezone(ZoneInfo(principal.timezone)).date()
+    start = start or end - min(timedelta(days=DEFAULT_DAYS - 1), end - date.min)
+    _check_range(start, end)
+    return start, end
 
 
 def _check_range(start: date | None, end: date | None) -> None:
