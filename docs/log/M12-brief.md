@@ -1,6 +1,6 @@
 # Task M12: CI: the verify job no longer ends at its time limit while every test passes
 
-Status: approved (Gate 1, 2026-12-24, under the Hevy delegation as carried on from 2026-12-24)
+Status: done (Gate 1 and Gate 2, 2026-12-24, under the Hevy delegation as carried on from 2026-12-24; closing entry in `docs/log/M12.md`)
 
 ## Goal
 
@@ -256,3 +256,5 @@ Approved by: lead, under the Hevy delegation as carried on from 2026-12-24 (`doc
 - **B1: the implement run** (`backend-deep`) made `e456078`: `timeout-minutes` of the `verify` job from 30 to 60 with a comment of two lines, and its log entry. `actionlint` 1.7.12 found no error before and after and named both faults of a copy broken on purpose; the two YAML documents differ in that one value. No test ran (A5).
 - **B2: QA round 1 is PASS WITH NOTES** with no finding (`docs/log/M12-qa.md`). QA compared the YAML with a script of its own (one of 198 entries differs), ran `actionlint` itself, read the four job logs again (22:48 green; 33:55, 34:19 and 32:48 projected for the three others, at about 1.5 times the green run's pace) and confirmed that attempt 2 of run 51451394838 shows the stats budget test red at 88 %, 29 seconds before the cut. The note: the third acceptance criterion can only be met by the run after the push.
 - **B3: the lead pushes `adaptive-programs` once**, with the spec, the brief, the fix, the QA report and the log, and reads the run as QA's report says: all eleven jobs listed, `verify` not cancelled, its cloud, start and end, the counts 3780 and 1501. The task is closed after that run, with its id.
+- **B4: the run after the push, 51471153649 on `f73a3b2`, is green in all thirteen checks.** `verify` ran on a runner in Azure (southcentralus) from 00:15:05 to 00:40:38 UTC of 2026-12-24, 25 min 33 s: 3780 unit tests passed in 3 min 37 s, 1501 integration tests passed in 21 min 16 s, the stats budget test among them, coverage 98 %, `verify: OK`. GitHub took the file and listed all eleven jobs. The run ended below the old limit, so it does not show that a run of 33 or 34 minutes now ends by itself; that rests on the projection until such a run happens.
+- **B5: Gate 2, accepted on `e456078`**: QA PASS WITH NOTES without a finding, and the third criterion met by B4 as far as one run can meet it. No re-run was needed. The closing entry goes onto the branch with this commit, which is pushed once more; the merge of pull request #17 waits for the run of that push (the delegation asks for CI green on the merged commit).
